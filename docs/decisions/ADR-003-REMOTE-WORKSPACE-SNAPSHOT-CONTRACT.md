@@ -1,6 +1,6 @@
 # ADR-003: Remote workspace snapshot and execution handoff
 
-**Status:** Local snapshotter and provider-reference handoff implemented as prototypes; remote transfer and Cloudflare adapter are not implemented.  
+**Status:** Local snapshotter and provider-reference handoff implemented as prototypes; an authenticated R2 staging protocol and Node client are implemented in a draft branch. Cloudflare resource binding, credentials, deployment and execution-provider integration remain pending.  
 **Date:** 2026-12-18  
 **Depends on:** ADR-001 (Engineering Runtime boundaries), ADR-002 (Cloudflare execution-host target).  
 **Does not authorize:** remote code execution, Cloudflare resource creation, paid-plan changes, deployment, merge or production traffic.
@@ -124,16 +124,18 @@ The first local implementation now covers part of this sequence:
 
 Still required:
 
-5. Implement a production-quality immutable blob staging service and authenticated remote transfer protocol.
+5. Provision the dedicated R2 bucket and secret only after operator approval; deploy the staging Worker and validate the live API.
 6. Add cross-runtime golden test vectors and adversarial tests for concurrent directory mutation, transfer interruption, missing blobs, timeout and ambiguous teardown.
 7. Bind the real provider receipt to Work/attempt identity and reconcile it in the Evidence Plane.
-8. Only then implement and validate the Cloudflare Worker/DO adapter behind the provider-neutral contract.
+8. Implement and validate the Cloudflare Worker/DO execution provider behind the provider-neutral contract.
 
 Until these steps are complete, the current provider interface is a local prototype contract only. It must not be serialized as a remote API, and no Cloudflare execution provider may be configured.
 
 ## Acceptance gates
 
 - [ ] Canonical snapshot encoding has stable cross-runtime test vectors.
+- [x] Authenticated R2 staging protocol verifies manifest identity, blob digests, byte lengths and Work/attempt scoping.
+- [ ] R2 bucket provisioning, secret configuration, deployment and retention/garbage collection are validated.
 - [ ] Snapshotter rejects traversal, symlinks, special files, duplicates and sensitive paths.
 - [ ] Snapshot creation is bounded and detects concurrent source mutation.
 - [ ] Every blob and complete manifest digest is verified before execution.
