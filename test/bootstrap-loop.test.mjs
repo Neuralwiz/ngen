@@ -36,6 +36,7 @@ async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutM
       },
     },
     limits: { maxOperations: 12, maxDurationMs: 30_000 },
+    trustedHostExecution: { enabled: true, reason: "Synthetic test fixture only; no external repository code" },
   });
   const loop = createBootstrapLoop({ store, gate, maxAttempts, maxDecisions: 4 });
   t.after(() => rm(root, { recursive: true, force: true }));
