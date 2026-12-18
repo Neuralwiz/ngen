@@ -135,7 +135,20 @@ async function loadReservation(bucket, ref, request) {
 
 async function loadCommittedRef(bucket, ref, request) {
   const record = await objectJson(bucket, refKey(ref));
-  if (!record || record.snapshotRef !== ref || Date.now() > record.deadlineAt ||
+  if (!exactKeys(record, [
+    "schema", "snapshotRef", "workId", "attemptId", "deadlineAt",
+    "snapshotSha256", "totalBytes", "manifestKey",
+  ]) ||
+      record.schema !== "ngen.snapshot-ref.v1" ||
+      record.snapshotRef !== ref ||
+      !safeId(record.workId) ||
+      !safeAttemptId(record.attemptId) ||
+      !Number.isSafeInteger(record.deadlineAt) ||
+      Date.now() > record.deadlineAt ||
+      !digestPattern.test(record.snapshotSha256 ?? "") ||
+      !Number.isSafeInteger(record.totalBytes) ||
+      record.totalBytes < 0 || record.totalBytes > MAX_TOTAL_BYTES ||
+      record.manifestKey !== manifestKey(record.snapshotSha256) ||
       request.headers.get("x-ngen-work-id") !== record.workId ||
       request.headers.get("x-ngen-attempt-id") !== record.attemptId) return null;
   return record;
@@ -257,7 +270,16 @@ export async function handleSnapshotStoreRequest(request, env) {
       if (!record) return json({ error: "snapshot_reference_not_found" }, 404);
       const object = await bucket.get(record.manifestKey);
       if (!object) return json({ error: "snapshot_manifest_missing" }, 409);
-      return new Response(object.body, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+      if (!Number.isSafeInteger(object.size) || object.size > MAX_MANIFEST_BYTES + 256) {
+        return json({ error: "snapshot_manifest_too_large" }, 409);
+      }
+      const manifest = await objectJson(bucket, record.manifestKey);
+      const checked = await validateManifest(manifest);
+      if (checked.snapshotSha256 !== record.snapshotSha256 ||
+          checked.totalBytes !== record.totalBytes) {
+        return json({ error: "snapshot_manifest_reference_mismatch" }, 409);
+      }
+      return json(manifest);
     }
 
     if (blobReadMatch && request.method === "GET") {
@@ -266,8 +288,14 @@ export async function handleSnapshotStoreRequest(request, env) {
       if (!record) return json({ error: "snapshot_reference_not_found" }, 404);
       const manifest = await objectJson(bucket, record.manifestKey);
       if (!manifest?.entries?.some((entry) => entry.sha256 === digest)) return json({ error: "snapshot_blob_not_referenced" }, 404);
+      const entry = manifest.entries.find((item) => item.sha256 === digest);
       const object = await bucket.get(blobKey(digest));
       if (!object) return json({ error: "snapshot_blob_missing" }, 409);
+      if (object.size !== entry.byteLength ||
+          object.customMetadata?.sha256 !== digest ||
+          object.customMetadata?.byteLength !== String(entry.byteLength)) {
+        return json({ error: "snapshot_blob_metadata_mismatch" }, 409);
+      }
       return new Response(object.body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     }
 
