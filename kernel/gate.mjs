@@ -67,6 +67,12 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   if ((executionProvider !== null || verificationProvider !== null) && trustedHostExecution !== null) throw new Error("Choose exactly one execution boundary: sandbox provider or explicit trusted-host mode (not both)");
   const providerIdentity = executionProvider === null ? null : assertSandboxProvider(executionProvider);
   const verificationProviderIdentity = verificationProvider === null ? null : assertSandboxProvider(verificationProvider);
+  if (providerIdentity?.id === "cloudflare.verification-container") {
+    throw new Error("Cloudflare verification container cannot be assigned the execution role");
+  }
+  if (verificationProviderIdentity?.id === "cloudflare.do-container") {
+    throw new Error("Cloudflare execution container cannot be assigned the independent verification role");
+  }
   if (providerIdentity && verificationProviderIdentity && providerIdentity.id === verificationProviderIdentity.id) {
     throw new Error("Independent verification requires a distinct provider identity");
   }
@@ -189,6 +195,8 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       return Object.freeze({
         workId, workspaceRoot: root, allowedPaths: [...scopes], commandIds: allCommandIds,
         snapshotReadOnlyPaths: [...snapshotReadOnlyPathScopes],
+        protectedPaths: [...protectedPathScopes],
+        snapshotLimits: { ...snapshotLimits },
         executionCommandIds: [...executionIds], verificationCommandIds: [...verificationIds],
         execution: executionProvider ? { mode: "sandbox-provider", provider: sandboxProviderSummary(executionProvider) } : trustedHostExecution ? { mode: "explicit-trusted-host", reason: trustedHostExecution.reason } : { mode: "deny-unconfigured" },
         verification: verificationProvider ? { mode: "independent-sandbox-provider", provider: sandboxProviderSummary(verificationProvider) } : trustedHostExecution ? { mode: "trusted-fixture-only" } : { mode: "deny-unconfigured" },
