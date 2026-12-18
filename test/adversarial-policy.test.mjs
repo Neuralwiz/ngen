@@ -244,3 +244,28 @@ test("authenticated non-finding adjudication resumes only the paused Red gate", 
   assert.equal(resumed, true);
   assert.equal(enforced.status, "resumed_after_independent_adjudication");
 });
+
+
+test("stop enforcement journals intent before cancellation and outcome after it", async () => {
+  const input = base();
+  input.claim = claim();
+  const decision = await decideAdversarialStop(input);
+  const events = [];
+  const store = {
+    async readEvents(workId) { return events.filter(event => event.workId === workId); },
+    async appendEvent(event) { events.push(event); return event; },
+  };
+  const enforced = await enforceAdversarialStopDecision(decision, {
+    async cancelActiveAttempt() {
+      assert.equal(events[0].type, "adversarial.stop_requested");
+      return { status: "paused_for_independent_verification", containerDestroyed: true, workPaused: true };
+    },
+  }, { store });
+  assert.equal(enforced.journaled, true);
+  assert.deepEqual(events.map(event => event.type), [
+    "adversarial.stop_requested",
+    "adversarial.stop_enforced",
+  ]);
+  assert.equal(events[0].payload.decisionDigest, decision.decisionDigest);
+  assert.equal(events[1].payload.containerDestroyed, true);
+});
