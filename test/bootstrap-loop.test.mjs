@@ -809,3 +809,71 @@ test("verification never falls back to the execution command runner", async () =
   assert.equal(executionCalls, 0);
   assert.equal(result.observations[0].outcome, "not_run");
 });
+
+
+test("execution gate stops future work and cancels the exact active provider attempt", async (t) => {
+  const env = await fixture(t);
+  const capabilities = Object.fromEntries(REQUIRED_SANDBOX_CAPABILITIES.map((name) => [name, true]));
+  let resolveExecution;
+  let markStarted;
+  let request;
+  let cancellation;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const execution = new Promise((resolve) => { resolveExecution = resolve; });
+  const executionProvider = {
+    identity: { id: "test.execution-cancel", version: "1.0.0", runtimeDigest: "c".repeat(64) },
+    capabilities,
+    async execute(input) {
+      request = input;
+      markStarted();
+      return execution;
+    },
+    async cancel(input) {
+      cancellation = input;
+      return {
+        status: "cancelled",
+        workId: input.workId,
+        attemptId: input.attemptId,
+        executionAttempt: input.executionAttempt,
+        containerDestroyed: true,
+      };
+    },
+  };
+  const gate = createExecutionGate({
+    workspaceRoot: env.workspace,
+    allowedPaths: ["src"],
+    commands: {
+      "exec.test": { executable: "node", args: ["--test"], timeoutMs: 10_000, maxOutputBytes: 8_192 },
+    },
+    executionProvider,
+    workspaceSnapshotStore: {
+      async put(snapshot) {
+        return { snapshotRef: "snapshot:" + snapshot.snapshotSha256, snapshotSha256: snapshot.snapshotSha256, readBackVerified: true };
+      },
+    },
+    limits: { maxOperations: 4, maxDurationMs: 30_000 },
+  });
+  await gate.beginWork({
+    workId: "work-cancel-gate",
+    allowedPaths: ["src"],
+    executionCommandIds: ["exec.test"],
+    verificationCommandIds: [],
+  });
+  const running = gate.runAllowlisted("exec.test");
+  await started;
+  const stopped = await gate.cancelActiveAttempt({ reason: "independent verifier reproduced a boundary violation" });
+  assert.equal(stopped.status, "cancelled");
+  assert.equal(stopped.containerDestroyed, true);
+  assert.equal(cancellation.workId, "work-cancel-gate");
+  assert.equal(cancellation.attemptId, request.attemptId);
+  assert.equal(cancellation.executionAttempt, request.executionAttempt);
+  assert.equal(cancellation.reason, "independent verifier reproduced a boundary violation");
+  await assert.rejects(() => gate.read("src/value.mjs"), /Work attempt has been stopped/i);
+
+  resolveExecution({
+    commandId: "exec.test", exitCode: 0, signal: null, timedOut: false, spawnError: null,
+    stdout: "late success must not be accepted", stderr: "", outputTruncated: false,
+  });
+  await assert.rejects(() => running, /attempt was stopped/i);
+  gate.endWork();
+});
