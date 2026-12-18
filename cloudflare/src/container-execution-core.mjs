@@ -2,6 +2,17 @@ import { createSnapshotTarStream } from "./snapshot-materializer.mjs";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+function canonicalJson(value) {
+  if (value === undefined) return "null";
+  if (value === null || typeof value !== "object") {
+    const encoded = JSON.stringify(value);
+    if (encoded === undefined) throw new TypeError("Receipt must contain JSON values only");
+    return encoded;
+  }
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const entries = Object.keys(value).filter((key) => value[key] !== undefined).sort();
+  return `{${entries.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+}
 const hex = (bytes) => [...new Uint8Array(bytes)].map((value) => value.toString(16).padStart(2, "0")).join("");
 async function sha256(value) {
   return hex(await crypto.subtle.digest("SHA-256", value));
@@ -234,7 +245,7 @@ export async function executeInFreshContainer({ container, image, request, snaps
     stdoutSha256: await sha256(stdoutBytes),
     stderrSha256: await sha256(stderrBytes),
   };
-  receipt.receiptSha256 = await sha256(encoder.encode(JSON.stringify(receipt)));
+  receipt.receiptSha256 = await sha256(encoder.encode(canonicalJson(receipt)));
   if (!destroyed) throw new Error("Container teardown could not be confirmed; execution is INCONCLUSIVE");
   return { ...result, receipt };
 }
