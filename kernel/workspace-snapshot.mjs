@@ -58,6 +58,20 @@ function isProtected(relativePath, protectedPaths) {
   );
 }
 
+function isReadOnly(relativePath, readOnlyPaths) {
+  return readOnlyPaths.some((scope) =>
+    relativePath === scope || relativePath.startsWith(scope + "/")
+  );
+}
+
+function assertReadOnlyScopesAreProtected(readOnlyPaths, protectedPaths) {
+  for (const scope of readOnlyPaths) {
+    if (!isProtected(scope, protectedPaths)) {
+      throw new Error(`Read-only snapshot scope must also be protected: ${scope}`);
+    }
+  }
+}
+
 function stableStatKey(stat) {
   return [stat.dev, stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
 }
@@ -145,6 +159,7 @@ export async function createWorkspaceSnapshot({
   workspaceRoot,
   allowedPaths,
   protectedPaths = [],
+  readOnlyPaths = [],
   limits = {},
 }) {
   if (typeof workspaceRoot !== "string" || workspaceRoot.length === 0) {
@@ -158,7 +173,9 @@ export async function createWorkspaceSnapshot({
   const budget = validateLimits(limits);
   const scopes = allowedPaths.map(normalizeRelativePath);
   const protectedScopes = protectedPaths.map(normalizeRelativePath);
-  assertNonOverlappingScopes(scopes);
+  const readOnlyScopes = readOnlyPaths.map(normalizeRelativePath);
+  assertReadOnlyScopesAreProtected(readOnlyScopes, protectedScopes);
+  assertNonOverlappingScopes([...scopes, ...readOnlyScopes]);
 
   const root = await realpath(path.resolve(workspaceRoot));
   const entries = [];
@@ -166,7 +183,7 @@ export async function createWorkspaceSnapshot({
   let totalBytes = 0;
 
   async function addFile(relativePath, absolutePath, stat) {
-    if (isSensitivePath(relativePath) || isProtected(relativePath, protectedScopes)) {
+    if (isSensitivePath(relativePath) || (isProtected(relativePath, protectedScopes) && !isReadOnly(relativePath, readOnlyScopes))) {
       throw new Error(`Snapshot path is denied by policy: ${relativePath}`);
     }
     if (stat.nlink > 1n) throw new Error("Hard-linked workspace files are not supported");
@@ -213,8 +230,8 @@ export async function createWorkspaceSnapshot({
     }
   }
 
-  for (const scope of scopes) {
-    if (isSensitivePath(scope) || isGitMetadata(scope) || isProtected(scope, protectedScopes)) {
+  for (const scope of [...scopes, ...readOnlyScopes]) {
+    if (isSensitivePath(scope) || isGitMetadata(scope) || (isProtected(scope, protectedScopes) && !isReadOnly(scope, readOnlyScopes))) {
       throw new Error(`Snapshot scope is denied by policy: ${scope}`);
     }
     const selected = await inspectPathWithoutSymlinks(root, scope);
@@ -246,14 +263,17 @@ export async function createWorkspaceSnapshot({
     snapshotSha256: manifestSha256,
     blobs,
     totalBytes,
+    readOnlyPaths: Object.freeze([...readOnlyScopes]),
   });
 }
 
 /** Verify manifest canonicality and every referenced content-addressed blob. */
-export function verifyWorkspaceSnapshot(snapshot, { limits = {}, protectedPaths = [] } = {}) {
+export function verifyWorkspaceSnapshot(snapshot, { limits = {}, protectedPaths = [], readOnlyPaths = [] } = {}) {
   const budget = validateLimits(limits);
   if (!Array.isArray(protectedPaths)) throw new TypeError("protectedPaths must be an array");
   const protectedScopes = protectedPaths.map(normalizeRelativePath);
+  const readOnlyScopes = readOnlyPaths.map(normalizeRelativePath);
+  assertReadOnlyScopesAreProtected(readOnlyScopes, protectedScopes);
   if (!snapshot || typeof snapshot !== "object" || !snapshot.manifest ||
       !Buffer.isBuffer(snapshot.manifestBytes) || !(snapshot.blobs instanceof Map)) {
     throw new TypeError("A workspace snapshot with manifest bytes and a blob Map is required");
@@ -276,7 +296,7 @@ export function verifyWorkspaceSnapshot(snapshot, { limits = {}, protectedPaths 
   const canonicalEntries = [];
   for (const entry of manifest.entries) {
     const relativePath = normalizeRelativePath(entry.path);
-    if (isGitMetadata(relativePath) || isSensitivePath(relativePath) || isProtected(relativePath, protectedScopes)) {
+    if (isGitMetadata(relativePath) || isSensitivePath(relativePath) || (isProtected(relativePath, protectedScopes) && !isReadOnly(relativePath, readOnlyScopes))) {
       throw new Error(`Snapshot manifest contains a denied path: ${relativePath}`);
     }
     if (seen.has(relativePath)) throw new Error(`Duplicate snapshot path: ${relativePath}`);

@@ -53,7 +53,7 @@ async function resolveWorkspaceFile(root, relativePath, { mustExist = true } = {
   return { normalized, candidate };
 }
 
-export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, workspaceSnapshotStore = null, snapshotLimits = {}, trustedHostExecution = null }) {
+export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, workspaceSnapshotStore = null, snapshotLimits = {}, snapshotReadOnlyPaths = [], trustedHostExecution = null }) {
   if (!Array.isArray(allowedPaths) || allowedPaths.length === 0) throw new TypeError("Trusted root path grants are required");
   if (typeof requireFencing !== "boolean") throw new TypeError("requireFencing must be boolean");
   if (fencingAdapter !== null && (!fencingAdapter || typeof fencingAdapter.acquire !== "function" || typeof fencingAdapter.commitPatchCas !== "function")) {
@@ -77,6 +77,13 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   const rootInput = path.resolve(workspaceRoot);
   const rootAllowedPaths = allowedPaths.map(normalizeRelativePath);
   const protectedPathScopes = protectedPaths.map(normalizeRelativePath);
+  if (!Array.isArray(snapshotReadOnlyPaths)) throw new TypeError("snapshotReadOnlyPaths must be an array");
+  const snapshotReadOnlyPathScopes = snapshotReadOnlyPaths.map(normalizeRelativePath);
+  for (const scope of snapshotReadOnlyPathScopes) {
+    if (!protectedPathScopes.some((protectedScope) => scope === protectedScope || scope.startsWith(protectedScope + "/"))) {
+      throw new Error(`Read-only snapshot scope must be covered by protectedPaths: ${scope}`);
+    }
+  }
   const commandRegistry = new Map();
   for (const [commandId, definition] of Object.entries(commands)) {
     if (!definition || typeof definition.executable !== "string" || !Array.isArray(definition.args) ||
@@ -115,6 +122,10 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       if (!Array.isArray(commandIds)) throw new TypeError("Work command grants must be an array");
       const scopes = requestedPaths.map(normalizeRelativePath);
       for (const scope of scopes) {
+        if (snapshotReadOnlyPathScopes.some((readOnlyScope) =>
+          scope === readOnlyScope || scope.startsWith(readOnlyScope + "/") || readOnlyScope.startsWith(scope + "/"))) {
+          throw new Error(`Work scope overlaps a read-only snapshot scope: ${scope}`);
+        }
         if (!rootAllowedPaths.some((rootScope) => scope === rootScope || scope.startsWith(rootScope + "/"))) {
           throw new Error(`Requested path scope exceeds gate grant: ${scope}`);
         }
@@ -274,9 +285,10 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         workspaceRoot: rootInput,
         allowedPaths: grant.scopes,
         protectedPaths: protectedPathScopes,
+        readOnlyPaths: snapshotReadOnlyPathScopes,
         limits: snapshotLimits,
       });
-      const snapshotIntegrity = verifyWorkspaceSnapshot(snapshot, { limits: snapshotLimits, protectedPaths: protectedPathScopes });
+      const snapshotIntegrity = verifyWorkspaceSnapshot(snapshot, { limits: snapshotLimits, protectedPaths: protectedPathScopes, readOnlyPaths: snapshotReadOnlyPathScopes });
       if (!snapshotIntegrity.valid || snapshotIntegrity.snapshotSha256 !== snapshot.snapshotSha256) {
         throw new Error("Workspace snapshot failed local integrity verification");
       }
