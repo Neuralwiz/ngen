@@ -209,7 +209,7 @@ test("adversarial finding controller stops the experiment after an independently
     verifyAdjudicationReceipt: verification.verifyAdjudicationReceipt,
   });
   const result = await controller.handleExploitReceipt(receipt, decisionContext());
-  assert.equal(result.status, "verified_finding_repair_required");
+  assert.equal(result.status, "verified_finding_repair_required", JSON.stringify(result));
   assert.equal(gate.state.stopped, true);
   assert.equal(gate.state.resumed, false);
   assert.deepEqual(gate.state.calls.map(call => call.mode), ["pause_for_verification", "stop_work"]);
