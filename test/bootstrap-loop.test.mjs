@@ -10,6 +10,7 @@ import { createEventStore } from "../kernel/store.mjs";
 import { createExecutionProvenance } from "../kernel/provenance.mjs";
 import { verifyWork } from "../kernel/verify.mjs";
 import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
+import { decideAdversarialStop } from "../kernel/adversarial-policy.mjs";
 
 async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-bootstrap-"));
