@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { assertSandboxProvider, sandboxProviderSummary } from "./sandbox-provider.mjs";
 import { createWorkspaceSnapshot, verifyWorkspaceSnapshot } from "./workspace-snapshot.mjs";
 import { assertAdversarialStopDecision } from "./adversarial-policy.mjs";
+import { canonicalJson } from "./store.mjs";
 import { spawn } from "node:child_process";
 import { lstat, open, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
@@ -442,7 +443,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
           throw new Error("Cloudflare provider receipt does not reconcile with the authorized Work and observed output");
         }
         const { receiptSha256, ...unsignedReceipt } = receipt;
-        if (digest(Buffer.from(JSON.stringify(unsignedReceipt), "utf8")) !== receiptSha256) {
+        if (digest(Buffer.from(canonicalJson(unsignedReceipt), "utf8")) !== receiptSha256) {
           throw new Error("Cloudflare provider receipt digest is invalid");
         }
       }
