@@ -137,7 +137,7 @@ Bounded completion conditions:
 
 R2 is the immutable byte store, not the Work authority or verifier.
 
-Use the existing content-addressed snapshot protocol for exact workspace snapshots. Extend the same ArtifactRef abstraction for attack sequences, logs, screenshots, telemetry, patches and verifier bundles. Use scoped immutable references and explicit retention. Do not create another journal or put R2 credentials in any Container.
+Use the existing content-addressed snapshot protocol for exact workspace snapshots and generic evidence artifacts. `cloudflare/r2-artifact-store-client.mjs` adapts each artifact to a one-file workspace snapshot; `createEventArtifactStore()` composes that R2 byte store with the existing canonical Event Journal. This deliberately reuses one bucket, one blob namespace and one snapshot contract rather than creating a parallel evidence API. It creates one small manifest per artifact (a future batching optimization), while content-addressed blobs deduplicate identical bytes. Use scoped immutable references and explicit retention. Do not create another journal or put R2 credentials in any Container.
 
 Required R2 lifecycle:
 
@@ -151,7 +151,7 @@ Required R2 lifecycle:
 8. Only then pass the opaque reference to the provider.
 9. Verifier independently reads/reconstructs the same bytes and binds them to its receipt.
 
-The existing client `put()` already performs a read-back reconstruction. Current tests use an in-memory R2 contract double; a live Cloudflare R2 test is still required before claiming the storage boundary works in production. Add lifecycle/GC for expired reservations and orphaned blobs without deleting referenced evidence.
+The existing snapshot client `put()` performs a read-back reconstruction, and the generic Artifact Store adapter reads each ArtifactRef back and verifies exact bytes before returning it. Current tests use in-memory R2 contract doubles; a live Cloudflare R2 test is still required before claiming the storage boundary works in production. Add lifecycle/GC for expired reservations and orphaned blobs without deleting referenced evidence.
 
 PHANTOM reads the existing canonical journal and validates sequence/hash-chain continuity, operation pairing, completion claims and the Red finding lifecycle. It blocks completion while a claim is unadjudicated/inconclusive or a verified finding lacks a later regression resolution. It checks receipt bindings and event order; it does not cryptographically authenticate external providers or reproduce a finding. Its evidence classes must remain explicit:
 
@@ -220,7 +220,7 @@ Use a synthetic game/engineering fixture with deliberate, harmless defects. Blue
 2. Remove verifier fallback and split verifier trust roots.
 3. Finish the generic ArtifactRef/R2 evidence path and retention.
 4. Implement durable permit revocation and race-safe provider cancellation.
-5. Add AttackPlan and independent reproduction. ExploitReceipt schema, read-back verification, canonical journal persistence and finding adjudication/resolution helpers now exist in `kernel/exploit-receipt.mjs`; the deterministic stop-policy contract exists in `kernel/adversarial-policy.mjs`. Neither is yet wired into the Work execution lifecycle.
+5. Add AttackPlan and independent reproduction. ExploitReceipt schema, read-back verification, canonical journal persistence and finding adjudication/resolution helpers now exist in `kernel/exploit-receipt.mjs`; generic R2 artifact storage now composes with the same Event Journal. The deterministic stop-policy contract exists in `kernel/adversarial-policy.mjs`. These contracts are not yet wired into the Work execution lifecycle.
 6. Integrate Blue/Red roles into the existing bounded Work loop; do not create a second scheduler.
 7. Implement proof-then-stop, bounded rounds and regression promotion.
 8. Demonstrate the full synthetic vertical slice with failure injection and restart.
