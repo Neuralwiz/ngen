@@ -57,6 +57,25 @@ export async function reconcileWork({ store, gate, work }) {
     rollbackKeys.add(key);
   }
 
+  const eventIndex = new Map(events.map((event, index) => [event, index]));
+  for (const settlementEvent of settled) {
+    const key = settlementEvent.payload?.idempotencyKey;
+    const intentEvent = startsByKey.get(key);
+    if (!intentEvent || eventIndex.get(intentEvent) >= eventIndex.get(settlementEvent)) {
+      return inconclusive("Operation settlement appears before its durable intent.", { operationKey: key });
+    }
+  }
+  for (const rollbackEvent of rolledBack) {
+    const key = rollbackEvent.payload?.idempotencyKey;
+    const settlementEvent = settled.find((event) => event.payload?.idempotencyKey === key);
+    if (!settlementEvent || eventIndex.get(settlementEvent) >= eventIndex.get(rollbackEvent)) {
+      return inconclusive("Rollback receipt appears before its applied settlement.", { operationKey: key });
+    }
+  }
+  if (completed.length === 1 && events.at(-1) !== completed[0]) {
+    return inconclusive("Events appear after the terminal completion receipt.");
+  }
+
   const unresolved = [...startsByKey.keys()].filter((key) => !settlementsByKey.has(key));
   if (unresolved.length) {
     return inconclusive("An operation intent has no durable settlement. The effect may or may not have occurred; automatic replay is forbidden.", { unresolvedOperationKeys: unresolved });
