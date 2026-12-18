@@ -131,6 +131,19 @@ test("verification detects altered blob bytes and altered manifest bytes", async
     () => verifyWorkspaceSnapshot({ ...snapshot, manifestBytes: Buffer.from("{}") }),
     /canonical|digest/i,
   );
+  const orphanBlobs = new Map(snapshot.blobs);
+  orphanBlobs.set(`sha256:${"f".repeat(64)}`, Buffer.from("orphan"));
+  assert.throws(
+    () => verifyWorkspaceSnapshot({ ...snapshot, blobs: orphanBlobs }),
+    /unreferenced or missing blobs/i,
+  );
+  assert.throws(
+    () => verifyWorkspaceSnapshot({
+      ...snapshot,
+      manifest: { ...snapshot.manifest, unboundMetadata: "not hashed" },
+    }),
+    /unknown or missing fields/i,
+  );
 });
 
 test("snapshot refuses a symlink as the selected scope", async (t) => {
