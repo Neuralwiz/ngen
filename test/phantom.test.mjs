@@ -294,3 +294,16 @@ test("PHANTOM rejects adjudication bound to a different target or scope", async 
   assert.equal(result.verdict, "FAIL");
   assert.equal(result.finding, "FINDING_EVIDENCE_DIVERGENCE");
 });
+
+
+test("PHANTOM requires every finding regression receipt to bind the final candidate", async (t) => {
+  const store = await makeStore(t);
+  const original = "1".repeat(64), scope = "2".repeat(64);
+  await appendFindingClaim(store, "work-a", original, scope);
+  await appendFindingAdjudication(store, "work-a", original, scope, "verified_finding");
+  await appendFindingResolution(store, "work-a", "3".repeat(64));
+  await appendVerifiedCompletion(store, "work-a", "4".repeat(64));
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(result.finding, "FINDING_EVIDENCE_DIVERGENCE");
+});
