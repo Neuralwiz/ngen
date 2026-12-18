@@ -44,7 +44,7 @@ A plane may return facts or proposals to another plane; it may not assume the ot
 - A killable process tree and bounded stdout/stderr capture.
 - Immutable/pinned runtime and toolchain identity, or explicit reporting that identity is only host-asserted.
 
-A child process, Node worker, command allowlist, temporary directory or separate verifier process is **not** by itself a security sandbox. If the required isolation provider is missing or cannot prove its configured boundary, execution of untrusted code must fail closed. There is no silent fallback to the current local-process prototype.
+A child process, Node worker, command allowlist, temporary directory or separate verifier process is **not** by itself a security sandbox. The execution gate now rejects command execution by default when no provider is configured. A provider must declare filesystem isolation, no host credentials, network isolation, resource limits, process-tree termination, bounded output and a pinned runtime digest. These declarations are a configuration contract, not independent runtime attestation; a real provider still needs adversarial host-level validation. The only host-process path is an explicit trusted-fixture opt-in with a documented operator reason. If the required isolation provider is missing or cannot prove its configured boundary, execution of untrusted code must fail closed. There is no silent fallback to the local-process prototype.
 
 The execution adapter returns observations and receipts; it cannot set the final verification verdict.
 
@@ -131,6 +131,6 @@ No merge, push to the target repository, release or deployment is part of this p
 
 ## Current implementation truth
 
-The existing `kernel/loop.mjs`, `gate.mjs`, `verify.mjs`, `store.mjs`, `reconcile.mjs` and `provenance.mjs` are a local prototype. They provide useful policy checks, scoped patching, a separate verifier process, hash-chained local events, artifacts and reconciliation. They do **not** yet provide OS-level sandboxing, independent verification isolation, cross-process journal transactions, immutable evidence storage or production distributed fencing. The current synthetic fixture is not the real-repository proof described above.
+The existing `kernel/loop.mjs`, `gate.mjs`, `sandbox-provider.mjs`, `verify.mjs`, `store.mjs`, `reconcile.mjs` and `provenance.mjs` are a local prototype. They provide useful policy checks, scoped patching, a fail-closed sandbox-provider interface, an explicitly opt-in trusted-host path used only by the synthetic fixture, a separate verifier process, hash-chained local events, artifacts and reconciliation. They do **not** yet provide OS-level sandboxing, independent verification isolation, cross-process journal transactions, immutable evidence storage or production distributed fencing. The current synthetic fixture is not the real-repository proof described above.
 
 Do not rename these limitations away. Promote only the guarantees that are implemented and tested.
