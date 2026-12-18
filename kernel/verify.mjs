@@ -10,7 +10,10 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
   for (const commandId of commandIds) {
     let result;
     try {
-      result = await (gate.runVerificationAllowlisted ?? gate.runAllowlisted).call(gate, commandId);
+      if (typeof gate?.runVerificationAllowlisted !== "function") {
+        throw new Error("Independent verification provider is not configured; execution provider fallback is forbidden");
+      }
+      result = await gate.runVerificationAllowlisted(commandId);
     } catch (error) {
       observations.push({ commandId, outcome: "not_run", error: error.message });
       verdict = "INCONCLUSIVE";
