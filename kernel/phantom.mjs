@@ -191,6 +191,9 @@ function analyzeVerificationProvenance(events, {
     event.payload?.idempotencyKey === operationKey
   );
   const commandIds = payload.verificationCommandIds;
+  if (observations.some((event) => events.indexOf(event) >= events.indexOf(verification))) {
+    return { valid: false, reason: "A verifier command observation occurred after its verification verdict." };
+  }
   if (!Array.isArray(commandIds) || commandIds.length === 0 ||
       !commandIds.every((id) => typeof id === "string" && id.length > 0) ||
       observations.length !== commandIds.length ||
@@ -207,6 +210,8 @@ function analyzeVerificationProvenance(events, {
 
   const attemptIds = new Set();
   const executionAttempts = new Set();
+  const snapshotRefs = new Set();
+  const snapshotHashes = new Set();
   for (let index = 0; index < observations.length; index += 1) {
     const event = observations[index];
     const item = event.payload ?? {};
@@ -254,6 +259,8 @@ function analyzeVerificationProvenance(events, {
       }
       attemptIds.add(item.attemptId);
       executionAttempts.add(item.executionAttempt);
+      snapshotRefs.add(item.workspaceSnapshotRef);
+      snapshotHashes.add(item.workspaceSnapshotSha256);
     } else if (item.executionMode === "explicit-trusted-host") {
       if (requiresSandbox || typeof item.trustedHostReason !== "string" || item.trustedHostReason.trim().length < 12) {
         return { valid: false, reason: "Trusted-host verification cannot establish an adversarial security completion." };
@@ -263,6 +270,9 @@ function analyzeVerificationProvenance(events, {
     }
   }
 
+  if (snapshotRefs.size > 1 || snapshotHashes.size > 1) {
+    return { valid: false, reason: "Verifier commands did not use the same immutable workspace snapshot." };
+  }
   const last = observations.at(-1).payload;
   const sandbox = last.executionMode === "sandbox-provider";
   const expected = {
