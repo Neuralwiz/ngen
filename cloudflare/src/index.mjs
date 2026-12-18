@@ -1,3 +1,5 @@
+import { handleSnapshotStoreRequest } from "./snapshot-store.mjs";
+
 const VERSION = "0.1.0-edge-bootstrap";
 
 const securityHeaders = Object.freeze({
@@ -70,6 +72,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
+    const snapshotResponse = await handleSnapshotStoreRequest(request, env);
+    if (snapshotResponse) return snapshotResponse;
 
     if (request.method !== "GET" && request.method !== "HEAD") {
       return json({ error: "method_not_allowed" }, 405);
@@ -94,7 +98,7 @@ export default {
           control: "edge-bootstrap-online",
           execution: "not-configured",
           verification: "local-prototype",
-          evidence: "remote-store-not-configured",
+          evidence: env.NGEN_SNAPSHOTS ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
         },
         safety: {
           untrustedRepositoryExecution: "blocked",
