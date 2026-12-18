@@ -30,7 +30,9 @@ function safePayload(event) {
   const safe = {};
   const fieldsByType = {
     "work.transition": ["state"],
-    "operation.settled": ["outcome", "resultSha256"],
+    "operation.started": ["idempotencyKey", "capability", "proposedSha256"],
+    "operation.settled": ["idempotencyKey", "outcome", "resultSha256"],
+    "operation.rolled_back": ["idempotencyKey", "restoredSha256"],
     "verification.completed": ["verdict", "targetDigest"],
     "work.completed": ["status", "targetDigest"],
   };
@@ -100,8 +102,9 @@ export function reconstructWorkTimeline({ events, workId }) {
  */
 export function challengeCompletion({ events, workId, observedTargetDigest } = {}) {
   const projection = reconstructWorkTimeline({ events, workId });
-  const timeline = projection.timeline;
-  const completion = [...timeline].reverse().find((event) => event.type === "work.completed");
+  const selected = events.filter((event) => event.workId === workId);
+  const completions = selected.filter((event) => event.type === "work.completed");
+  const completion = completions.at(-1);
   if (!completion) {
     return Object.freeze({
       verdict: "INCONCLUSIVE",
@@ -111,27 +114,79 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     });
   }
 
-  const targetDigest = completion.payload?.targetDigest;
-  const completionSequence = completion.sequence;
-  const prior = timeline.filter((event) => event.sequence < completionSequence);
-  const applied = [...prior].reverse().find((event) =>
-    event.type === "operation.settled" &&
-    event.payload?.outcome === "applied" &&
-    event.payload?.resultSha256 === targetDigest
-  );
-  const verified = [...prior].reverse().find((event) =>
-    event.type === "verification.completed" &&
-    event.payload?.verdict === "PASS" &&
-    event.payload?.targetDigest === targetDigest &&
-    Number.isSafeInteger(event.payload?.evidenceRefCount) &&
-    event.payload.evidenceRefCount > 0
-  );
-
-  if (!/^[a-f0-9]{64}$/.test(targetDigest ?? "") || !applied || !verified) {
+  if (completions.length !== 1 || selected.at(-1) !== completion) {
     return Object.freeze({
       verdict: "FAIL",
       finding: "DIVERGENCE",
-      reason: "Completion claim lacks a preceding applied operation and matching PASS verification with evidence references.",
+      reason: "The Work has duplicate completion receipts or journal events after its terminal completion.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  const targetDigest = completion.payload?.targetDigest;
+  if (!/^[a-f0-9]{64}$/.test(targetDigest ?? "")) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "DIVERGENCE",
+      reason: "Completion receipt does not contain a valid target digest.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  const completionIndex = selected.indexOf(completion);
+  const prior = selected.slice(0, completionIndex);
+  const verification = [...prior].reverse().find((event) =>
+    event.type === "verification.completed" &&
+    event.payload?.targetDigest === targetDigest
+  );
+  const applied = [...prior].reverse().find((event) => {
+    if (event.type !== "operation.settled" ||
+        event.payload?.outcome !== "applied" ||
+        event.payload?.resultSha256 !== targetDigest) return false;
+    const key = event.payload?.idempotencyKey;
+    if (typeof key !== "string" || !key) return false;
+    const start = prior.find((candidate) =>
+      candidate.type === "operation.started" &&
+      candidate.payload?.idempotencyKey === key &&
+      candidate.payload?.proposedSha256 === targetDigest
+    );
+    return Boolean(start && prior.indexOf(start) < prior.indexOf(event));
+  });
+
+  if (!applied || !verification || prior.indexOf(verification) < prior.indexOf(applied)) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "DIVERGENCE",
+      reason: "Completion is not backed by a preceding applied operation and a later verification receipt for the same target digest.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  const evidenceRefs = verification.payload?.evidenceRefs;
+  const validEvidenceRefs = Array.isArray(evidenceRefs) && evidenceRefs.length > 0 &&
+    evidenceRefs.every((ref) =>
+      ref && ref.algorithm === "sha256" &&
+      /^[a-f0-9]{64}$/.test(ref.digest ?? "") &&
+      Number.isSafeInteger(ref.byteLength) && ref.byteLength >= 0
+    );
+  if (!validEvidenceRefs) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "DIVERGENCE",
+      reason: "Verification receipt has missing or malformed evidence references.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  const key = applied.payload.idempotencyKey;
+  const rollbackAfterApply = prior.some((event) =>
+    event.type === "operation.rolled_back" && event.payload?.idempotencyKey === key
+  );
+  if (rollbackAfterApply) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "DIVERGENCE",
+      reason: "The operation supporting completion was subsequently rolled back.",
       projectionDigest: projection.projectionDigest,
     });
   }
@@ -140,7 +195,17 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     return Object.freeze({
       verdict: "INCONCLUSIVE",
       finding: "UNKNOWN",
-      reason: "Journal evidence supports the historical completion claim, but no current-state observation was supplied.",
+      reason: "Historical journal evidence is internally consistent, but no current-state observation was supplied.",
+      targetDigest,
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  if (!/^[a-f0-9]{64}$/.test(observedTargetDigest)) {
+    return Object.freeze({
+      verdict: "INCONCLUSIVE",
+      finding: "UNKNOWN",
+      reason: "Current-state observation is missing a valid SHA-256 digest.",
       targetDigest,
       projectionDigest: projection.projectionDigest,
     });
@@ -158,9 +223,10 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   }
 
   return Object.freeze({
-    verdict: "PASS",
+    // PHANTOM is not the verifier and must never issue PASS itself.
+    verdict: "INCONCLUSIVE",
     finding: "CONSISTENT_WITH_OBSERVATION",
-    reason: "The historical completion receipt is supported by a matching applied operation, PASS verification evidence, and the supplied current-state digest.",
+    reason: "Journal evidence and the supplied current-state digest are consistent. The independent verifier remains the only authority that can issue PASS.",
     targetDigest,
     observedTargetDigest,
     projectionDigest: projection.projectionDigest,
