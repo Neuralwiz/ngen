@@ -39,6 +39,9 @@ function safePayload(event) {
     "red.finding_claimed": ["claimId", "receiptDigest", "targetDigest", "scopeDigest", "redRunId", "redProducerId", "redTrustDomain"],
     "red.finding_adjudicated": ["claimId", "status", "verifierReceiptDigest", "targetDigest", "scopeDigest", "verifierRunId", "verifierId", "verifierTrustDomain"],
     "red.finding_resolved": ["claimId", "regressionReceiptDigest", "repairedTargetDigest", "verifierRunId", "verifierId", "verifierTrustDomain"],
+    "adversarial.stop_requested": ["decisionDigest", "action", "claimId", "targetDigest", "scopeDigest", "reason"],
+    "adversarial.stop_enforced": ["decisionDigest", "status", "cancellationStatus"],
+    "adversarial.resume_authorized": ["decisionDigest", "claimId", "adjudicationReceiptDigest"],
   };
   for (const key of fieldsByType[event.type] ?? []) {
     const value = source[key];
@@ -46,6 +49,10 @@ function safePayload(event) {
   }
   if (event.type === "verification.completed" || event.type === "work.completed") {
     safe.evidenceRefCount = Array.isArray(source.evidenceRefs) ? source.evidenceRefs.length : 0;
+  }
+  if (event.type === "adversarial.stop_enforced") {
+    safe.containerDestroyed = source.containerDestroyed === true;
+    safe.outcomeUnknown = source.outcomeUnknown === true;
   }
   return Object.freeze(safe);
 }
@@ -63,6 +70,110 @@ function safeEvent(event) {
   });
 }
 
+
+
+function analyzeStopLifecycle(events) {
+  const requests = events.filter((event) => event.type === "adversarial.stop_requested");
+  const enforcements = events.filter((event) => event.type === "adversarial.stop_enforced");
+  const resumes = events.filter((event) => event.type === "adversarial.resume_authorized");
+  const adjudications = events.filter((event) => event.type === "red.finding_adjudicated");
+  const byDecision = new Map();
+  for (const event of enforcements) {
+    const digest = event.payload?.decisionDigest;
+    if (typeof digest === "string") byDecision.set(digest, [...(byDecision.get(digest) ?? []), event]);
+  }
+
+  let anomalies = 0;
+  let unresolved = 0;
+  let unconfirmed = 0;
+  let unknownOutcomes = 0;
+  let unresolvedPauses = 0;
+  const validDigest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  const validId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
+
+  for (const request of requests) {
+    const payload = request.payload ?? {};
+    if (!validDigest(payload.decisionDigest) || typeof payload.action !== "string" ||
+        !validDigest(payload.targetDigest) || !validDigest(payload.scopeDigest) ||
+        (payload.action === "pause_for_independent_verification" && !validId(payload.claimId))) {
+      anomalies += 1;
+      unresolved += 1;
+      continue;
+    }
+    const matches = byDecision.get(payload.decisionDigest) ?? [];
+    if (matches.length === 0) {
+      unresolved += 1;
+    } else if (matches.length !== 1 || events.indexOf(matches[0]) <= events.indexOf(request)) {
+      anomalies += 1;
+    } else {
+      const result = matches[0].payload ?? {};
+      if (typeof result.status !== "string" || typeof result.cancellationStatus !== "string" ||
+          typeof result.containerDestroyed !== "boolean" || typeof result.outcomeUnknown !== "boolean") {
+        anomalies += 1;
+      } else {
+        if (!result.containerDestroyed || result.status === "inconclusive") unconfirmed += 1;
+        if (result.outcomeUnknown || result.status === "stopped_outcome_unknown") unknownOutcomes += 1;
+      }
+    }
+
+    if (payload.action === "pause_for_independent_verification") {
+      const laterResumes = resumes.filter((event) =>
+        event.payload?.claimId === payload.claimId &&
+        events.indexOf(event) > events.indexOf(request)
+      );
+      const laterTerminalStops = requests.filter((event) =>
+        event !== request && event.payload?.claimId === payload.claimId &&
+        events.indexOf(event) > events.indexOf(request) &&
+        typeof event.payload?.action === "string" &&
+        event.payload.action.startsWith("stop_experiment_")
+      );
+      if (laterResumes.length > 1 || (laterResumes.length > 0 && laterTerminalStops.length > 0)) {
+        anomalies += 1;
+      } else if (laterResumes.length === 1) {
+        const resume = laterResumes[0];
+        const matchingAdjudication = adjudications.find((event) =>
+          event.payload?.claimId === payload.claimId &&
+          event.payload?.verifierReceiptDigest === resume.payload?.adjudicationReceiptDigest &&
+          ["not_reproduced", "false_positive"].includes(event.payload?.status) &&
+          events.indexOf(event) < events.indexOf(resume)
+        );
+        if (!validDigest(resume.payload?.decisionDigest) ||
+            !validDigest(resume.payload?.adjudicationReceiptDigest) || !matchingAdjudication) {
+          anomalies += 1;
+        }
+      } else if (laterTerminalStops.length === 0) {
+        unresolvedPauses += 1;
+      }
+    }
+  }
+
+  for (const event of enforcements) {
+    const digest = event.payload?.decisionDigest;
+    const matches = requests.filter((request) => request.payload?.decisionDigest === digest);
+    if (!validDigest(digest) || matches.length !== 1) anomalies += 1;
+  }
+  for (const resume of resumes) {
+    const matchingAdjudication = adjudications.find((event) =>
+      event.payload?.claimId === resume.payload?.claimId &&
+      event.payload?.verifierReceiptDigest === resume.payload?.adjudicationReceiptDigest &&
+      ["not_reproduced", "false_positive"].includes(event.payload?.status) &&
+      events.indexOf(event) < events.indexOf(resume)
+    );
+    if (!validDigest(resume.payload?.decisionDigest) ||
+        !validId(resume.payload?.claimId) ||
+        !validDigest(resume.payload?.adjudicationReceiptDigest) ||
+        !matchingAdjudication) anomalies += 1;
+  }
+
+  return Object.freeze({
+    stopRequestCount: requests.length,
+    stopEnforcementCount: enforcements.length,
+    unresolvedStopRequests: unresolved + unresolvedPauses,
+    unconfirmedStops: unconfirmed,
+    unknownStopOutcomes: unknownOutcomes,
+    stopAnomalies: anomalies,
+  });
+}
 
 function analyzeFindingLifecycle(events, expectedTargetDigest = null) {
   const claims = events.filter((event) => event.type === "red.finding_claimed");
@@ -225,10 +336,12 @@ export function reconstructWorkTimeline({ events, workId }) {
       startsByKey.get(key) !== 1 || settlementsByKey.get(key) !== 1;
   }).length;
   const findingLifecycle = analyzeFindingLifecycle(selected);
+  const stopLifecycle = analyzeStopLifecycle(selected);
   const summary = Object.freeze({
     workId,
     eventCount: selected.length,
     ...findingLifecycle,
+    ...stopLifecycle,
     firstSequence: selected[0]?.sequence ?? null,
     lastSequence: selected.at(-1)?.sequence ?? null,
     latestState: latestTransition?.payload?.state ?? null,
@@ -287,6 +400,39 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
 
   const completionIndex = selected.indexOf(completion);
   const prior = selected.slice(0, completionIndex);
+  const stopLifecycle = analyzeStopLifecycle(prior);
+  if (stopLifecycle.stopAnomalies > 0) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "STOP_EVIDENCE_DIVERGENCE",
+      reason: "Stop requests, enforcement receipts or verifier-resume events are duplicated, unbound or out of order.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+  if (stopLifecycle.unconfirmedStops > 0) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "STOP_ENFORCEMENT_UNCONFIRMED",
+      reason: "At least one terminal stop lacks confirmed container teardown.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+  if (stopLifecycle.unresolvedStopRequests > 0) {
+    return Object.freeze({
+      verdict: "INCONCLUSIVE",
+      finding: "UNENFORCED_STOP_REQUEST",
+      reason: "A stop request has no confirmed enforcement or adjudication-driven resume.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+  if (stopLifecycle.unknownStopOutcomes > 0) {
+    return Object.freeze({
+      verdict: "INCONCLUSIVE",
+      finding: "STOP_OUTCOME_UNKNOWN",
+      reason: "The process was stopped, but its prior execution outcome remains unknown.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
   const findingLifecycle = analyzeFindingLifecycle(prior, targetDigest);
   if (findingLifecycle.findingAnomalies > 0) {
     return Object.freeze({
