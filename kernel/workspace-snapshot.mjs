@@ -209,7 +209,7 @@ export async function createWorkspaceSnapshot({
 
   async function walk(relativePath, absolutePath, stat) {
     if (isGitMetadata(relativePath)) return;
-    if (isSensitivePath(relativePath) || isProtected(relativePath, protectedScopes)) {
+    if (isSensitivePath(relativePath) || (isProtected(relativePath, protectedScopes) && !isReadOnly(relativePath, readOnlyScopes))) {
       throw new Error(`Snapshot path is denied by policy: ${relativePath}`);
     }
     if (stat.isSymbolicLink()) throw new Error("Workspace symlinks are not supported");

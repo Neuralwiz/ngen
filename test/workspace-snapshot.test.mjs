@@ -166,3 +166,46 @@ test("snapshot canonical encoding matches the cross-runtime golden vector", asyn
   assert.equal(snapshot.snapshotSha256, "e4e45dad5560960babee3a36ad9aded818897e3087528861d84843a5a6dc8401");
   assert.equal(snapshot.manifest.entries[0].sha256, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
 });
+
+
+test("snapshot includes sealed read-only paths while protecting them from mutation policy", async (t) => {
+  const root = await fixture(t);
+  await mkdir(path.join(root, "src"), { recursive: true });
+  await mkdir(path.join(root, "test"), { recursive: true });
+  await writeFile(path.join(root, "src", "candidate.mjs"), "export const candidate = true;\n");
+  await writeFile(path.join(root, "test", "acceptance.test.mjs"), "assert.equal(true, true);\n");
+
+  const snapshot = await createWorkspaceSnapshot({
+    workspaceRoot: root,
+    allowedPaths: ["src"],
+    protectedPaths: ["test"],
+    readOnlyPaths: ["test"],
+  });
+  assert.deepEqual(snapshot.manifest.entries.map((entry) => entry.path), [
+    "src/candidate.mjs",
+    "test/acceptance.test.mjs",
+  ]);
+  assert.deepEqual(snapshot.readOnlyPaths, ["test"]);
+  assert.equal(verifyWorkspaceSnapshot(snapshot, {
+    protectedPaths: ["test"],
+    readOnlyPaths: ["test"],
+  }).valid, true);
+  assert.throws(() => verifyWorkspaceSnapshot(snapshot, { protectedPaths: ["test"] }), /denied by policy/i);
+  await assert.rejects(() => createWorkspaceSnapshot({
+    workspaceRoot: root,
+    allowedPaths: ["src", "test"],
+    protectedPaths: ["test"],
+  }), /denied by policy/i);
+  await assert.rejects(() => createWorkspaceSnapshot({
+    workspaceRoot: root,
+    allowedPaths: ["src"],
+    protectedPaths: [],
+    readOnlyPaths: ["test"],
+  }), /must also be protected/i);
+  await assert.rejects(() => createWorkspaceSnapshot({
+    workspaceRoot: root,
+    allowedPaths: ["src"],
+    protectedPaths: ["test"],
+    readOnlyPaths: ["test/acceptance.test.mjs"],
+  }), /overlap/i);
+});
