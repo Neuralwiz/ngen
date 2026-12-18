@@ -42,6 +42,16 @@ function normalizeRepoPath(value) {
   return parts.join("/");
 }
 
+function isSensitivePath(filePath) {
+  const segments = filePath.toLowerCase().split("/");
+  const name = segments.at(-1);
+  if (segments.includes(".ssh") || segments.includes("private-keys") || segments.includes("secrets")) return true;
+  if (name === ".env" || name === ".env.local" || name === ".env.production" || name === ".env.development") return true;
+  if (name.startsWith(".env.") && ![".env.example", ".env.sample", ".env.template"].includes(name)) return true;
+  if (/^(id_rsa|id_ed25519|credentials\.json|service-account\.json)$/.test(name)) return true;
+  return /\.(pem|key|p12|pfx)$/i.test(name);
+}
+
 function isWithinPrefix(filePath, prefix) {
   return filePath === prefix || filePath.startsWith(prefix + "/");
 }
@@ -164,6 +174,7 @@ export function createGitHubWorkspaceAdapter({
     let declaredTotal = 0;
     const selected = entries.map((entry) => {
       const relativePath = normalizeRepoPath(entry.path);
+      if (isSensitivePath(relativePath)) throw new Error(`Sensitive path is not permitted in a repository workspace: ${relativePath}`);
       if (entry.mode !== "100644" && entry.mode !== "100755") {
         throw new Error(`Unsupported Git file mode for ${relativePath}; symlinks and submodules are denied`);
       }
@@ -239,6 +250,7 @@ export function createGitHubWorkspaceAdapter({
       for (const entry of entries) {
         const childRelative = relative ? `${relative}/${entry.name}` : entry.name;
         const safePath = normalizeRepoPath(childRelative);
+        if (isSensitivePath(safePath)) throw new Error(`Candidate contains a sensitive path: ${safePath}`);
         const absolute = path.join(directory, entry.name);
         if (entry.isSymbolicLink()) throw new Error(`Candidate contains a symbolic link: ${safePath}`);
         if (entry.isDirectory()) {
