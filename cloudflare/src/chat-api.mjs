@@ -82,6 +82,12 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
       operatorConfigured:typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32,
       authenticated:authorized,
       executionToolsConnected:false,
+      runtime:{
+        workKernelConnected:false,
+        executionProviderConfigured:Boolean(env.NGEN_EXECUTION),
+        verificationProviderConfigured:Boolean(env.NGEN_VERIFICATION),
+        snapshotStoreConfigured:Boolean(env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN),
+      },
     });
   }
   if (url.pathname !== "/api/chat" || request.method !== "POST") return null;
@@ -125,7 +131,41 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
     return json({error:upstream.status===401?"model_auth_failed":upstream.status===429?"model_rate_limited":"model_upstream_failed"},status);
   }
   if(!upstream.body) return json({error:"model_response_empty"},502);
-  return new Response(upstream.body,{
+  const encoder = new TextEncoder();
+  const activityFrame = (title, detail, state = "done") => encoder.encode(
+    `data: ${JSON.stringify({ type: "ngen.activity", title, detail, state })}\\n\\n`,
+  );
+  const stream = new ReadableStream({
+    async start(controller) {
+      const reader = upstream.body.getReader();
+      try {
+        controller.enqueue(activityFrame(
+          "Model stream connected",
+          "The Worker received the xAI response headers. Response chunks are now forwarded to the chat.",
+          "done",
+        ));
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          controller.enqueue(value);
+        }
+        controller.enqueue(activityFrame(
+          "Model stream completed",
+          "The upstream response ended. This confirms a chat response only; no Work was executed.",
+          "done",
+        ));
+        controller.close();
+      } catch (error) {
+        controller.error(error);
+      } finally {
+        reader.releaseLock();
+      }
+    },
+    async cancel(reason) {
+      try { await upstream.body.cancel(reason); } catch { /* upstream cancellation is best-effort */ }
+    },
+  });
+  return new Response(stream,{
     status:200,
     headers:{
       "content-type":"text/event-stream; charset=utf-8",
