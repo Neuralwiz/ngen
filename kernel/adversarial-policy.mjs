@@ -56,7 +56,7 @@ function continueDecision(input, reason, extra = {}) {
     requireOwner: false,
     verifiedFinding: false,
     adjudicationReceiptDigest: null,
-    claimId: input.claim?.claimId ?? null,
+    claimId: ID.test(input.claim?.claimId ?? "") ? input.claim.claimId : null,
     ...extra,
   });
 }
@@ -69,7 +69,7 @@ function stopWork(input, action, reason) {
     requireOwner: action !== "stop_work_emergency",
     verifiedFinding: false,
     adjudicationReceiptDigest: null,
-    claimId: input.claim?.claimId ?? null,
+    claimId: ID.test(input.claim?.claimId ?? "") ? input.claim.claimId : null,
   });
 }
 function validateClaim(claim, input) {
