@@ -4,7 +4,7 @@ NGEN is an evidence-first intelligent work system. Its core rule is: **models pr
 
 ## Current implementation
 
-The first executable component is the minimal Bootstrap Core under `kernel/`. It is a local, single-process prototype for an isolated Engineering work loop:
+The first executable component is the minimal Bootstrap Core under `kernel/`. It is a local, single-process prototype for a scoped Engineering work loop:
 
 `INTAKE → OBSERVE → DECIDE → GATE_EXECUTE → VERIFY → COMMIT_OR_ROLLBACK`
 
