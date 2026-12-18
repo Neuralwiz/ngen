@@ -37,12 +37,15 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       evidenceRef: evidence,
     });
 
-    if (result.timedOut || result.spawnError || result.exitCode === null) {
-      verdict = "INCONCLUSIVE";
+    // A non-zero exit is a concrete failure even if its diagnostics were truncated.
+    if (result.exitCode !== null && result.exitCode !== 0) {
+      verdict = "FAIL";
       break;
     }
-    if (result.exitCode !== 0) {
-      verdict = "FAIL";
+    // Never certify success when execution or its evidence is incomplete.
+    if (result.timedOut || result.spawnError || result.exitCode === null ||
+        result.signal !== null && result.signal !== undefined || result.outputTruncated) {
+      verdict = "INCONCLUSIVE";
       break;
     }
   }
