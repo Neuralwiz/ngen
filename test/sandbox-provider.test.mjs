@@ -26,6 +26,7 @@ function createSnapshotStore(onPut = () => {}) {
       return {
         snapshotRef: `snapshot:${snapshot.snapshotSha256}`,
         snapshotSha256: snapshot.snapshotSha256,
+        readBackVerified: true,
       };
     },
   };
@@ -100,7 +101,7 @@ test("provider executes through its adapter with network and credentials denied 
       ...createSnapshotStore(),
       async put(snapshot, context) {
         stagedContext = context;
-        return { snapshotRef: `snapshot:${snapshot.snapshotSha256}`, snapshotSha256: snapshot.snapshotSha256 };
+        return { snapshotRef: `snapshot:${snapshot.snapshotSha256}`, snapshotSha256: snapshot.snapshotSha256, readBackVerified: true };
       },
     },
   });
@@ -129,6 +130,10 @@ test("provider executes through its adapter with network and credentials denied 
     assert.equal(Object.hasOwn(request, forbidden), false, `provider request must not contain ${forbidden}`);
   }
   assert.equal(result.workspaceSnapshotSha256, request.snapshotSha256);
+  assert.equal(result.snapshotReadBackVerified, true);
+  assert.equal(result.workId, request.workId);
+  assert.equal(result.attemptId, request.attemptId);
+  assert.equal(result.executionAttempt, request.executionAttempt);
   gate.endWork();
 });
 
