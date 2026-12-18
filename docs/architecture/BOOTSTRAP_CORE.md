@@ -13,7 +13,7 @@ The first slice is deliberately local and single-process. Its only end-to-end fi
 - `kernel/loop.mjs`: bounded Work state machine. The planner is an injected decision adapter; the loop accepts only `PLAN_UPDATE`, `PROPOSE_OP` and `ASK_OWNER`.
 - `kernel/gate.mjs`: trusted path/command gate. Model proposals cannot supply executables, shell strings, command arguments, environment variables or expanded grants.
 - `kernel/store.mjs`: append-only JSONL event journal with sequence/hash-chain validation and SHA-256 content-addressed artifacts.
-- `kernel/verify.mjs`: runs only verifier command IDs fixed in Work intake and emits evidence artifacts plus PASS/FAIL/INCONCLUSIVE.
+- `kernel/verify.mjs`: runs only verifier command IDs fixed in Work intake and emits evidence artifacts plus PASS/FAIL/INCONCLUSIVE.\n- `kernel/provenance.mjs`: snapshots the actual Node process runtime and validates optional host-reported image, lockfile and environment digests. The canonical manifest digest is bound to Work intake and completion receipts.
 
 ## Safety boundary and current limitations
 
@@ -24,7 +24,7 @@ The first slice is deliberately local and single-process. Its only end-to-end fi
 5. A Work ID with journal history but no completed receipt is quarantined by `run()` as INCONCLUSIVE. `loop.reconcile(work)` is a separate read-only inspection: it checks operation intent/settlement pairing, before/proposed artifact hashes, observation artifact hashes, and current workspace digests. It never resumes, retries, runs verifiers, rolls back, or writes. An unmatched intent, missing/corrupt artifact, or workspace divergence remains INCONCLUSIVE and requires owner review. A reconciled effect is not the same as a completed Work.
 6. Local artifacts and journal files rely on host filesystem permissions; encryption, retention/garbage collection and multi-user access control are not implemented.
 7. A PASS marks the isolated workspace result verified. It does not create a Git commit, merge a branch, deploy or write to an external repository.
-8. Automatic rollback is attempted after FAIL or INCONCLUSIVE verification. If the workspace changed after the patch, rollback is refused rather than overwriting newer content.
+8. Automatic rollback is attempted after FAIL or INCONCLUSIVE verification. If the workspace changed after the patch, rollback is refused rather than overwriting newer content.\n9. Execution provenance is descriptive evidence, not remote attestation. Node version, ABI, platform, architecture and executable path are observed from the current process. Optional image/lockfile/environment digests are host-reported assertions; NGEN does not independently hash those inputs or prove container identity, isolation, or that a reported image actually launched the process.
 
 ## Two-zone bootstrap rule
 
@@ -57,7 +57,7 @@ The test suite creates disposable fixture workspaces and checks PASS, FAIL with 
 Before calling this a production bootstrap kernel, add:
 - an OS/container/VM sandbox with network and secret isolation before executing any untrusted repository code;
 - cross-process atomic journal/state semantics and durable operation reconciliation;
-- immutable verifier/toolchain identities and pinned environment images;
+- independently attested immutable verifier/toolchain identities and pinned environment images (the current provenance manifest only records observed runtime facts and host-reported digests);
 - a crash-recovery protocol for every supported effect;
 - security, fault-injection, concurrency and held-out benchmark coverage;
 - reviewed G2 ADRs and an accepted G3 gate.
