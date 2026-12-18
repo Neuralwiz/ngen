@@ -63,3 +63,62 @@ test("Cloudflare provider can discover the isolated verification namespace", asy
   assert.equal(provider.identity.id, "cloudflare.verification-container");
   assert.equal(calls[0].url, "https://ngen.example/internal/v1/verifications/runtime");
 });
+
+
+test("Cloudflare provider sends a fenced cancellation to the role-specific endpoint", async () => {
+  const calls = [];
+  const attemptId = "123e4567-e89b-42d3-a456-426614174000";
+  const provider = await createCloudflareExecutionProvider({
+    endpoint: "https://ngen.example",
+    token: "x".repeat(48),
+    role: "verification",
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init });
+      if (init.method === "GET") return response({
+        providerId: "cloudflare.verification-container", version: "1.0.0",
+        imageRef: "registry.cloudflare.com/account/ngen-verifier@sha256:" + digest, imageDigest: digest,
+      });
+      return response({
+        status: "cancelled",
+        workId: "work-1",
+        attemptId,
+        executionAttempt: 4,
+        containerDestroyed: true,
+      });
+    },
+  });
+  const result = await provider.cancel({
+    workId: "work-1", attemptId, executionAttempt: 4, reason: "verified finding",
+  });
+  assert.equal(result.status, "cancelled");
+  assert.equal(calls[1].url, "https://ngen.example/internal/v1/verifications/cancel");
+  assert.equal(calls[1].init.method, "POST");
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    protocolVersion: "ngen.execution.cancel.v1",
+    workId: "work-1",
+    attemptId,
+    executionAttempt: 4,
+    reason: "verified finding",
+  });
+});
+
+test("Cloudflare cancellation is not retried after an ambiguous response", async () => {
+  let calls = 0;
+  const attemptId = "123e4567-e89b-42d3-a456-426614174000";
+  const provider = await createCloudflareExecutionProvider({
+    endpoint: "https://ngen.example",
+    token: "x".repeat(48),
+    fetchImpl: async (url, init) => {
+      calls += 1;
+      if (init.method === "GET") return response({
+        providerId: "cloudflare.do-container", version: "1.0.0",
+        imageRef: "registry.cloudflare.com/account/ngen@sha256:" + digest, imageDigest: digest,
+      });
+      throw new Error("cancel response lost");
+    },
+  });
+  await assert.rejects(() => provider.cancel({
+    workId: "work-1", attemptId, executionAttempt: 1, reason: "proof stop",
+  }), /cancel response lost/i);
+  assert.equal(calls, 2);
+});
