@@ -64,7 +64,7 @@ function safeEvent(event) {
 }
 
 
-function analyzeFindingLifecycle(events) {
+function analyzeFindingLifecycle(events, expectedTargetDigest = null) {
   const claims = events.filter((event) => event.type === "red.finding_claimed");
   const adjudications = events.filter((event) => event.type === "red.finding_adjudicated");
   const resolutions = events.filter((event) => event.type === "red.finding_resolved");
@@ -159,7 +159,8 @@ function analyzeFindingLifecycle(events) {
         resolution.verifierRunId === claim.redRunId ||
         resolution.verifierRunId === adjudication.verifierRunId ||
         resolution.verifierId === claim.redProducerId ||
-        resolution.verifierTrustDomain === claim.redTrustDomain) {
+        resolution.verifierTrustDomain === claim.redTrustDomain ||
+        expectedTargetDigest !== null && resolution.repairedTargetDigest !== expectedTargetDigest) {
       anomalies += 1;
       unresolvedFindings += 1;
       verifiedUnresolvedFindings += 1;
@@ -286,7 +287,7 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
 
   const completionIndex = selected.indexOf(completion);
   const prior = selected.slice(0, completionIndex);
-  const findingLifecycle = analyzeFindingLifecycle(prior);
+  const findingLifecycle = analyzeFindingLifecycle(prior, targetDigest);
   if (findingLifecycle.findingAnomalies > 0) {
     return Object.freeze({
       verdict: "FAIL",
