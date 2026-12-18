@@ -113,7 +113,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   let active = null;
   let acquiring = false;
 
-  async function beginWork({ workId = randomUUID(), allowedPaths: requestedPaths, commandIds = [], budget = {} }) {
+  async function beginWork({ workId = randomUUID(), allowedPaths: requestedPaths, commandIds = [], executionCommandIds = null, verificationCommandIds = null, budget = {} }) {
     if (typeof workId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(workId)) {
       throw new TypeError("Work requires a stable, safe ID");
     }
@@ -124,6 +124,12 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     try {
       if (!Array.isArray(requestedPaths) || requestedPaths.length === 0) throw new TypeError("Work path grants are required");
       if (!Array.isArray(commandIds)) throw new TypeError("Work command grants must be an array");
+      const executionIds = executionCommandIds ?? commandIds;
+      const verificationIds = verificationCommandIds ?? commandIds;
+      if (!Array.isArray(executionIds) || !Array.isArray(verificationIds)) {
+        throw new TypeError("Execution and verification command grants must be arrays");
+      }
+      const allCommandIds = [...new Set([...commandIds, ...executionIds, ...verificationIds])];
       const scopes = requestedPaths.map(normalizeRelativePath);
       for (const scope of scopes) {
         if (snapshotReadOnlyPathScopes.some((readOnlyScope) =>
@@ -134,11 +140,14 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
           throw new Error(`Requested path scope exceeds gate grant: ${scope}`);
         }
       }
-      for (const commandId of commandIds) {
+      for (const commandId of allCommandIds) {
         if (!commandRegistry.has(commandId)) throw new Error(`Command is not allowlisted: ${commandId}`);
       }
-      if (commandIds.length > 0 && !executionProvider && !verificationProvider && !trustedHostExecution?.enabled) {
-        throw new Error("Work denied before effects: command execution requires a sandbox provider or explicit trusted-fixture mode");
+      if (executionIds.length > 0 && !executionProvider && !trustedHostExecution?.enabled) {
+        throw new Error("Work denied before effects: execution commands require an execution sandbox provider");
+      }
+      if (verificationIds.length > 0 && !verificationProvider && !trustedHostExecution?.enabled) {
+        throw new Error("Work denied before effects: verification commands require an independent verifier provider");
       }
       const root = await realpath(rootInput);
       const requestedOperations = budget.maxOperations ?? maximumOperations;
@@ -156,14 +165,17 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         executionAttempts: 0,
         fencingToken: fencingLease?.token ?? null,
         scopes,
-        commandIds: new Set(commandIds),
+        commandIds: new Set(allCommandIds),
+        executionCommandIds: new Set(executionIds),
+        verificationCommandIds: new Set(verificationIds),
         startedAt: Date.now(),
         deadlineAt: Date.now() + Math.min(requestedDuration, maximumDurationMs),
         maxOperations: Math.min(requestedOperations, maximumOperations),
         operations: 0,
       };
       return Object.freeze({
-        workId, workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds],
+        workId, workspaceRoot: root, allowedPaths: [...scopes], commandIds: allCommandIds,
+        executionCommandIds: [...executionIds], verificationCommandIds: [...verificationIds],
         execution: executionProvider ? { mode: "sandbox-provider", provider: sandboxProviderSummary(executionProvider) } : trustedHostExecution ? { mode: "explicit-trusted-host", reason: trustedHostExecution.reason } : { mode: "deny-unconfigured" },
         verification: verificationProvider ? { mode: "independent-sandbox-provider", provider: sandboxProviderSummary(verificationProvider) } : trustedHostExecution ? { mode: "trusted-fixture-only" } : { mode: "deny-unconfigured" },
         fencing: fencingLease ? { mode: "host-atomic", token: fencingLease.token } : { mode: "unfenced-process-local" },
@@ -272,19 +284,20 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     if (!executionProvider && !trustedHostExecution?.enabled) {
       throw new Error("Execution denied: no execution provider is configured");
     }
-    return runAllowlistedWithProvider(commandId, executionProvider, providerIdentity);
+    return runAllowlistedWithProvider(commandId, executionProvider, providerIdentity, "execution");
   }
 
   async function runVerificationAllowlisted(commandId) {
     if (!verificationProvider && !trustedHostExecution?.enabled) {
       throw new Error("Independent verification provider is not configured; execution provider fallback is forbidden");
     }
-    return runAllowlistedWithProvider(commandId, verificationProvider, verificationProviderIdentity);
+    return runAllowlistedWithProvider(commandId, verificationProvider, verificationProviderIdentity, "verification");
   }
 
-  async function runAllowlistedWithProvider(commandId, selectedProvider, selectedIdentity) {
+  async function runAllowlistedWithProvider(commandId, selectedProvider, selectedIdentity, role) {
     const grant = requireActive();
-    if (!grant.commandIds.has(commandId)) throw new Error(`Command is outside the Work grant: ${commandId}`);
+    const roleCommandIds = role === "verification" ? grant.verificationCommandIds : grant.executionCommandIds;
+    if (!roleCommandIds.has(commandId)) throw new Error(`Command is outside the Work ${role} grant: ${commandId}`);
     const definition = commandRegistry.get(commandId);
     if (!definition || typeof definition.executable !== "string" || !Array.isArray(definition.args)) {
       throw new Error(`Invalid trusted command definition: ${commandId}`);
