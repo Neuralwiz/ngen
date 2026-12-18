@@ -186,3 +186,46 @@ This is a deployable edge bootstrap shell only. It is not the NGEN runtime and d
 - Worker API is not enabled in the live deployment. The Wrangler config declares a separate `ngen-snapshots` bucket, but the bucket and `NGEN_SNAPSHOT_INGEST_TOKEN` secret are not provisioned. No Cloudflare resource was created by this PR.
 - Logical reference expiry is enforced; physical object retention and garbage collection are still outstanding.
 - The Node kernel is still not connected to a production remote provider. Untrusted repository execution remains blocked.
+
+
+## Integration audit and adversarial-runtime plan (2026-12-19)
+
+The implementation chain from PR #7 through PR #30 has been reviewed as one dependency stack. The current integration branch is based on PR #30 head `ccb92f7c3ed93cf8c7996c327a75812ce411d25b`, which is 171 commits ahead of `main` and has no base divergence. PR #30's GitHub Actions run #50407920169 passed both `node-tests` and `demo:bootstrap`. This is a code/test result, not live Cloudflare acceptance.
+
+### Actual implementation state
+
+| Area | Implemented in the stack | Still unproven / missing |
+|---|---|---|
+| Bootstrap Core | Bounded local Work loop, scoped patching, journal, artifacts, rollback and verifier verdicts | Cross-process production durability and real repository repair |
+| Snapshot | Deterministic local snapshot and path/size validation | Quiescent source guarantee under concurrent writers |
+| R2 | Authenticated reserve/upload/commit/read protocol; content-addressed blobs; client `put()` performs committed read-back and full reconstruction | Live Cloudflare R2 run; retention/garbage collection; generic evidence artifact store |
+| Execution provider | Cloudflare DO Container adapter, digest-pinned image check, network deny, bounded output and teardown attempt | Live Container run, real egress test, cancellation/race tests and operational limits |
+| Verification | Separate DO class and locked verification command path | Independent command registry/image/evaluator trust root; no fallback to execution runner |
+| PHANTOM | Read-only journal reconstruction, hash-chain validation and completion challenge | Trusted live observation source; artifact availability checks; PHANTOM is not a verifier |
+| Blue/Red | Protected path and role separation foundations | Red probe engine, Blue/Red orchestration, Exploit Receipt, independent reproduction and regression promotion |
+| Stop/revoke | Bounded loop, operation accounting and ambiguous-outcome quarantine | Immediate proof-then-stop, permit revocation, queued-job cancellation and verified process termination |
+
+### Verification hardening in this integration branch
+
+`verifyWork()` now requires `runVerificationAllowlisted()`. It no longer falls back to `runAllowlisted()` if an injected gate omits the independent verification interface. Tests explicitly prove that an execution command is never invoked as a substitute verifier. Missing verifier capability yields INCONCLUSIVE.
+
+### Phase and release status
+
+- G0/G1 preservation and archaeology remain governed by the existing project gates.
+- G2 contracts and threat model remain provisional; owner acceptance is still required.
+- G3 is not accepted. The remote provider and R2 code are implementation candidates only.
+- No live R2 bucket/secret was provisioned, no paid Container was started, and no new deployment was made for this integration work.
+- No untrusted repository or third-party security target may be executed.
+
+### Next sequence
+
+1. Review the consolidated PR and rerun the complete CI suite against `main`.
+2. Split execution and verification command registries and image build roots; remove all verifier fallback paths.
+3. Add a scoped R2 artifact/evidence API using the same canonical ArtifactRef contract, without creating a second journal.
+4. Add durable, idempotent cancellation: persist stop intent, revoke the exact Work/attempt permit, cancel the DO job, destroy the Container and preserve an INCONCLUSIVE result if termination cannot be confirmed.
+5. Define and implement AttackPlan, ExploitReceipt and independent reproduction contracts over the existing Work, Event, ArtifactRef and VerifyVerdict model.
+6. Integrate Blue/Red rounds into the existing bounded Work loop—no second scheduler or journal—and add proof-then-stop.
+7. Run the synthetic adversarial vertical slice, then obtain explicit approval for a disposable live R2/Container test environment.
+8. Only after all evidence gates pass, consider one real, pinned repository repair.
+
+See `docs/architecture/ADVERSARIAL_ENGINEERING_LOOP.md` for exact invariants and acceptance tests.
