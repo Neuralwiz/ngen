@@ -172,3 +172,27 @@ export function createEventStore(rootDirectory, { maxArtifactBytes = 4 * 1024 * 
 }
 
 export { canonicalJson, sha256 };
+
+
+/**
+ * Compose one canonical Event Journal with a pluggable content-addressed
+ * Artifact Store. Events remain in eventStore; only artifact bytes are routed
+ * through artifactStore (for example, the R2-backed adapter).
+ */
+export function createEventArtifactStore({ eventStore, artifactStore } = {}) {
+  if (!eventStore || typeof eventStore.appendEvent !== "function" ||
+      typeof eventStore.readEvents !== "function" ||
+      !artifactStore || typeof artifactStore.putArtifact !== "function" ||
+      typeof artifactStore.getArtifact !== "function") {
+    throw new TypeError("EventArtifactStore requires one Event Store and one Artifact Store");
+  }
+  return Object.freeze({
+    ...(typeof eventStore.initialize === "function"
+      ? { initialize: (...args) => eventStore.initialize(...args) }
+      : {}),
+    appendEvent: (...args) => eventStore.appendEvent(...args),
+    readEvents: (...args) => eventStore.readEvents(...args),
+    putArtifact: (...args) => artifactStore.putArtifact(...args),
+    getArtifact: (...args) => artifactStore.getArtifact(...args),
+  });
+}
