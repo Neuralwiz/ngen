@@ -99,3 +99,14 @@ A first local, single-process Bootstrap Core prototype now exists on branch `boo
 - Tests cover successful patching, FAIL rollback, INCONCLUSIVE timeout rollback, owner handoff, stale digest rejection, restart quarantine, protected paths, sensitive-path denial, strict decision schema, artifact/journal integrity and concurrent append ordering.
 - CI passed 17/17 tests plus the end-to-end bootstrap demo (run [#50389434490](https://github.com/Neuralwiz/ngen/actions/runs/50389434490)); the branch was subsequently consolidated without changing the tested runtime behavior.
 - This remains a prototype spike. It has no OS/network sandbox, no cross-process/multi-instance journal transaction and no automatic recovery of ambiguous interrupted operations. It must not be used to execute arbitrary external code.
+
+
+## Four-plane Engineering Runtime proposal (2026-12-18)
+
+A dedicated architecture branch now proposes explicit Control, Execution, Verification and Evidence responsibilities in:
+- `docs/architecture/ENGINEERING_RUNTIME_BOUNDARIES.md`
+- `docs/decisions/ADR-001-ENGINEERING-RUNTIME-BOUNDARIES.md`
+
+The proposal makes no claim that these boundaries are implemented. The current verifier remains a separate process, not an independently isolated security domain. The local journal is not protected against privileged rewrite, and the current prototype is not suitable for arbitrary untrusted repositories.
+
+The next acceptance sequence is: approve the threat/boundary contracts; implement a fail-closed host sandbox and protected evidence boundary; isolate and pin verification; then prove one real repository repair with a base-failing reproducer, bounded patch, independent checks, digest continuity and reconciled evidence. G2 and G3 remain unaccepted. No production execution, merge or deployment is authorized by this proposal.
