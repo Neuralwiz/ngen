@@ -1,5 +1,6 @@
 import { readCommittedSnapshot, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
-import { REMOTE_COMMANDS } from "./remote-command-registry.mjs";
+import { REMOTE_EXECUTION_COMMANDS } from "./remote-command-registry.mjs";
+import { REMOTE_VERIFICATION_COMMANDS } from "./verification-command-registry.mjs";
 import { executeInFreshContainer, validateContainerExecutionRequest } from "./container-execution-core.mjs";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -39,7 +40,7 @@ class NgenContainerExecutionBase {
       payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch { return json({ error: "invalid_request" }, 400); }
     if (!exactKeys(payload, REQUEST_KEYS)) return json({ error: "invalid_request_schema" }, 400);
-    try { await validateContainerExecutionRequest(payload, REMOTE_COMMANDS); }
+    try { await validateContainerExecutionRequest(payload, this.constructor.commandRegistry); }
     catch (error) { return json({ error: "execution_request_rejected", reason: String(error?.message ?? "invalid_request").slice(0, 1_000) }, 400); }
 
     const stateKey = "execution-attempt";
@@ -69,7 +70,7 @@ class NgenContainerExecutionBase {
         image,
         request: payload,
         snapshot,
-        commandRegistry: REMOTE_COMMANDS,
+        commandRegistry: this.constructor.commandRegistry,
       });
       const completed = { ...result, workId: payload.workId, attemptId: payload.attemptId };
       await this.ctx.storage.put(stateKey, {
@@ -89,9 +90,11 @@ class NgenContainerExecutionBase {
 export class NgenExecutionContainer extends NgenContainerExecutionBase {
   static providerId = "cloudflare.do-container";
   static imageKey = "execution";
+  static commandRegistry = REMOTE_EXECUTION_COMMANDS;
 }
 
 export class NgenVerificationContainer extends NgenContainerExecutionBase {
   static providerId = "cloudflare.verification-container";
   static imageKey = "verification";
+  static commandRegistry = REMOTE_VERIFICATION_COMMANDS;
 }
