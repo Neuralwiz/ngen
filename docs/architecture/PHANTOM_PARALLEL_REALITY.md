@@ -50,10 +50,12 @@ Capture accepted, material events at trusted boundaries:
 - plan proposal digest and runtime acceptance/rejection;
 - authorization, approval and policy decision references;
 - Work/Step/attempt lifecycle transitions;
+- operation idempotency keys carried consistently across operation start, settlement, verifier receipt and completion receipt;
 - adapter invocation identity and bounded parameter digest;
 - precondition and postcondition observations;
 - artifact and snapshot references;
 - verifier invocation, ruleset identity and verdict;
+- a post-verification read of the exact target, recorded as a target observation before a completion receipt;
 - timeout, cancellation, retry, lease expiry and reconciliation outcome.
 
 Capture metadata and references by default, not unrestricted prompt text, file contents, credentials, browser bodies or email/document contents. Sensitive raw evidence requires explicit data classification, encryption, access policy and retention decision. Redaction must happen before persistence, not only in the UI.
@@ -97,7 +99,7 @@ For each material completion claim, construct a challenge from declared acceptan
 - Is there an unresolved external effect or stale lease?
 - Does the observed state still match the claimed final state?
 
-The challenge result is a normal verification request with provenance. It does not rewrite runtime state or grant permissions. Missing evidence yields INCONCLUSIVE, not PASS.
+The challenge result is a normal verification request with provenance. It does not rewrite runtime state or grant permissions. Missing evidence yields INCONCLUSIVE, not PASS. PHANTOM itself never issues PASS: even a consistent journal challenge remains INCONCLUSIVE until the independent verifier evaluates the exact target and criteria.
 
 ## 5. Canonical event envelope
 
@@ -218,7 +220,7 @@ Give the operator one concise timeline: requested, authorized, attempted, observ
 - Add a claim/evidence comparison report with explicit UNKNOWN and DIVERGENCE.
 - Add schema and projection version pinning.
 
-**Accept when:** a synthetic Work can be reconstructed after restart; missing events are surfaced; replay causes zero adapter calls; every displayed fact links to source evidence.
+**Accept when:** a synthetic Work can be reconstructed after restart; missing events are surfaced; replay causes zero adapter calls; every displayed fact links to source evidence; the real bootstrap loop exposes a read-only inspect operation; operation, verification and completion receipts share one idempotency key; a post-verification target observation is required before completion can be considered internally consistent.
 
 ### PHANTOM-2 — integrity and R2 evidence bundles
 - Connect the existing R2 snapshot staging adapter only after its protocol passes adversarial review and real live integration tests.
