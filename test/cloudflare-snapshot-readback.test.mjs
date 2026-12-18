@@ -107,7 +107,7 @@ test("R2 client uploads, reads back and reconstructs the exact committed snapsho
   assert.equal(containerSnapshot.totalBytes, snapshot.totalBytes);
   assert.deepEqual(containerSnapshot.entries.map((entry) => entry.path), snapshot.manifest.entries.map((entry) => entry.path));
   for (const entry of containerSnapshot.entries) {
-    assert.deepEqual(entry.bytes, snapshot.blobs.get(entry.sha256));
+    assert.deepEqual(Buffer.from(entry.bytes), snapshot.blobs.get(`sha256:${entry.sha256}`));
   }
   await assert.rejects(
     readCommittedSnapshot(bucket, { snapshotRef: staged.snapshotRef, workId: "other-work", attemptId: context.attemptId }),
