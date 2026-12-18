@@ -229,3 +229,17 @@ The implementation chain from PR #7 through PR #30 has been reviewed as one depe
 8. Only after all evidence gates pass, consider one real, pinned repository repair.
 
 See `docs/architecture/ADVERSARIAL_ENGINEERING_LOOP.md` for exact invariants and acceptance tests.
+
+
+## Adversarial stop policy contract (2026-12-19)
+
+Added `kernel/adversarial-policy.mjs` and focused tests.
+
+- A Red finding claim pauses the current experiment and revokes its run permit while independent adjudication is pending.
+- A verified-finding stop is accepted only when a trusted verifier adapter authenticates a receipt bound to the same Work, experiment, candidate, scope and Red claim, with a different verifier run, producer and trust domain.
+- Emergency, scope and isolation stops override ordinary continuation.
+- Budget, round, probe and repeated-failure limits are deterministic and digest-bound.
+- A non-reproduction or false positive permits a fresh probe only within the original locked budget.
+- Missing or unauthenticated verifier evidence is INCONCLUSIVE; a model-supplied status cannot create a verified finding.
+
+This is a pure policy contract with regression tests. It is not yet connected to the Work loop, permit store or remote Container cancellation. Do not claim that it kills a process or enforces a stop until that integration and live provider tests exist.
