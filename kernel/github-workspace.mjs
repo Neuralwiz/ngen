@@ -289,6 +289,7 @@ export function createGitHubWorkspaceAdapter({
           continue;
         }
         if (!entry.isFile()) throw new Error(`Candidate contains a non-regular file: ${safePath}`);
+        if (current.size >= maxFiles) throw new Error("Candidate workspace exceeds file count limit");
         const handle = await open(absolute, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
         let info, bytes;
         try {
