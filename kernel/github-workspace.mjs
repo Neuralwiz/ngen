@@ -140,6 +140,7 @@ export function createGitHubWorkspaceAdapter({
   const maxFileBytes = positiveLimit(limits.maxFileBytes ?? DEFAULT_LIMITS.maxFileBytes, "maxFileBytes");
   const maxTotalBytes = positiveLimit(limits.maxTotalBytes ?? DEFAULT_LIMITS.maxTotalBytes, "maxTotalBytes");
   const maxCandidateBytes = positiveLimit(limits.maxCandidateBytes ?? DEFAULT_LIMITS.maxCandidateBytes, "maxCandidateBytes");
+  const maxCandidateChanges = positiveLimit(limits.maxCandidateChanges ?? DEFAULT_LIMITS.maxCandidateChanges, "maxCandidateChanges");
   const maxJsonBytes = positiveLimit(limits.maxJsonBytes ?? DEFAULT_LIMITS.maxJsonBytes, "maxJsonBytes");
   const concurrency = positiveLimit(limits.concurrency ?? DEFAULT_LIMITS.concurrency, "concurrency");
   const ownedRoots = new Set();
