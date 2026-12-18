@@ -21,7 +21,7 @@ The first slice is deliberately local and single-process. Its only end-to-end fi
 2. Allowlisted commands are trusted operator configuration. An allowlisted process can do anything its OS identity permits; command allowlisting is not a sandbox.
 3. Journal serialization is single-process and requires exactly one EventStore instance per journal directory. The JSONL append path is not a distributed transaction, multi-instance coordinator or cross-process lock. The hash chain detects content changes relative to the stored chain but is not tamper-proof against an actor who can rewrite the entire journal. This prototype has no separate Materialized State store; Work status is derived from journal events.
 4. Patch CAS checks the expected digest immediately before atomic replacement and re-reads immediately before rename. It assumes the isolated workspace has no uncoordinated concurrent writers; it is not a filesystem-wide compare-and-swap primitive. File reads and patches are bounded by configured size limits.
-5. A Work ID with journal history but no completed receipt is quarantined as INCONCLUSIVE. The prototype never blindly replays an operation. Explicit evidence-based recovery is a follow-up requirement.
+5. A Work ID with journal history but no completed receipt is quarantined by `run()` as INCONCLUSIVE. `loop.reconcile(work)` is a separate read-only inspection: it checks operation intent/settlement pairing, before/proposed artifact hashes, observation artifact hashes, and current workspace digests. It never resumes, retries, runs verifiers, rolls back, or writes. An unmatched intent, missing/corrupt artifact, or workspace divergence remains INCONCLUSIVE and requires owner review. A reconciled effect is not the same as a completed Work.
 6. Local artifacts and journal files rely on host filesystem permissions; encryption, retention/garbage collection and multi-user access control are not implemented.
 7. A PASS marks the isolated workspace result verified. It does not create a Git commit, merge a branch, deploy or write to an external repository.
 8. Automatic rollback is attempted after FAIL or INCONCLUSIVE verification. If the workspace changed after the patch, rollback is refused rather than overwriting newer content.
@@ -50,7 +50,7 @@ npm test
 npm run demo:bootstrap
 ```
 
-The test suite creates disposable fixture workspaces and checks PASS, FAIL with rollback, inconclusive timeout rollback, owner handoff, stale digest rejection, restart quarantine, idempotent terminal reads, path/command denial, protected paths, strict decision schemas and journal tamper detection. A separate synthetic calculator repository demonstrates the full loop: a known addition defect is patched in a disposable copy and verified by a pinned Node test. Run it with `npm run demo:bootstrap`.
+The test suite creates disposable fixture workspaces and checks PASS, FAIL with rollback, inconclusive timeout rollback, owner handoff, stale digest rejection, restart quarantine, read-only reconciliation of unknown/settled/completed/divergent states, idempotent terminal reads, path/command denial, protected paths, strict decision schemas and journal tamper detection. A separate synthetic calculator repository demonstrates the full loop: a known addition defect is patched in a disposable copy and verified by a pinned Node test. Run it with `npm run demo:bootstrap`.
 
 ## Promotion requirements
 
