@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { assertSandboxProvider, sandboxProviderSummary } from "./sandbox-provider.mjs";
 import { createWorkspaceSnapshot, verifyWorkspaceSnapshot } from "./workspace-snapshot.mjs";
+import { assertAdversarialStopDecision } from "./adversarial-policy.mjs";
 import { spawn } from "node:child_process";
 import { lstat, open, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
