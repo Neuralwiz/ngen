@@ -56,6 +56,7 @@ test("PHANTOM reconstructs a deterministic timeline from the canonical journal",
   assert.equal(first.summary.coverage, "INSTRUMENTED_JOURNAL_ONLY");
   assert.equal("goal" in first.timeline[0].payload, false);
   assert.ok(first.timeline[0].payloadDigest);
+  assert.equal(Object.isFrozen(first.timeline), true);
 });
 
 test("PHANTOM detects tampering in the source journal before projecting", async (t) => {
@@ -125,4 +126,29 @@ test("PHANTOM refuses to issue PASS even when its journal challenge is consisten
   });
   assert.equal(result.finding, "CONSISTENT_WITH_OBSERVATION");
   assert.equal(result.verdict, "INCONCLUSIVE");
+});
+
+test("PHANTOM reports unmatched and duplicate operation receipts as anomalies", async (t) => {
+  const store = await makeStore(t);
+  await store.appendEvent({
+    workId: "work-a",
+    type: "operation.started",
+    payload: { idempotencyKey: "same-key" },
+  });
+  await store.appendEvent({
+    workId: "work-a",
+    type: "operation.started",
+    payload: { idempotencyKey: "same-key" },
+  });
+  await store.appendEvent({
+    workId: "work-a",
+    type: "operation.settled",
+    payload: { idempotencyKey: "same-key", outcome: "applied" },
+  });
+  const result = reconstructWorkTimeline({
+    events: await store.readEvents(),
+    workId: "work-a",
+  });
+  assert.equal(result.summary.unresolvedOperations, 2);
+  assert.equal(result.summary.operationAnomalies, 1);
 });
