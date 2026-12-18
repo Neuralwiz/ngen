@@ -50,7 +50,7 @@ npm test
 npm run demo:bootstrap
 ```
 
-The test suite creates disposable fixture workspaces and checks PASS, FAIL with rollback, inconclusive timeout rollback, owner handoff, stale digest rejection, restart quarantine, read-only reconciliation of unknown/settled/completed/divergent states, idempotent terminal reads, path/command denial, protected paths, strict decision schemas and journal tamper detection. A separate synthetic calculator repository demonstrates the full loop: a known addition defect is patched in a disposable copy and verified by a pinned Node test. Run it with `npm run demo:bootstrap`.
+The test suite creates disposable fixture workspaces and checks PASS, FAIL with rollback, inconclusive timeout rollback, owner handoff, stale digest rejection, restart quarantine, read-only reconciliation of unknown/settled/completed/divergent/out-of-order states, idempotent terminal reads, path/command denial, protected paths, strict decision schemas and journal tamper detection. A separate synthetic calculator repository demonstrates the full loop: a known addition defect is patched in a disposable copy and verified by a pinned Node test. Run it with `npm run demo:bootstrap`.
 
 ## Promotion requirements
 
