@@ -19,6 +19,18 @@ const observation = {
   outputTruncated: false,
 };
 
+function createSnapshotStore(onPut = () => {}) {
+  return {
+    async put(snapshot) {
+      onPut(snapshot);
+      return {
+        snapshotRef: `snapshot:${snapshot.snapshotSha256}`,
+        snapshotSha256: snapshot.snapshotSha256,
+      };
+    },
+  };
+}
+
 async function gateFixture(t, options = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-sandbox-contract-"));
   await mkdir(path.join(root, "src"), { recursive: true });
@@ -57,6 +69,7 @@ test("provider receives no host-configured environment variables", async (t) => 
       args: ["-e", "process.exit(0)"],
       env: { API_TOKEN: "must-not-cross-boundary", PRIVATE_KEY: "must-not-cross-boundary", CUSTOM_FLAG: "also-not-forwarded" },
     } },
+    workspaceSnapshotStore: createSnapshotStore(),
     executionProvider: {
       identity,
       capabilities,
@@ -80,7 +93,7 @@ test("provider executes through its adapter with network and credentials denied 
       return observation;
     },
   };
-  const gate = await gateFixture(t, { executionProvider: provider });
+  const gate = await gateFixture(t, { executionProvider: provider, workspaceSnapshotStore: createSnapshotStore() });
   const grant = await gate.beginWork({ allowedPaths: ["src"], commandIds: ["test.command"] });
   assert.equal(grant.execution.mode, "sandbox-provider");
   assert.equal(grant.execution.provider.id, identity.id);
@@ -91,6 +104,41 @@ test("provider executes through its adapter with network and credentials denied 
   assert.deepEqual(request.credentialsPolicy, "deny");
   assert.equal(Object.hasOwn(request.env, "PATH"), false);
   assert.equal(request.maxOutputBytes, 64 * 1024);
+  assert.equal(request.protocolVersion, "ngen.execution.v1");
+  assert.match(request.snapshotRef, /^snapshot:[a-f0-9]{64}$/);
+  assert.match(request.snapshotSha256, /^[a-f0-9]{64}$/);
+  assert.match(request.commandDefinitionDigest, /^[a-f0-9]{64}$/);
+  for (const forbidden of ["workspaceRoot", "workingDirectory", "executable", "args"]) {
+    assert.equal(Object.hasOwn(request, forbidden), false, `provider request must not contain ${forbidden}`);
+  }
+  assert.equal(result.workspaceSnapshotSha256, request.snapshotSha256);
+  gate.endWork();
+});
+
+
+test("remote provider cannot be configured without a workspace snapshot store", async (t) => {
+  await assert.rejects(() => gateFixture(t, {
+    executionProvider: { identity, capabilities, async execute() { return observation; } },
+  }), /requires a workspace snapshot store/i);
+});
+
+test("snapshot store digest mismatch blocks execution before provider effects", async (t) => {
+  let providerCalled = false;
+  const gate = await gateFixture(t, {
+    workspaceSnapshotStore: {
+      async put(snapshot) {
+        return { snapshotRef: "snapshot:wrong", snapshotSha256: "f".repeat(64) };
+      },
+    },
+    executionProvider: {
+      identity,
+      capabilities,
+      async execute() { providerCalled = true; return observation; },
+    },
+  });
+  await gate.beginWork({ allowedPaths: ["src"], commandIds: ["test.command"] });
+  await assert.rejects(() => gate.runAllowlisted("test.command"), /invalid reference or mismatched digest/i);
+  assert.equal(providerCalled, false);
   gate.endWork();
 });
 
@@ -106,6 +154,7 @@ test("invalid provider identity is rejected before Work can start", async (t) =>
 
 test("malformed provider observations are rejected and cannot become PASS", async (t) => {
   const gate = await gateFixture(t, {
+    workspaceSnapshotStore: createSnapshotStore(),
     executionProvider: {
       identity,
       capabilities,
@@ -119,6 +168,7 @@ test("malformed provider observations are rejected and cannot become PASS", asyn
 
 test("sandbox provider output exceeding the configured bound is rejected", async (t) => {
   const gate = await gateFixture(t, {
+    workspaceSnapshotStore: createSnapshotStore(),
     executionProvider: {
       identity,
       capabilities,
