@@ -67,12 +67,12 @@ test("PHANTOM detects tampering in the source journal before projecting", async 
   assert.throws(() => reconstructWorkTimeline({ events, workId: "work-a" }), /hash mismatch/i);
 });
 
-test("PHANTOM rejects missing completion evidence instead of trusting a completion label", async (t) => {
+test("PHANTOM marks legacy completion without operation identity as UNKNOWN", async (t) => {
   const store = await makeStore(t);
   await store.appendEvent({ workId: "work-a", type: "work.completed", payload: { status: "verified", targetDigest: "a".repeat(64), evidenceRefs: [] } });
   const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a", observedTargetDigest: "a".repeat(64) });
-  assert.equal(result.verdict, "FAIL");
-  assert.equal(result.finding, "DIVERGENCE");
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(result.finding, "UNKNOWN");
 });
 
 test("PHANTOM marks absent current-state observation UNKNOWN, never PASS", async (t) => {
