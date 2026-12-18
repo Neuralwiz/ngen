@@ -43,3 +43,12 @@ The initial execution queue is tracked in:
 - [#5 Benchmark and G2 decision preparation](https://github.com/Neuralwiz/ngen/issues/5)
 
 Reference repository metadata is recorded in [REFERENCE_REPOSITORIES.md](docs/research/REFERENCE_REPOSITORIES.md). This is a scope register only; it is not evidence that the projects have been audited or backed up.
+
+
+## First-pass archaeology update (2026-12-18)
+
+- Confirmed the initial reference set and recorded repository metadata in docs/research/REFERENCE_REPOSITORIES.md.
+- Inspected package manifests for NyaNinja, Ninja and Planka.
+- Recorded bounded preliminary findings in docs/research/PRELIMINARY_FINDINGS.md.
+- Key finding: the three projects have different Node/tooling baselines and overlapping proof, browser, evaluation and agent-related concerns. NGEN must not copy one project's package manifest or infer architecture from dependencies.
+- Source-level archaeology remains open; no implementation has been accepted for reuse.
