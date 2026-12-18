@@ -250,8 +250,10 @@ export async function createWorkspaceSnapshot({
 }
 
 /** Verify manifest canonicality and every referenced content-addressed blob. */
-export function verifyWorkspaceSnapshot(snapshot, { limits = {} } = {}) {
+export function verifyWorkspaceSnapshot(snapshot, { limits = {}, protectedPaths = [] } = {}) {
   const budget = validateLimits(limits);
+  if (!Array.isArray(protectedPaths)) throw new TypeError("protectedPaths must be an array");
+  const protectedScopes = protectedPaths.map(normalizeRelativePath);
   if (!snapshot || typeof snapshot !== "object" || !snapshot.manifest ||
       !Buffer.isBuffer(snapshot.manifestBytes) || !(snapshot.blobs instanceof Map)) {
     throw new TypeError("A workspace snapshot with manifest bytes and a blob Map is required");
@@ -261,20 +263,27 @@ export function verifyWorkspaceSnapshot(snapshot, { limits = {} } = {}) {
   if (manifest.schema !== WORKSPACE_SNAPSHOT_SCHEMA || !Array.isArray(manifest.entries)) {
     throw new Error("Unsupported workspace snapshot manifest");
   }
+  if (Object.keys(manifest).sort().join(",") !== "entries,schema,snapshotId") {
+    throw new Error("Snapshot manifest envelope contains unknown or missing fields");
+  }
   if (manifest.entries.length > budget.maxEntries) {
     throw new Error("Workspace snapshot exceeds the entry limit");
   }
 
   let totalBytes = 0;
   const seen = new Set();
+  const referencedBlobs = new Set();
   const canonicalEntries = [];
   for (const entry of manifest.entries) {
     const relativePath = normalizeRelativePath(entry.path);
-    if (isGitMetadata(relativePath) || isSensitivePath(relativePath)) {
+    if (isGitMetadata(relativePath) || isSensitivePath(relativePath) || isProtected(relativePath, protectedScopes)) {
       throw new Error(`Snapshot manifest contains a denied path: ${relativePath}`);
     }
     if (seen.has(relativePath)) throw new Error(`Duplicate snapshot path: ${relativePath}`);
     seen.add(relativePath);
+    if (Object.keys(entry).sort().join(",") !== "blobRef,byteLength,executable,path,sha256") {
+      throw new Error("Snapshot entry contains unknown or missing fields");
+    }
     if (typeof entry.byteLength !== "number" || !Number.isSafeInteger(entry.byteLength) ||
         entry.byteLength < 0 || entry.byteLength > budget.maxFileBytes ||
         typeof entry.executable !== "boolean" ||
@@ -284,6 +293,7 @@ export function verifyWorkspaceSnapshot(snapshot, { limits = {} } = {}) {
     }
     totalBytes += entry.byteLength;
     if (totalBytes > budget.maxTotalBytes) throw new Error("Workspace snapshot exceeds the total byte limit");
+    referencedBlobs.add(entry.blobRef);
     const bytes = snapshot.blobs.get(entry.blobRef);
     if (!Buffer.isBuffer(bytes) || bytes.byteLength !== entry.byteLength || sha256(bytes) !== entry.sha256) {
       throw new Error(`Snapshot blob failed digest or length verification: ${relativePath}`);
@@ -291,9 +301,17 @@ export function verifyWorkspaceSnapshot(snapshot, { limits = {} } = {}) {
     canonicalEntries.push(entry);
   }
 
+  if (snapshot.blobs.size !== referencedBlobs.size) {
+    throw new Error("Snapshot contains unreferenced or missing blobs");
+  }
   const sorted = [...canonicalEntries].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   if (sorted.some((entry, index) => entry.path !== canonicalEntries[index].path)) {
     throw new Error("Snapshot manifest entries are not canonically sorted");
+  }
+  for (let index = 1; index < sorted.length; index += 1) {
+    if (sorted[index].path.startsWith(sorted[index - 1].path + "/")) {
+      throw new Error("Snapshot file path conflicts with a descendant path");
+    }
   }
   const expectedBytes = canonicalManifestBytes(canonicalEntries);
   if (expectedBytes.byteLength > budget.maxManifestBytes ||
@@ -301,7 +319,8 @@ export function verifyWorkspaceSnapshot(snapshot, { limits = {} } = {}) {
     throw new Error("Snapshot manifest bytes are not canonical or do not match the manifest");
   }
   const expectedDigest = sha256(expectedBytes);
-  if (snapshot.snapshotSha256 !== expectedDigest || manifest.snapshotId !== `sha256:${expectedDigest}`) {
+  if ((snapshot.totalBytes !== undefined && snapshot.totalBytes !== totalBytes) ||
+      snapshot.snapshotSha256 !== expectedDigest || manifest.snapshotId !== `sha256:${expectedDigest}`) {
     throw new Error("Workspace snapshot manifest digest mismatch");
   }
   return Object.freeze({ valid: true, snapshotSha256: expectedDigest, entryCount: canonicalEntries.length, totalBytes });
