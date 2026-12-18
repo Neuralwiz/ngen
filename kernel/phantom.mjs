@@ -36,6 +36,9 @@ function safePayload(event) {
     "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
     "work.completed": ["idempotencyKey", "status", "targetDigest"],
+    "red.finding_claimed": ["claimId", "receiptDigest", "targetDigest", "scopeDigest"],
+    "red.finding_adjudicated": ["claimId", "status", "verifierReceiptDigest", "targetDigest", "scopeDigest"],
+    "red.finding_resolved": ["claimId", "regressionReceiptDigest", "repairedTargetDigest"],
   };
   for (const key of fieldsByType[event.type] ?? []) {
     const value = source[key];
@@ -57,6 +60,115 @@ function safeEvent(event) {
     previousHash: event.previousHash,
     payloadDigest: sha256(canonicalJson(event.payload ?? {})),
     payload: safePayload(event),
+  });
+}
+
+
+function analyzeFindingLifecycle(events) {
+  const claims = events.filter((event) => event.type === "red.finding_claimed");
+  const adjudications = events.filter((event) => event.type === "red.finding_adjudicated");
+  const resolutions = events.filter((event) => event.type === "red.finding_resolved");
+  const claimsById = new Map();
+  for (const event of claims) {
+    const id = event.payload?.claimId;
+    if (typeof id === "string" && id) claimsById.set(id, [...(claimsById.get(id) ?? []), event]);
+  }
+  const adjudicationsById = new Map();
+  for (const event of adjudications) {
+    const id = event.payload?.claimId;
+    if (typeof id === "string" && id) adjudicationsById.set(id, [...(adjudicationsById.get(id) ?? []), event]);
+  }
+  const resolutionsById = new Map();
+  for (const event of resolutions) {
+    const id = event.payload?.claimId;
+    if (typeof id === "string" && id) resolutionsById.set(id, [...(resolutionsById.get(id) ?? []), event]);
+  }
+
+  let anomalies = 0;
+  let adjudicatedCount = 0;
+  let unresolvedFindings = 0;
+  let verifiedUnresolvedFindings = 0;
+  const validDigest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+
+  for (const claimEvent of claims) {
+    const claim = claimEvent.payload ?? {};
+    const claimId = claim.claimId;
+    if (typeof claimId !== "string" || !claimId ||
+        !validDigest(claim.receiptDigest) || !validDigest(claim.targetDigest) ||
+        !validDigest(claim.scopeDigest) || claimsById.get(claimId)?.length !== 1) {
+      anomalies += 1;
+      unresolvedFindings += 1;
+      continue;
+    }
+    const claimIndex = events.indexOf(claimEvent);
+    const matchingAdjudications = adjudicationsById.get(claimId) ?? [];
+    const matchingResolutions = resolutionsById.get(claimId) ?? [];
+    if (matchingAdjudications.length === 0) {
+      unresolvedFindings += 1;
+      continue;
+    }
+    if (matchingAdjudications.length !== 1) {
+      anomalies += 1;
+      unresolvedFindings += 1;
+      continue;
+    }
+    const adjudicationEvent = matchingAdjudications[0];
+    const adjudication = adjudicationEvent.payload ?? {};
+    const adjudicationIndex = events.indexOf(adjudicationEvent);
+    if (adjudicationIndex <= claimIndex ||
+        !["verified_finding", "not_reproduced", "false_positive", "inconclusive"].includes(adjudication.status) ||
+        !validDigest(adjudication.verifierReceiptDigest) ||
+        adjudication.targetDigest !== claim.targetDigest ||
+        adjudication.scopeDigest !== claim.scopeDigest) {
+      anomalies += 1;
+      unresolvedFindings += 1;
+      continue;
+    }
+    adjudicatedCount += 1;
+
+    if (adjudication.status === "not_reproduced" || adjudication.status === "false_positive") {
+      if (matchingResolutions.length > 0) anomalies += matchingResolutions.length;
+      continue;
+    }
+    if (adjudication.status === "inconclusive") {
+      unresolvedFindings += 1;
+      continue;
+    }
+
+    if (matchingResolutions.length !== 1) {
+      if (matchingResolutions.length > 1) anomalies += matchingResolutions.length - 1;
+      unresolvedFindings += 1;
+      verifiedUnresolvedFindings += 1;
+      continue;
+    }
+    const resolutionEvent = matchingResolutions[0];
+    const resolution = resolutionEvent.payload ?? {};
+    if (events.indexOf(resolutionEvent) <= adjudicationIndex ||
+        !validDigest(resolution.regressionReceiptDigest) ||
+        !validDigest(resolution.repairedTargetDigest)) {
+      anomalies += 1;
+      unresolvedFindings += 1;
+      verifiedUnresolvedFindings += 1;
+    }
+  }
+
+  for (const event of adjudications) {
+    const id = event.payload?.claimId;
+    if (typeof id !== "string" || claimsById.get(id)?.length !== 1) anomalies += 1;
+  }
+  for (const event of resolutions) {
+    const id = event.payload?.claimId;
+    const matches = adjudicationsById.get(id) ?? [];
+    if (typeof id !== "string" || matches.length !== 1 ||
+        matches[0].payload?.status !== "verified_finding") anomalies += 1;
+  }
+
+  return Object.freeze({
+    findingClaimCount: claims.length,
+    findingAdjudicatedCount: adjudicatedCount,
+    unresolvedFindings,
+    verifiedUnresolvedFindings,
+    findingAnomalies: anomalies,
   });
 }
 
@@ -97,9 +209,11 @@ export function reconstructWorkTimeline({ events, workId }) {
     return typeof key !== "string" || !key ||
       startsByKey.get(key) !== 1 || settlementsByKey.get(key) !== 1;
   }).length;
+  const findingLifecycle = analyzeFindingLifecycle(selected);
   const summary = Object.freeze({
     workId,
     eventCount: selected.length,
+    ...findingLifecycle,
     firstSequence: selected[0]?.sequence ?? null,
     lastSequence: selected.at(-1)?.sequence ?? null,
     latestState: latestTransition?.payload?.state ?? null,
@@ -158,6 +272,31 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
 
   const completionIndex = selected.indexOf(completion);
   const prior = selected.slice(0, completionIndex);
+  const findingLifecycle = analyzeFindingLifecycle(prior);
+  if (findingLifecycle.findingAnomalies > 0) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "FINDING_EVIDENCE_DIVERGENCE",
+      reason: "Red finding claims, adjudications or regression resolutions are duplicated, unbound or out of order.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+  if (findingLifecycle.verifiedUnresolvedFindings > 0) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "UNRESOLVED_VERIFIED_FINDING",
+      reason: "A verified Red Team finding has no later independently verified regression resolution.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+  if (findingLifecycle.unresolvedFindings > 0) {
+    return Object.freeze({
+      verdict: "INCONCLUSIVE",
+      finding: "UNADJUDICATED_FINDING",
+      reason: "One or more Red Team finding claims remain unadjudicated or inconclusive.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
   const operationKey = completion.payload?.idempotencyKey;
   if (typeof operationKey !== "string" || !operationKey) {
     return Object.freeze({
