@@ -511,7 +511,7 @@ test("verification is INCONCLUSIVE when successful command output was truncated"
     workId: "truncated-evidence",
     commandIds: ["fixture.verify"],
     gate: {
-      async runAllowlisted() {
+      async runVerificationAllowlisted() {
         return {
           exitCode: 0,
           signal: null,
@@ -543,7 +543,7 @@ test("verification is INCONCLUSIVE when a command exits by signal", async () => 
     workId: "signal-evidence",
     commandIds: ["fixture.verify"],
     gate: {
-      async runAllowlisted() {
+      async runVerificationAllowlisted() {
         return { exitCode: 0, signal: "SIGKILL", timedOut: false, spawnError: null, outputTruncated: false, stdout: "", stderr: "" };
       },
     },
@@ -601,7 +601,7 @@ test("verification evidence preserves the reconciled Cloudflare provider receipt
     commandIds: ["fixture.verify"],
     targetDigest: "9".repeat(64),
     gate: {
-      async runAllowlisted() {
+      async runVerificationAllowlisted() {
         return {
           commandId: "fixture.verify", exitCode: 0, signal: null, timedOut: false,
           spawnError: null, stdout: "tests passed", stderr: "", outputTruncated: false,
@@ -784,4 +784,28 @@ test("sandbox verification cannot PASS without the R2 read-back attestation", as
     store: { async putArtifact(value) { return { ref: "artifact:" + String(value).length }; } },
   });
   assert.equal(result.verdict, "INCONCLUSIVE");
+});
+
+
+test("verification never falls back to the execution command runner", async () => {
+  let executionCalls = 0;
+  const result = await verifyWork({
+    workId: "no-verifier-fallback",
+    commandIds: ["fixture.verify"],
+    gate: {
+      async runAllowlisted() {
+        executionCalls += 1;
+        return { exitCode: 0, signal: null, timedOut: false, spawnError: null, outputTruncated: false, stdout: "must not run", stderr: "" };
+      },
+    },
+    store: {
+      async putArtifact(value, metadata) {
+        const bytes = Buffer.from(value);
+        return { algorithm: "sha256", digest: createHash("sha256").update(bytes).digest("hex"), byteLength: bytes.length, mediaType: metadata.mediaType };
+      },
+    },
+  });
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(executionCalls, 0);
+  assert.equal(result.observations[0].outcome, "not_run");
 });
