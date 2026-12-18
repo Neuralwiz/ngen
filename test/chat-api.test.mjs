@@ -54,7 +54,7 @@ test("chat forwards a validated stream and never returns the API key",async()=>{
   assert.equal(response.status,200);
   assert.match(response.headers.get("content-type"),/text\/event-stream/);
   const streamed=await response.text();
-  assert.match(streamed,/type":"ngen\\.activity"/);
+  assert.ok(streamed.includes('"type":"ngen.activity"'));
   assert.match(streamed,/Model stream connected/);
   assert.match(streamed,/Model stream completed/);
   assert.match(streamed,/content.*hello/);
