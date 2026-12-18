@@ -30,6 +30,7 @@ The stacked implementation work is being consolidated in [PR #31](https://github
 - `kernel/store.mjs`: local prototype Event Journal and content-addressed artifact store.
 - `kernel/workspace-snapshot.mjs`: deterministic, bounded, content-addressed workspace snapshots.
 - `cloudflare/src/snapshot-store.mjs` and `cloudflare/snapshot-store-client.mjs`: authenticated R2 staging, scoped commit/read and full client-side read-back reconstruction before a snapshot is accepted.
+- `cloudflare/r2-artifact-store-client.mjs` + `createEventArtifactStore()`: route ExploitReceipt, verifier, regression and runtime evidence bytes through the same R2 snapshot protocol while retaining one canonical Event Journal.
 - `cloudflare/src/snapshot-materializer.mjs`: verified snapshot reconstruction into a bounded archive for a container.
 - `cloudflare/src/execution-container-do.mjs`: separate execution and verification Durable Object container classes.
 - `kernel/phantom.mjs`: deterministic, read-only reconstruction and challenge over the existing journal, including unresolved Red findings and the required regression-resolution lifecycle.
@@ -40,7 +41,7 @@ The latest stacked CI run for PR #30 passed the Node test suite and bootstrap de
 
 ## What is not yet proven
 
-- The R2 tests use an in-memory R2 contract double. No live upload/read-back/reconstruction run against a provisioned Cloudflare bucket has been completed.
+- The R2 snapshot and generic Artifact Store adapters are tested with in-memory contract doubles. No live upload/read-back/reconstruction run against a provisioned Cloudflare bucket has been completed; artifact retention/garbage collection also remains open.
 - The Container provider is exercised through test doubles. No live container isolation, network-denial, cancellation or teardown acceptance run has been completed.
 - Execution and verification have separate Durable Object classes, but the current draft still shares a command registry and Dockerfile recipe. This is not yet a sufficiently independent verifier trust root.
 - The remote registry currently exposes only the NGEN Node test command. A real Red Team probe registry and domain adapters do not exist yet.
