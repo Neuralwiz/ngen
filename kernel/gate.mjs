@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { assertSandboxProvider, sandboxProviderSummary } from "./sandbox-provider.mjs";
+import { createWorkspaceSnapshot, verifyWorkspaceSnapshot } from "./workspace-snapshot.mjs";
 import { spawn } from "node:child_process";
 import { lstat, open, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
@@ -52,7 +53,7 @@ async function resolveWorkspaceFile(root, relativePath, { mustExist = true } = {
   return { normalized, candidate };
 }
 
-export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, trustedHostExecution = null }) {
+export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, workspaceSnapshotStore = null, snapshotLimits = {}, trustedHostExecution = null }) {
   if (!Array.isArray(allowedPaths) || allowedPaths.length === 0) throw new TypeError("Trusted root path grants are required");
   if (typeof requireFencing !== "boolean") throw new TypeError("requireFencing must be boolean");
   if (fencingAdapter !== null && (!fencingAdapter || typeof fencingAdapter.acquire !== "function" || typeof fencingAdapter.commitPatchCas !== "function")) {
@@ -61,6 +62,15 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   if (requireFencing && !fencingAdapter) throw new Error("Fencing is required but no atomic host fencing adapter is configured");
   if (executionProvider !== null && trustedHostExecution !== null) throw new Error("Choose exactly one execution boundary: sandbox provider or explicit trusted-host mode");
   const providerIdentity = executionProvider === null ? null : assertSandboxProvider(executionProvider);
+  if (executionProvider !== null && (!workspaceSnapshotStore || typeof workspaceSnapshotStore.put !== "function")) {
+    throw new TypeError("Remote sandbox execution requires a workspace snapshot store with put(snapshot)");
+  }
+  if (executionProvider === null && workspaceSnapshotStore !== null) {
+    throw new TypeError("A workspace snapshot store is only valid with a sandbox execution provider");
+  }
+  if (!snapshotLimits || typeof snapshotLimits !== "object" || Array.isArray(snapshotLimits)) {
+    throw new TypeError("snapshotLimits must be an object");
+  }
   if (trustedHostExecution !== null && (!trustedHostExecution || trustedHostExecution.enabled !== true || typeof trustedHostExecution.reason !== "string" || trustedHostExecution.reason.trim().length < 12)) {
     throw new TypeError("Trusted-host execution requires enabled: true and a meaningful operator reason");
   }
@@ -253,12 +263,39 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       if (currentIdentity.id !== providerIdentity.id || currentIdentity.version !== providerIdentity.version || currentIdentity.runtimeDigest !== providerIdentity.runtimeDigest) {
         throw new Error("Sandbox provider identity changed after gate initialization");
       }
-      const raw = await executionProvider.execute(Object.freeze({
-        commandId,
+      // Snapshot locally, then hand the provider only an opaque immutable reference.
+      // Host paths and command implementation details never cross this boundary.
+      const snapshot = await createWorkspaceSnapshot({
+        workspaceRoot: rootInput,
+        allowedPaths: grant.scopes,
+        protectedPaths: protectedPathScopes,
+        limits: snapshotLimits,
+      });
+      const snapshotIntegrity = verifyWorkspaceSnapshot(snapshot, { limits: snapshotLimits, protectedPaths: protectedPathScopes });
+      if (!snapshotIntegrity.valid || snapshotIntegrity.snapshotSha256 !== snapshot.snapshotSha256) {
+        throw new Error("Workspace snapshot failed local integrity verification");
+      }
+      const staged = await workspaceSnapshotStore.put(snapshot, {
+        deadlineAt: grant.deadlineAt,
+        maxBytes: snapshot.totalBytes,
+      });
+      if (!staged || typeof staged.snapshotRef !== "string" ||
+          !/^[a-zA-Z0-9._:-]{1,256}$/.test(staged.snapshotRef) ||
+          staged.snapshotSha256 !== snapshot.snapshotSha256) {
+        throw new Error("Workspace snapshot store returned an invalid reference or mismatched digest");
+      }
+      const commandDefinitionDigest = digest(Buffer.from(JSON.stringify({
         executable: definition.executable,
         args: [...definition.args],
-        workspaceRoot: rootInput,
-        workingDirectory: rootInput,
+        timeoutMs,
+        maxOutputBytes,
+      }), "utf8"));
+      const raw = await executionProvider.execute(Object.freeze({
+        protocolVersion: "ngen.execution.v1",
+        commandId,
+        commandDefinitionDigest,
+        snapshotRef: staged.snapshotRef,
+        snapshotSha256: snapshot.snapshotSha256,
         env: Object.freeze({ CI: "1" }),
         timeoutMs,
         maxOutputBytes,
@@ -276,9 +313,18 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       }
       return {
         commandId,
-        ...raw,
+        exitCode: raw.exitCode,
+        signal: raw.signal,
+        timedOut: raw.timedOut,
+        spawnError: raw.spawnError,
+        stdout: raw.stdout,
+        stderr: raw.stderr,
+        outputTruncated: raw.outputTruncated,
         executionMode: "sandbox-provider",
         providerIdentity,
+        workspaceSnapshotRef: staged.snapshotRef,
+        workspaceSnapshotSha256: snapshot.snapshotSha256,
+        commandDefinitionDigest,
       };
     }
 
