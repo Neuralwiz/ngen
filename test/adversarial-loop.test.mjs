@@ -242,11 +242,7 @@ test("adversarial finding controller never starts independent verification when 
   assert.equal(verifierCalls, 0);
   const timeline = reconstructWorkTimeline({ events: await store.readEvents(workId), workId });
   assert.equal(timeline.summary.unconfirmedStops, 2);
-  await store.appendEvent({
-    workId,
-    type: "work.completed",
-    payload: { status: "verified", targetDigest: receipt.targetDigest },
-  });
+  await appendVerifiedCompletion(store, workId, receipt.targetDigest);
   const challenge = challengeCompletion({ events: await store.readEvents(workId), workId });
   assert.equal(challenge.verdict, "FAIL");
   assert.equal(challenge.finding, "STOP_ENFORCEMENT_UNCONFIRMED");
