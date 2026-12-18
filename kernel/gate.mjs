@@ -205,8 +205,8 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     return active;
   }
 
-  function consumeOperation() {
-    const grant = requireActive();
+  function consumeOperation({ allowVerificationWhilePaused = false } = {}) {
+    const grant = requireActive({ allowVerificationWhilePaused });
     if (grant.operations >= grant.maxOperations) throw new Error("Work operation budget exceeded");
     grant.operations += 1;
   }
@@ -317,7 +317,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     if (!definition || typeof definition.executable !== "string" || !Array.isArray(definition.args)) {
       throw new Error(`Invalid trusted command definition: ${commandId}`);
     }
-    consumeOperation();
+    consumeOperation({ allowVerificationWhilePaused: role === "verification" });
     const remaining = Math.max(1, grant.deadlineAt - Date.now());
     const compensationReserveMs = Math.min(1_000, Math.floor(remaining / 4));
     const timeoutMs = Math.min(definition.timeoutMs ?? 30_000, Math.max(1, remaining - compensationReserveMs));
