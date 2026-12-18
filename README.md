@@ -1,0 +1,49 @@
+# NGEN
+
+> A general-purpose intelligent work system: one intelligence, one runtime, composable capabilities, evidence-grounded execution.
+
+**Status:** Foundation / pre-implementation  
+**Architecture posture:** Documentation-first, modular monolith, capability-oriented, policy-enforced.
+
+NGEN is a clean-generation project. Existing projects (NyaNinja, Ninja, Planka and related experiments) remain independent reference systems. Nothing is imported or migrated by default.
+
+## Start here
+
+1. [Project status](PROJECT_STATUS.md)
+2. [Build constitution](docs/governance/BUILD_CONSTITUTION.md)
+3. [Architecture blueprint](docs/architecture/ARCHITECTURE_BLUEPRINT.md)
+4. [Roadmap and gates](docs/roadmap/ROADMAP.md)
+5. [Decision register](docs/decisions/DECISION_REGISTER.md)
+6. [Benchmark specification](docs/evaluation/BENCHMARK_SPECIFICATION.md)
+
+## The system in one sentence
+
+NGEN turns user intent into durable work, dynamically composes permitted capabilities, executes through a controlled runtime, observes real outcomes, verifies evidence, and delivers traceable artifacts.
+
+## Non-negotiable architecture
+
+- One canonical Work Model across chat, tools, projects and long-running tasks.
+- One runtime authority for state transitions, scheduling, budgets, permissions and execution.
+- Capabilities are composable contracts, not independent product-specific engines.
+- Intelligence proposes plans and actions; trusted runtime code authorizes and executes them.
+- No success claim without observable evidence.
+- Durable recovery, idempotency and auditability are foundational.
+- Human approval is required for consequential actions.
+- Self-improvement is experimental, measured, isolated and reversible.
+- Existing repositories are reference material, not inherited architecture.
+
+## Repository map
+
+- docs/architecture — system model, boundaries and contracts.
+- docs/governance — constitution, change control and security principles.
+- docs/roadmap — phases, gates and acceptance criteria.
+- docs/research — archaeology and capability inventory.
+- docs/evaluation — benchmark design and quality gates.
+- docs/decisions — architecture decision records and open decisions.
+- schemas, src and tests — intentionally deferred until design gates are passed.
+
+## Current phase
+
+Phase 0 — Preservation and Phase 1 — Archaeology. No production runtime, deployment, secrets or external side effects are configured.
+
+See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the exact next actions and exit criteria.
