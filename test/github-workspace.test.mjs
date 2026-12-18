@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createGitHubWorkspaceAdapter } from "../kernel/github-workspace.mjs";
+import { createEventStore } from "../kernel/store.mjs";
 
 const COMMIT = "a".repeat(40);
 const TREE = "b".repeat(40);
@@ -62,6 +63,8 @@ test("imports a pinned GitHub commit, verifies Git blob SHA-1, and builds a read
   });
   assert.equal(workspace.commitSha, COMMIT);
   assert.equal(workspace.treeSha, TREE);
+  assert.equal(workspace.sourceProvenance.kind, "github");
+  assert.equal(workspace.sourceProvenance.commitSha, COMMIT);
   assert.equal(workspace.fileCount, 2);
   assert.equal(await readFile(path.join(workspace.workspaceRoot, "src/value.mjs"), "utf8"), "export const value = 1;\n");
 
@@ -173,5 +176,85 @@ test("includePaths materializes only the explicitly selected repository areas", 
   });
   assert.deepEqual(workspace.files.map((file) => file.path), ["src/value.mjs"]);
   assert.equal(workspace.fileCount, 1);
+  await adapter.disposeWorkspace(workspace);
+});
+
+
+function canonicalValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalValue);
+  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalValue(value[key])]));
+  return value;
+}
+const canonicalJson = (value) => JSON.stringify(canonicalValue(value));
+
+test("records a candidate only after verified completion and exact source/target reconciliation", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-github-record-candidate-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fake = fixture();
+  const adapter = createGitHubWorkspaceAdapter({ token: TOKEN, fetchImpl: fake.fetchImpl });
+  const workspace = await adapter.loadRepository({ owner: "acme", repo: "demo", ref: "main", workspaceParent: root });
+  const targetBytes = Buffer.from("export const value = 2;\n");
+  await writeFile(path.join(workspace.workspaceRoot, "src/value.mjs"), targetBytes);
+  const candidate = await adapter.createCandidateBundle({ workspace });
+  const store = createEventStore(path.join(root, "journal"));
+  const workId = "work-candidate-recording";
+  await store.appendEvent({
+    workId, type: "work.accepted",
+    payload: {
+      allowedPaths: ["src"],
+      snapshotReadOnlyPaths: ["test"],
+      sourceProvenance: workspace.sourceProvenance,
+    },
+  });
+  await store.appendEvent({
+    workId, type: "work.completed",
+    payload: {
+      status: "verified",
+      targetDigest: sha256(targetBytes),
+      verificationTargetPath: "src/value.mjs",
+      verificationTargetSha256: sha256(targetBytes),
+      sourceProvenance: workspace.sourceProvenance,
+    },
+  });
+  const recorded = await adapter.recordCandidateBundle({ store, workId, candidate });
+  assert.equal(recorded.candidateDigest, candidate.candidateDigest);
+  const events = await store.readEvents(workId);
+  const event = events.find((item) => item.type === "github.candidate_prepared");
+  assert.equal(event.payload.baseCommitSha, COMMIT);
+  assert.equal(event.payload.verificationTargetSha256, sha256(targetBytes));
+  assert.ok(event.payload.artifactRef);
+  await adapter.disposeWorkspace(workspace);
+});
+
+test("refuses to record a candidate when Work is unverified or candidate content was tampered", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-github-candidate-tamper-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fake = fixture();
+  const adapter = createGitHubWorkspaceAdapter({ token: TOKEN, fetchImpl: fake.fetchImpl });
+  const workspace = await adapter.loadRepository({ owner: "acme", repo: "demo", ref: "main", workspaceParent: root });
+  const targetBytes = Buffer.from("export const value = 2;\n");
+  await writeFile(path.join(workspace.workspaceRoot, "src/value.mjs"), targetBytes);
+  const candidate = await adapter.createCandidateBundle({ workspace });
+  const store = createEventStore(path.join(root, "journal"));
+  const workId = "work-unverified-candidate";
+  await store.appendEvent({
+    workId, type: "work.accepted",
+    payload: { allowedPaths: ["src"], snapshotReadOnlyPaths: ["test"], sourceProvenance: workspace.sourceProvenance },
+  });
+  await assert.rejects(() => adapter.recordCandidateBundle({ store, workId, candidate }), /verified Work completion/i);
+
+  await store.appendEvent({
+    workId, type: "work.completed",
+    payload: {
+      status: "verified", targetDigest: sha256(targetBytes),
+      verificationTargetPath: "src/value.mjs", verificationTargetSha256: sha256(targetBytes),
+      sourceProvenance: workspace.sourceProvenance,
+    },
+  });
+  const tampered = JSON.parse(JSON.stringify(candidate));
+  tampered.changes[0].contentBase64 = Buffer.from("tampered bytes").toString("base64");
+  const { candidateDigest, ...unsigned } = tampered;
+  tampered.candidateDigest = sha256(Buffer.from(canonicalJson(unsigned)));
+  await assert.rejects(() => adapter.recordCandidateBundle({ store, workId, candidate: tampered }), /content digest mismatch/i);
   await adapter.disposeWorkspace(workspace);
 });
