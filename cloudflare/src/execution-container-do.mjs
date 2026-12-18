@@ -9,7 +9,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
 const exactKeys = (value, keys) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).sort().join(",") === [...keys].sort().join(",");
 const REQUEST_KEYS = [
-  "protocolVersion", "workId", "attemptId", "executionAttempt", "commandId",
+  "protocolVersion", "workId", "attemptId", "executionAttempt", "deadlineAt", "commandId",
   "commandDefinitionDigest", "snapshotRef", "snapshotSha256", "env", "timeoutMs",
   "maxOutputBytes", "networkPolicy", "credentialsPolicy",
 ];

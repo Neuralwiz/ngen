@@ -48,12 +48,16 @@ export async function createCloudflareExecutionProvider({
     identity,
     capabilities,
     async execute(input) {
+      if (!Number.isSafeInteger(input?.deadlineAt) || input.deadlineAt <= Date.now()) {
+        throw new Error("Cloudflare execution request has no live Work deadline");
+      }
+      const remainingMs = input.deadlineAt - Date.now();
       const response = await fetchImpl(new URL("/internal/v1/executions", base), {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify(input),
         redirect: "error",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.min(timeoutMs, remainingMs + 5_000)),
       });
       const result = await readJsonBounded(response);
       if (!response.ok) {

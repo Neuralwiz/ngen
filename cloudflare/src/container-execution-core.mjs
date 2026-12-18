@@ -19,6 +19,7 @@ function validRequest(request) {
     typeof request.workId === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(request.workId) &&
     typeof request.attemptId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(request.attemptId) &&
     Number.isSafeInteger(request.executionAttempt) && request.executionAttempt > 0 &&
+    Number.isSafeInteger(request.deadlineAt) && request.deadlineAt > Date.now() &&
     typeof request.commandId === "string" &&
     typeof request.commandDefinitionDigest === "string" && /^[a-f0-9]{64}$/.test(request.commandDefinitionDigest) &&
     typeof request.snapshotRef === "string" && /^ngen1_[a-f0-9]{32}$/.test(request.snapshotRef) &&
@@ -149,6 +150,10 @@ export async function executeInFreshContainer({ container, image, request, snaps
     const extracted = await extraction.output();
     if (extracted.exitCode !== 0) throw new Error("Container rejected the verified snapshot archive");
 
+    const remainingMs = request.deadlineAt - Date.now();
+    if (remainingMs <= 0) {
+      result = { exitCode: null, signal: null, timedOut: true, spawnError: null, stdout: "", stderr: "", outputTruncated: false };
+    } else {
     const abort = new AbortController();
     const process = await container.exec([definition.executable, ...definition.args], {
       cwd: "/workspace",
@@ -170,7 +175,7 @@ export async function executeInFreshContainer({ container, image, request, snaps
     let timer;
     const outcome = await Promise.race([
       completed.then((value) => ({ kind: "completed", value })),
-      new Promise((resolve) => { timer = setTimeout(() => resolve({ kind: "timeout" }), request.timeoutMs); }),
+      new Promise((resolve) => { timer = setTimeout(() => resolve({ kind: "timeout" }), Math.min(request.timeoutMs, remainingMs)); }),
     ]);
     clearTimeout(timer);
     if (outcome.kind === "timeout") {
@@ -186,6 +191,7 @@ export async function executeInFreshContainer({ container, image, request, snaps
         stdout: decoder.decode(value.stdout), stderr: decoder.decode(value.stderr),
         outputTruncated: value.outputTruncated,
       };
+    }
     }
   } catch (error) {
     result = {

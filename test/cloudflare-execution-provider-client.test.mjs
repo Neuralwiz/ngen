@@ -43,6 +43,6 @@ test("Cloudflare provider does not retry an ambiguous execution request", async 
       throw new Error("connection lost after dispatch");
     },
   });
-  await assert.rejects(() => provider.execute({ workId: "w", attemptId: "a" }), /connection lost/i);
+  await assert.rejects(() => provider.execute({ workId: "w", attemptId: "a", deadlineAt: Date.now() + 60_000 }), /connection lost/i);
   assert.equal(calls, 2);
 });

@@ -6,7 +6,7 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 const bytes = new TextEncoder().encode("export const value = 7;\n");
 const requestBase = {
   protocolVersion: "ngen.execution.v1", workId: "work-test", attemptId: "123e4567-e89b-42d3-a456-426614174000",
-  executionAttempt: 1, commandId: "fixture.test", snapshotRef: "ngen1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  executionAttempt: 1, deadlineAt: Date.now() + 60_000, commandId: "fixture.test", snapshotRef: "ngen1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   snapshotSha256: "b".repeat(64), env: { CI: "1" }, timeoutMs: 5_000, maxOutputBytes: 1024,
   networkPolicy: "deny", credentialsPolicy: "deny",
 };

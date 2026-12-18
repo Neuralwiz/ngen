@@ -306,6 +306,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         workId: grant.workId,
         attemptId,
         executionAttempt,
+        deadlineAt: grant.deadlineAt,
         commandId,
         commandDefinitionDigest,
         snapshotRef: staged.snapshotRef,
