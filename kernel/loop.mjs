@@ -27,6 +27,19 @@ function assertWork(work) {
       !work.verificationCommandIds.every((id) => typeof id === "string") || new Set(work.verificationCommandIds).size !== work.verificationCommandIds.length) {
     throw new TypeError("Verification commands must be locked before DECIDE");
   }
+  if (work.sourceProvenance !== undefined && work.sourceProvenance !== null) {
+    const source = work.sourceProvenance;
+    assertOnlyKeys(source, ["kind", "owner", "repo", "ref", "commitSha", "treeSha", "sourceDigest"], "Work.sourceProvenance");
+    if (source.kind !== "github" ||
+        typeof source.owner !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.owner) ||
+        typeof source.repo !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.repo) ||
+        typeof source.ref !== "string" || !source.ref || source.ref.length > 256 ||
+        !/^[a-f0-9]{40}$/.test(source.commitSha ?? "") ||
+        !/^[a-f0-9]{40}$/.test(source.treeSha ?? "") ||
+        !/^[a-f0-9]{64}$/.test(source.sourceDigest ?? "")) {
+      throw new TypeError("GitHub source provenance must bind owner, repository, ref, commit, tree and source digest");
+    }
+  }
   if (work.executionCommandIds !== undefined &&
       (!Array.isArray(work.executionCommandIds) || work.executionCommandIds.length > 16 ||
        !work.executionCommandIds.every((id) => typeof id === "string") || new Set(work.executionCommandIds).size !== work.executionCommandIds.length)) {
@@ -109,6 +122,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             verificationCommandIds,
             executionProvider: grant.execution,
             verificationProvider: grant.verification,
+            sourceProvenance: work.sourceProvenance ?? null,
             snapshotReadOnlyPaths: grant.snapshotReadOnlyPaths ?? [],
             budget: work.budget ?? {},
             verificationLockedAtIntake: true,
@@ -399,7 +413,18 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           await store.appendEvent({
             workId: work.id,
             type: "work.completed",
-            payload: { idempotencyKey, status: "verified", targetDigest: committedObservation.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, delivery: "isolated-workspace-only; no git commit or external write" },
+            payload: {
+              idempotencyKey,
+              status: "verified",
+              targetDigest: committedObservation.sha256,
+              evidenceRefs: lastResult.evidenceRefs,
+              executionProvenanceDigest: executionProvenance.digest,
+              sourceProvenance: work.sourceProvenance ?? null,
+              verificationSnapshotSha256: lastResult.observations?.at(-1)?.workspaceSnapshotSha256 ?? null,
+              verificationTargetPath: lastResult.observations?.at(-1)?.workspaceTargetPath ?? operation.path,
+              verificationTargetSha256: lastResult.observations?.at(-1)?.workspaceTargetSha256 ?? null,
+              delivery: "isolated-workspace-only; no git commit or external write",
+            },
           });
           return { status: "COMPLETED", verdict: "PASS", targetDigest: committedObservation.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, attempts: attempts + 1 };
         }
