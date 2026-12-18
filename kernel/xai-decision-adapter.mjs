@@ -28,6 +28,32 @@ function boundedJson(value, limit, label) {
   return encoded;
 }
 
+async function readBoundedText(response, limit) {
+  if (!response.body) throw new Error("empty_response");
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        try { await reader.cancel(); } catch { /* response is discarded */ }
+        throw new RangeError("response_too_large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* cancelled stream */ }
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch { throw new TypeError("response_not_utf8"); }
+}
+
 function exactKeys(value, expected) {
   return value && typeof value === "object" && !Array.isArray(value) &&
     Object.keys(value).sort().join(",") === [...expected].sort().join(",");
@@ -140,11 +166,11 @@ export function createXaiDecisionAdapter({
 
     let payload;
     try {
-      const raw = await response.text();
-      if (encoder.encode(raw).byteLength > MAX_RESPONSE_BYTES) throw new RangeError("response_too_large");
+      const raw = await readBoundedText(response, MAX_RESPONSE_BYTES);
       payload = JSON.parse(raw);
     } catch (error) {
       if (error instanceof RangeError) throw new Error("xAI decision response exceeded the size limit");
+      if (error instanceof TypeError && error.message === "response_not_utf8") throw new Error("xAI decision response was not valid UTF-8");
       throw new Error("xAI decision response was not valid JSON");
     }
     const content = payload?.choices?.[0]?.message?.content;
