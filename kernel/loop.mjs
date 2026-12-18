@@ -3,6 +3,7 @@ import { canonicalJson } from "./store.mjs";
 import { verifyWork } from "./verify.mjs";
 import { reconcileWork } from "./reconcile.mjs";
 import { createExecutionProvenance } from "./provenance.mjs";
+import { createPhantomObserver } from "./phantom.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const STATES = Object.freeze(["INTAKE", "OBSERVE", "DECIDE", "GATE_EXECUTE", "VERIFY", "COMMIT_OR_ROLLBACK"]);
@@ -35,6 +36,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
   }
 
   const executionProvenance = createExecutionProvenance({ hostReported: hostReportedProvenance });
+  const phantomObserver = createPhantomObserver({ store });
 
   async function transition(workId, state, payload = {}) {
     return store.appendEvent({ workId, type: "work.transition", payload: { state, ...payload } });
@@ -302,5 +304,11 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
     }
   }
 
-  return Object.freeze({ run, reconcile: (work) => reconcileWork({ store, gate, work }), states: STATES });
+  return Object.freeze({
+    run,
+    reconcile: (work) => reconcileWork({ store, gate, work }),
+    inspect: ({ workId, observedTargetDigest } = {}) =>
+      phantomObserver.inspectWork({ workId, observedTargetDigest }),
+    states: STATES,
+  });
 }
