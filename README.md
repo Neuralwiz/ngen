@@ -77,8 +77,12 @@ npm run demo:bootstrap
 
 The synthetic calculator demo is a trusted fixture, not a sandbox validation.
 
-## Cloudflare
+## Cloudflare operator console
 
-The separate Worker shell is `ngen-control-plane` at the intended hostname `ngen.cryptchat.chat`. It is not the Node kernel and does not itself prove remote execution. Wrangler configuration is isolated in `cloudflare/wrangler.jsonc`.
+The NGEN Worker is named `ngen` and serves the chat-first operator console at `https://ngen.cryptchat.chat`. The console includes a responsive conversation-first UI, a live model activity trace, operator-token authentication and a server-side streaming xAI gateway.
 
-Do not deploy or provision resources until the live validation gates and explicit operator approval are complete.
+See [Chat-first Console](docs/CHAT_FIRST_CONSOLE.md) for secure Worker secret setup and the current capability boundary. The xAI key is a Worker secret; it is never included in browser code or Wrangler vars.
+
+**Important:** the chat/model interface is not yet the NGEN execution runtime. The Node kernel, Work scheduler, GitHub adapter, execution Containers, R2 evidence journal and independent verifier still need typed integration through the canonical Work/gate/journal path. A model response is not an execution receipt or a PASS verdict.
+
+Wrangler configuration remains isolated in `cloudflare/wrangler.jsonc`. Do not deploy or provision resources until the live validation gates and explicit operator approval are complete.
