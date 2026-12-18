@@ -13,7 +13,8 @@ The first slice is deliberately local and single-process. Its only end-to-end fi
 - `kernel/loop.mjs`: bounded Work state machine. The planner is an injected decision adapter; the loop accepts only `PLAN_UPDATE`, `PROPOSE_OP` and `ASK_OWNER`.
 - `kernel/gate.mjs`: trusted path/command gate. Model proposals cannot supply executables, shell strings, command arguments, environment variables or expanded grants.
 - `kernel/store.mjs`: append-only JSONL event journal with sequence/hash-chain validation and SHA-256 content-addressed artifacts.
-- `kernel/verify.mjs`: runs only verifier command IDs fixed in Work intake and emits evidence artifacts plus PASS/FAIL/INCONCLUSIVE.\n- `kernel/provenance.mjs`: snapshots the actual Node process runtime and validates optional host-reported image, lockfile and environment digests. The canonical manifest digest is bound to Work intake and completion receipts.
+- `kernel/verify.mjs`: runs only verifier command IDs fixed in Work intake and emits evidence artifacts plus PASS/FAIL/INCONCLUSIVE.\n- `kernel/provenance.mjs`: snapshots the actual Node process runtime and validates optional host-reported image, lockfile and environment digests.
+- `kernel/gate.mjs`: optionally requires a host fencing adapter. In fenced mode, every patch is delegated to the adapter's atomic `commitPatchCas` operation with the acquired monotonic token; the ordinary filesystem rename path is explicitly reported as unfenced. The canonical manifest digest is bound to Work intake and completion receipts.
 
 ## Safety boundary and current limitations
 
@@ -61,3 +62,13 @@ Before calling this a production bootstrap kernel, add:
 - a crash-recovery protocol for every supported effect;
 - security, fault-injection, concurrency and held-out benchmark coverage;
 - reviewed G2 ADRs and an accepted G3 gate.
+
+
+## Fencing boundary
+
+The default local filesystem gate is **not cross-process fenced**. Its read/check/rename sequence is a local compare-and-swap convenience, not a distributed lease guarantee. Hosts that require fencing must construct the gate with both `requireFencing: true` and a trusted `fencingAdapter` implementing:
+
+- `acquire({ workspaceRoot, allowedPaths })` → a strictly increasing positive safe-integer token for the protected resource.
+- `commitPatchCas({ workspaceRoot, relativePath, expectedSha256, content, fencingToken })` → one atomic resource-side operation that rejects stale tokens and performs the digest-conditional write.
+
+The adapter—not this JavaScript wrapper—must enforce token monotonicity and digest comparison in the same atomic transaction at the storage boundary. A check followed by a separate write is non-compliant. The included test adapter is a contract fixture only; it is not a production distributed-lock implementation. Fencing currently covers only writes routed through `gate.patchCas`; it does not fence arbitrary side effects from child processes or external services. Those require separate capability-specific adapters.
