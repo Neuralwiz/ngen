@@ -127,6 +127,19 @@ function analyzeStopLifecycle(events) {
       unresolved += 1;
       continue;
     }
+    if (payload.claimId !== null && payload.claimId !== undefined) {
+      const boundClaims = events.filter((event) =>
+        event.type === "red.finding_claimed" && event.payload?.claimId === payload.claimId
+      );
+      if (!validId(payload.claimId) || boundClaims.length !== 1 ||
+          events.indexOf(boundClaims[0]) >= events.indexOf(request) ||
+          boundClaims[0].payload?.targetDigest !== payload.targetDigest ||
+          boundClaims[0].payload?.scopeDigest !== payload.scopeDigest) {
+        anomalies += 1;
+        unresolved += 1;
+        continue;
+      }
+    }
     const matches = byDecision.get(payload.decisionDigest) ?? [];
     if (matches.length === 0) {
       unresolved += 1;
