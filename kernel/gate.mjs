@@ -54,9 +54,12 @@ async function resolveWorkspaceFile(root, relativePath, { mustExist = true } = {
   return { normalized, candidate };
 }
 
-export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, verificationProvider = null, workspaceSnapshotStore = null, snapshotLimits = {}, snapshotReadOnlyPaths = [], trustedHostExecution = null }) {
+export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, verificationProvider = null, workspaceSnapshotStore = null, snapshotLimits = {}, snapshotReadOnlyPaths = [], trustedHostExecution = null, verifyAdversarialDecision = null }) {
   if (!Array.isArray(allowedPaths) || allowedPaths.length === 0) throw new TypeError("Trusted root path grants are required");
   if (typeof requireFencing !== "boolean") throw new TypeError("requireFencing must be boolean");
+  if (verifyAdversarialDecision !== null && typeof verifyAdversarialDecision !== "function") {
+    throw new TypeError("verifyAdversarialDecision must be a trusted verifier callback");
+  }
   if (fencingAdapter !== null && (!fencingAdapter || typeof fencingAdapter.acquire !== "function" || typeof fencingAdapter.commitPatchCas !== "function")) {
     throw new TypeError("Fencing adapter must implement acquire and atomic commitPatchCas");
   }
@@ -586,7 +589,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     }
   }
 
-  function resumeAfterAdversarialAdjudication({ decision } = {}) {
+  async function resumeAfterAdversarialAdjudication({ decision } = {}) {
     const grant = active;
     if (!grant) throw new Error("No active Work grant to resume");
     assertAdversarialStopDecision(decision);
@@ -597,6 +600,14 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     if (grant.stopped) throw new Error("A stopped Work cannot resume");
     if (!grant.pausedForVerification) return false;
     if (!grant.verificationReady) throw new Error("Red teardown is not confirmed; verification must not be bypassed");
+    if (typeof verifyAdversarialDecision !== "function") {
+      throw new Error("Red execution cannot resume without a trusted adjudication receipt verifier");
+    }
+    const verification = await verifyAdversarialDecision(decision);
+    if (verification?.status !== "passed" ||
+        verification.receiptDigest !== decision.adjudicationReceiptDigest) {
+      throw new Error("Independent adjudication receipt was not authenticated for this exact stop decision");
+    }
     grant.pausedForVerification = false;
     grant.verificationReady = false;
     return true;
