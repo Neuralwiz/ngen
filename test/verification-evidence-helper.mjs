@@ -55,7 +55,7 @@ export async function appendVerifiedCompletion(store, workId, digest, key = `att
     payload: {
       goal: "synthetic verifier provenance fixture",
       executionProvider: {
-        mode: "independent-sandbox-provider",
+        mode: "sandbox-provider",
         provider: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "8".repeat(64) },
       },
       verificationProvider: {
