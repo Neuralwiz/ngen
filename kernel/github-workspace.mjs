@@ -240,12 +240,18 @@ export function createGitHubWorkspaceAdapter({
         owner, repo, ref, commitSha: commit.sha, treeSha,
         files: manifestFiles,
       });
+      const sourceDigest = sha256(Buffer.from(canonicalJson(sourceManifest)));
+      const sourceProvenance = Object.freeze({
+        kind: "github",
+        owner, repo, ref, commitSha: commit.sha, treeSha, sourceDigest,
+      });
       const workspace = Object.freeze({
         ...sourceManifest,
         workspaceRoot,
         fileCount: files.length,
         totalBytes: declaredTotal,
-        sourceDigest: sha256(Buffer.from(canonicalJson(sourceManifest))),
+        sourceDigest,
+        sourceProvenance,
       });
       return workspace;
     } catch (error) {
@@ -326,6 +332,7 @@ export function createGitHubWorkspaceAdapter({
     const unsignedBundle = Object.freeze({
       schemaVersion: "ngen.github-candidate.v1",
       source: Object.freeze({
+        kind: "github",
         owner: workspace.owner, repo: workspace.repo, baseCommitSha: workspace.commitSha,
         treeSha: workspace.treeSha, sourceDigest: workspace.sourceDigest,
       }),
@@ -337,6 +344,69 @@ export function createGitHubWorkspaceAdapter({
       ...unsignedBundle,
       candidateDigest: sha256(Buffer.from(canonicalJson(unsignedBundle))),
     });
+  }
+
+  async function recordCandidateBundle({ store, workId, candidate } = {}) {
+    if (!store || typeof store.readEvents !== "function" ||
+        typeof store.putArtifact !== "function" || typeof store.appendEvent !== "function") {
+      throw new TypeError("Candidate recording requires an event store with readEvents, putArtifact and appendEvent");
+    }
+    if (typeof workId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(workId)) {
+      throw new TypeError("Candidate recording requires a stable Work ID");
+    }
+    if (!candidate || candidate.schemaVersion !== "ngen.github-candidate.v1" ||
+        !Array.isArray(candidate.changes) || candidate.changeCount !== candidate.changes.length) {
+      throw new TypeError("Candidate bundle is malformed");
+    }
+    const { candidateDigest, ...unsignedBundle } = candidate;
+    if (!/^[a-f0-9]{64}$/.test(candidateDigest ?? "") ||
+        sha256(Buffer.from(canonicalJson(unsignedBundle))) !== candidateDigest) {
+      throw new Error("Candidate bundle digest is invalid");
+    }
+    const events = await store.readEvents(workId);
+    const acceptance = events.find((event) => event.type === "work.accepted");
+    const completion = [...events].reverse().find((event) => event.type === "work.completed");
+    if (!acceptance || !completion || completion.payload?.status !== "verified") {
+      throw new Error("Candidate bundles can only be recorded after a verified Work completion");
+    }
+    const acceptedSource = acceptance.payload?.sourceProvenance;
+    const completedSource = completion.payload?.sourceProvenance;
+    const candidateSource = candidate.source;
+    const sameSource = (source) => source?.kind === "github" &&
+      source.owner === candidateSource?.owner && source.repo === candidateSource?.repo &&
+      source.commitSha === candidateSource?.baseCommitSha &&
+      source.treeSha === candidateSource?.treeSha && source.sourceDigest === candidateSource?.sourceDigest;
+    if (!sameSource(acceptedSource) || !sameSource(completedSource)) {
+      throw new Error("Candidate base commit does not match the Work's accepted and completed GitHub source");
+    }
+    const verifiedTargetPath = completion.payload?.verificationTargetPath;
+    const verifiedTargetSha256 = completion.payload?.verificationTargetSha256;
+    if (typeof verifiedTargetPath !== "string" || !/^[a-f0-9]{64}$/.test(verifiedTargetSha256 ?? "")) {
+      throw new Error("Verified Work completion is missing its exact target-file binding");
+    }
+    const targetChange = candidate.changes.find((change) => change.path === verifiedTargetPath);
+    if (!targetChange || targetChange.sha256 !== verifiedTargetSha256 || targetChange.action === "delete") {
+      throw new Error("Candidate target file does not match the exact bytes independently verified by NGEN");
+    }
+    const artifactRef = await store.putArtifact(JSON.stringify(candidate), {
+      mediaType: "application/vnd.ngen.github-candidate+json",
+    });
+    await store.appendEvent({
+      workId,
+      type: "github.candidate_prepared",
+      payload: {
+        candidateDigest,
+        baseCommitSha: candidateSource.baseCommitSha,
+        treeSha: candidateSource.treeSha,
+        sourceDigest: candidateSource.sourceDigest,
+        changeCount: candidate.changeCount,
+        changedBytes: candidate.changedBytes,
+        verificationTargetPath: verifiedTargetPath,
+        verificationTargetSha256: verifiedTargetSha256,
+        artifactRef,
+      },
+    });
+    return Object.freeze({ candidateDigest, artifactRef });
   }
 
   async function disposeWorkspace(workspace) {
@@ -357,5 +427,5 @@ export function createGitHubWorkspaceAdapter({
     }
   }
 
-  return Object.freeze({ loadRepository, createCandidateBundle, disposeWorkspace, withRepositoryWorkspace });
+  return Object.freeze({ loadRepository, createCandidateBundle, recordCandidateBundle, disposeWorkspace, withRepositoryWorkspace });
 }
