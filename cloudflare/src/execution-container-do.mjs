@@ -1,4 +1,3 @@
-import { DurableObject } from "cloudflare:workers";
 import { readCommittedSnapshot, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
 import { REMOTE_COMMANDS } from "./remote-command-registry.mjs";
 import { executeInFreshContainer, validateContainerExecutionRequest } from "./container-execution-core.mjs";
@@ -15,7 +14,12 @@ const REQUEST_KEYS = [
   "maxOutputBytes", "networkPolicy", "credentialsPolicy",
 ];
 
-export class NgenExecutionContainer extends DurableObject {
+export class NgenExecutionContainer {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+
   async fetch(request) {
     const pathname = new URL(request.url).pathname;
     if (!await isAuthorizedSnapshotRequest(request, this.env)) return json({ error: "unauthorized" }, 401);
