@@ -215,21 +215,24 @@ async function appendFindingClaim(store, workId, targetDigest, scopeDigest, clai
   await store.appendEvent({
     workId,
     type: "red.finding_claimed",
-    payload: { claimId, receiptDigest: "a".repeat(64), targetDigest, scopeDigest },
+    payload: { claimId, receiptDigest: "a".repeat(64), targetDigest, scopeDigest,
+      redRunId: "red-run-1", redProducerId: "red-agent-1", redTrustDomain: "red-container-domain" },
   });
 }
 async function appendFindingAdjudication(store, workId, targetDigest, scopeDigest, status = "verified_finding", claimId = "claim-1") {
   await store.appendEvent({
     workId,
     type: "red.finding_adjudicated",
-    payload: { claimId, status, verifierReceiptDigest: "b".repeat(64), targetDigest, scopeDigest },
+    payload: { claimId, status, verifierReceiptDigest: "b".repeat(64), targetDigest, scopeDigest,
+      verifierRunId: "verify-run-1", verifierId: "verifier-1", verifierTrustDomain: "verifier-container-domain" },
   });
 }
 async function appendFindingResolution(store, workId, repairedTargetDigest, claimId = "claim-1") {
   await store.appendEvent({
     workId,
     type: "red.finding_resolved",
-    payload: { claimId, regressionReceiptDigest: "c".repeat(64), repairedTargetDigest },
+    payload: { claimId, regressionReceiptDigest: "c".repeat(64), repairedTargetDigest,
+      verifierRunId: "verify-run-2", verifierId: "verifier-2", verifierTrustDomain: "verifier-container-domain" },
   });
 }
 
