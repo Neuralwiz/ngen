@@ -73,6 +73,39 @@ async function makeReceipt(store, workId) {
   });
 }
 
+async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${workId}`) {
+  await store.appendEvent({
+    workId,
+    type: "operation.started",
+    payload: { idempotencyKey: key, capability: "fs.patch_cas", proposedSha256: digest },
+  });
+  await store.appendEvent({
+    workId,
+    type: "operation.settled",
+    payload: { idempotencyKey: key, outcome: "applied", resultSha256: digest },
+  });
+  await store.appendEvent({
+    workId,
+    type: "verification.completed",
+    payload: {
+      idempotencyKey: key,
+      verdict: "PASS",
+      targetDigest: digest,
+      evidenceRefs: [{ algorithm: "sha256", digest: "f".repeat(64), byteLength: 12 }],
+    },
+  });
+  await store.appendEvent({
+    workId,
+    type: "target.observed",
+    payload: { idempotencyKey: key, path: "src/target.mjs", sha256: digest },
+  });
+  await store.appendEvent({
+    workId,
+    type: "work.completed",
+    payload: { idempotencyKey: key, status: "verified", targetDigest: digest },
+  });
+}
+
 function decisionContext() {
   return {
     round: 1,
