@@ -693,6 +693,15 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   }
 
   const completionIndex = selected.indexOf(completion);
+  const acceptance = selected.slice(0, completionIndex).find((event) => event.type === "work.accepted");
+  if (!acceptance) {
+    return Object.freeze({
+      verdict: "INCONCLUSIVE",
+      finding: "UNKNOWN",
+      reason: "The completion has no preceding Work acceptance record or operation identity.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
   const postCompletionEvents = selected.slice(completionIndex + 1);
   const candidateEvents = selected.filter((event) => event.type === "github.candidate_prepared");
   if (completions.length !== 1 || candidateEvents.length > 1 ||
