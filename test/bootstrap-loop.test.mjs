@@ -252,9 +252,9 @@ test("journal tampering is detected during hydration", async (t) => {
 test("an A-B-A failed patch sequence is fingerprinted and escalated as a cycle", async (t) => {
   const env = await fixture(t, { maxAttempts: 3 });
   const candidates = {
-    1: "export const value = 3;\\n",
-    2: "export const value = 4;\\n",
-    3: "export const value = 3;\\n",
+    1: "export const value = 3;\n",
+    2: "export const value = 4;\n",
+    3: "export const value = 3;\n",
   };
   const result = await env.loop.run(work("cycle-aba-1"), async ({ stateSummary }) => {
     const decision = patchDecision(candidates[stateSummary.attempt]);
@@ -262,7 +262,7 @@ test("an A-B-A failed patch sequence is fingerprinted and escalated as a cycle",
   });
   assert.equal(result.status, "WAITING_OWNER");
   assert.equal(result.verdict, "FAIL");
-  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\\n");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
   const events = await env.store.readEvents("cycle-aba-1");
   const fingerprints = events.filter((event) => event.type === "verification.fingerprint");
   assert.equal(fingerprints.length, 3);
