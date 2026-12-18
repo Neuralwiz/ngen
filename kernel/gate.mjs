@@ -60,14 +60,14 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     throw new TypeError("Fencing adapter must implement acquire and atomic commitPatchCas");
   }
   if (requireFencing && !fencingAdapter) throw new Error("Fencing is required but no atomic host fencing adapter is configured");
-  if ((executionProvider !== null || verificationProvider !== null) && trustedHostExecution !== null) throw new Error("Choose sandbox providers or explicit trusted-host mode, not both");
+  if ((executionProvider !== null || verificationProvider !== null) && trustedHostExecution !== null) throw new Error("Choose exactly one execution boundary: sandbox provider or explicit trusted-host mode (not both)");
   const providerIdentity = executionProvider === null ? null : assertSandboxProvider(executionProvider);
   const verificationProviderIdentity = verificationProvider === null ? null : assertSandboxProvider(verificationProvider);
   if (providerIdentity && verificationProviderIdentity && providerIdentity.id === verificationProviderIdentity.id) {
     throw new Error("Independent verification requires a distinct provider identity");
   }
   if ((executionProvider !== null || verificationProvider !== null) && (!workspaceSnapshotStore || typeof workspaceSnapshotStore.put !== "function")) {
-    throw new TypeError("Remote sandbox providers require a workspace snapshot store with put(snapshot)");
+    throw new TypeError("Remote sandbox provider requires a workspace snapshot store with put(snapshot)");
   }
   if (executionProvider === null && verificationProvider === null && workspaceSnapshotStore !== null) {
     throw new TypeError("A workspace snapshot store is only valid with a sandbox execution provider");

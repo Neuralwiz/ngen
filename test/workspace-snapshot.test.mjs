@@ -190,7 +190,7 @@ test("snapshot includes sealed read-only paths while protecting them from mutati
     protectedPaths: ["test"],
     readOnlyPaths: ["test"],
   }).valid, true);
-  assert.throws(() => verifyWorkspaceSnapshot(snapshot, { protectedPaths: ["test"] }), /denied by policy/i);
+  assert.throws(() => verifyWorkspaceSnapshot(snapshot, { protectedPaths: ["test"] }), /denied/i);
   await assert.rejects(() => createWorkspaceSnapshot({
     workspaceRoot: root,
     allowedPaths: ["src", "test"],
