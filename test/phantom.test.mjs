@@ -14,7 +14,7 @@ async function makeStore(t) {
   return store;
 }
 
-async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${workId}`) {
+async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${workId}`, verifierVerdict = "PASS") {
   await store.appendEvent({
     workId,
     type: "operation.started",
@@ -30,7 +30,7 @@ async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${
     type: "verification.completed",
     payload: {
       idempotencyKey: key,
-      verdict: "PASS",
+      verdict: verifierVerdict,
       targetDigest: digest,
       evidenceRefs: [{ algorithm: "sha256", digest: "f".repeat(64), byteLength: 12 }],
     },
@@ -151,4 +151,17 @@ test("PHANTOM reports unmatched and duplicate operation receipts as anomalies", 
   });
   assert.equal(result.summary.unresolvedOperations, 2);
   assert.equal(result.summary.operationAnomalies, 1);
+});
+
+test("PHANTOM rejects completion backed by a non-PASS verifier receipt", async (t) => {
+  const store = await makeStore(t);
+  const digest = "8".repeat(64);
+  await appendVerifiedCompletion(store, "work-a", digest, undefined, "FAIL");
+  const result = challengeCompletion({
+    events: await store.readEvents(),
+    workId: "work-a",
+    observedTargetDigest: digest,
+  });
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(result.finding, "DIVERGENCE");
 });
