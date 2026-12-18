@@ -133,7 +133,7 @@ Until these steps are complete, the current provider interface is a local protot
 
 ## Acceptance gates
 
-- [ ] Canonical snapshot encoding has stable cross-runtime test vectors.
+- [x] Canonical snapshot encoding has a fixed cross-runtime golden test vector verified by both the Node snapshotter and Cloudflare Worker protocol.
 - [x] Authenticated R2 staging protocol verifies manifest identity, blob digests, byte lengths and Work/attempt scoping.
 - [ ] R2 bucket provisioning, secret configuration, deployment and retention/garbage collection are validated.
 - [ ] Snapshotter rejects traversal, symlinks, special files, duplicates and sensitive paths.
