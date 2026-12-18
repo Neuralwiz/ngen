@@ -104,7 +104,7 @@ export function createAdversarialFindingController({
 
     const pauseEnforcement = await enforceAdversarialStopDecision(pauseDecision, gate, { store });
     if (pauseEnforcement.status !== "paused_for_independent_verification" ||
-        pauseEnforcement.processStopped !== true) {
+        pauseEnforcement.processStopped !== true || pauseEnforcement.journaled !== true) {
       const escalation = await stopForIsolation(context, claim, "Red teardown could not be confirmed");
       return Object.freeze({
         status: "inconclusive",
@@ -153,7 +153,8 @@ export function createAdversarialFindingController({
       });
       const enforcement = await enforceAdversarialStopDecision(decision, gate, { store });
       if (decision.action === "continue_with_new_probe" &&
-          enforcement.status === "resumed_after_independent_adjudication") {
+          enforcement.status === "resumed_after_independent_adjudication" &&
+          enforcement.journaled === true) {
         return Object.freeze({
           status: "continue_with_new_probe",
           stage: "adjudicated_non_finding",
@@ -163,7 +164,8 @@ export function createAdversarialFindingController({
           enforcement,
         });
       }
-      if (decision.action === "stop_experiment_verified_finding" && enforcement.status === "stopped") {
+      if (decision.action === "stop_experiment_verified_finding" &&
+          enforcement.status === "stopped" && enforcement.journaled === true) {
         return Object.freeze({
           status: "verified_finding_repair_required",
           stage: "proof_then_stop",
