@@ -177,7 +177,10 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         operations: 0,
         stopped: false,
         stopReason: null,
+        pausedForVerification: false,
+        verificationReady: false,
         lastAttempt: null,
+        lastCancelledAttempt: null,
       };
       return Object.freeze({
         workId, workspaceRoot: root, allowedPaths: [...scopes], commandIds: allCommandIds,
@@ -191,9 +194,13 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       acquiring = false;
     }
   }
-  function requireActive() {
+  function requireActive({ allowVerificationWhilePaused = false } = {}) {
     if (!active) throw new Error("No active Work grant");
     if (active.stopped) throw new Error(`Work attempt has been stopped: ${active.stopReason ?? "adversarial stop"}`);
+    if (active.pausedForVerification &&
+        !(allowVerificationWhilePaused && active.verificationReady)) {
+      throw new Error("Work is paused for independent verification; only the verifier may run after Red teardown is confirmed");
+    }
     if (Date.now() > active.deadlineAt) throw new Error("Work time budget exceeded");
     return active;
   }
@@ -303,7 +310,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   }
 
   async function runAllowlistedWithProvider(commandId, selectedProvider, selectedIdentity, role) {
-    const grant = requireActive();
+    const grant = requireActive({ allowVerificationWhilePaused: role === "verification" });
     const roleCommandIds = role === "verification" ? grant.verificationCommandIds : grant.executionCommandIds;
     if (!roleCommandIds.has(commandId)) throw new Error(`Command is outside the Work ${role} grant: ${commandId}`);
     const definition = commandRegistry.get(commandId);
@@ -493,22 +500,34 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     });
   }
 
-  async function cancelActiveAttempt({ reason = "adversarial_stop" } = {}) {
+  async function cancelActiveAttempt({ reason = "adversarial_stop", mode = "stop_work" } = {}) {
     const grant = active;
     if (!grant) throw new Error("No active Work grant to stop");
     if (typeof reason !== "string" || !reason.trim() || reason.length > 256) {
       throw new TypeError("Cancellation reason must be a non-empty bounded string");
     }
-    grant.stopped = true;
-    grant.stopReason = reason;
+    if (mode !== "stop_work" && mode !== "pause_for_verification") {
+      throw new TypeError("Cancellation mode must be stop_work or pause_for_verification");
+    }
+    if (mode === "pause_for_verification") {
+      if (grant.stopped) throw new Error("A stopped Work cannot be reopened for verification");
+      grant.pausedForVerification = true;
+      grant.verificationReady = false;
+    } else {
+      grant.stopped = true;
+      grant.stopReason = reason;
+    }
+
     const attempt = grant.lastAttempt;
     if (!attempt || attempt.status === "completed" || attempt.status === "cancelled" ||
         attempt.status === "cancelled_before_start" || attempt.status === "already_cancelled") {
+      if (mode === "pause_for_verification") grant.verificationReady = true;
       return Object.freeze({
         status: "no_active_attempt",
         workId: grant.workId,
         containerDestroyed: true,
-        workStopped: true,
+        workStopped: grant.stopped,
+        workPaused: grant.pausedForVerification,
       });
     }
     if (!attempt.provider || typeof attempt.provider.cancel !== "function") {
@@ -519,7 +538,8 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         attemptId: attempt.attemptId,
         executionAttempt: attempt.executionAttempt,
         containerDestroyed: false,
-        workStopped: true,
+        workStopped: grant.stopped,
+        workPaused: grant.pausedForVerification,
       });
     }
     try {
@@ -537,11 +557,19 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
           attemptId: attempt.attemptId,
           executionAttempt: attempt.executionAttempt,
           containerDestroyed: false,
-          workStopped: true,
+          workStopped: grant.stopped,
+          workPaused: grant.pausedForVerification,
         });
       }
       attempt.status = result.status;
-      return Object.freeze({ ...result, workStopped: true });
+      grant.lastCancelledAttempt = attempt;
+      grant.lastAttempt = null;
+      if (mode === "pause_for_verification") grant.verificationReady = true;
+      return Object.freeze({
+        ...result,
+        workStopped: grant.stopped,
+        workPaused: grant.pausedForVerification,
+      });
     } catch (error) {
       attempt.status = "inconclusive";
       return Object.freeze({
@@ -550,10 +578,26 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         attemptId: attempt.attemptId,
         executionAttempt: attempt.executionAttempt,
         containerDestroyed: false,
-        workStopped: true,
+        workStopped: grant.stopped,
+        workPaused: grant.pausedForVerification,
         reason: String(error?.message ?? "provider_cancellation_failed").slice(0, 1_000),
       });
     }
+  }
+
+  function resumeAfterAdversarialAdjudication({ decisionDigest, claimId } = {}) {
+    const grant = active;
+    if (!grant) throw new Error("No active Work grant to resume");
+    if (grant.stopped) throw new Error("A stopped Work cannot resume");
+    if (!grant.pausedForVerification) return false;
+    if (!grant.verificationReady) throw new Error("Red teardown is not confirmed; verification must not be bypassed");
+    if (typeof decisionDigest !== "string" || !/^[a-f0-9]{64}$/.test(decisionDigest) ||
+        typeof claimId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(claimId)) {
+      throw new TypeError("A bound independent adjudication decision is required to resume Red execution");
+    }
+    grant.pausedForVerification = false;
+    grant.verificationReady = false;
+    return true;
   }
 
   function endWork() {
@@ -564,5 +608,5 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     return commandRegistry.has(commandId);
   }
 
-  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, endWork, hasCommand });
+  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, resumeAfterAdversarialAdjudication, endWork, hasCommand });
 }
