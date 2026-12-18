@@ -1,4 +1,4 @@
-import { handleSnapshotStoreRequest } from "./snapshot-store.mjs";
+import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";\nimport { NgenExecutionContainer } from "./execution-container-do.mjs";\n\nexport { NgenExecutionContainer };
 
 const VERSION = "0.1.0-edge-bootstrap";
 
@@ -72,6 +72,27 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
+    if (url.pathname === "/internal/v1/executions" && request.method === "POST") {
+      if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
+      if (!env.NGEN_EXECUTION) return json({ error: "execution_provider_not_configured" }, 503);
+      const declared = Number(request.headers.get("content-length"));
+      if (Number.isFinite(declared) && declared > 32_768) return json({ error: "request_too_large" }, 413);
+      const bytes = await request.arrayBuffer();
+      if (bytes.byteLength > 32_768) return json({ error: "request_too_large" }, 413);
+      let identity;
+      try {
+        const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        if (typeof payload?.workId !== "string" || typeof payload?.attemptId !== "string") throw new Error("invalid_identity");
+        identity = `${payload.workId}:${payload.attemptId}`;
+      } catch { return json({ error: "invalid_execution_request" }, 400); }
+      const id = env.NGEN_EXECUTION.idFromName(identity);
+      return env.NGEN_EXECUTION.get(id).fetch(new Request("https://ngen.internal/run", {
+        method: "POST",
+        headers: request.headers,
+        body: bytes,
+      }));
+    }
+
     const snapshotResponse = await handleSnapshotStoreRequest(request, env);
     if (snapshotResponse) return snapshotResponse;
 

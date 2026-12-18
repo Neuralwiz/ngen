@@ -70,7 +70,7 @@ async function validateManifest(manifest) {
   return { canonical, snapshotSha256: actual, totalBytes, blobDigests: [...digests] };
 }
 
-async function authorized(request, env) {
+export async function isAuthorizedSnapshotRequest(request, env) {
   const expected = env.NGEN_SNAPSHOT_INGEST_TOKEN;
   const supplied = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
   if (typeof expected !== "string" || expected.length < 32 || !supplied) return false;
@@ -174,7 +174,7 @@ export async function handleSnapshotStoreRequest(request, env) {
   if (request.method !== "GET" && request.method !== "POST" && request.method !== "PUT") {
     return json({ error: "method_not_allowed" }, 405);
   }
-  if (!await authorized(request, env)) return json({ error: "unauthorized" }, 401);
+  if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
   const bucket = env.NGEN_SNAPSHOTS;
   if (!bucket) return json({ error: "snapshot_store_not_configured" }, 503);
 
