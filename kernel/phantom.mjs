@@ -236,7 +236,7 @@ function analyzeVerificationProvenance(events, {
       }
       attemptIds.add(item.attemptId);
       executionAttempts.add(item.executionAttempt);
-    } else if (item.executionMode === "trusted-host") {
+    } else if (item.executionMode === "explicit-trusted-host") {
       if (requiresSandbox || typeof item.trustedHostReason !== "string" || item.trustedHostReason.trim().length < 12) {
         return { valid: false, reason: "Trusted-host verification cannot establish an adversarial security completion." };
       }
