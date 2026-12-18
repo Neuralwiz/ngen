@@ -129,6 +129,17 @@ function analyzeStopLifecycle(events) {
         continue;
       }
     }
+    if (payload.action === "stop_experiment_verified_finding") {
+      const verifiedAdjudications = adjudications.filter((event) =>
+        event.payload?.claimId === payload.claimId &&
+        event.payload?.status === "verified_finding" &&
+        event.payload?.verifierReceiptDigest === payload.decision?.adjudicationReceiptDigest &&
+        event.payload?.targetDigest === payload.targetDigest &&
+        event.payload?.scopeDigest === payload.scopeDigest &&
+        events.indexOf(event) < events.indexOf(request)
+      );
+      if (verifiedAdjudications.length !== 1) anomalies += 1;
+    }
     const matches = byDecision.get(payload.decisionDigest) ?? [];
     if (matches.length === 0) {
       unresolved += 1;
