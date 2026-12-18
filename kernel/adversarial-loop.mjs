@@ -28,7 +28,8 @@ export function createAdversarialFindingController({
     throw new TypeError("Adversarial finding controller requires the canonical Event/Artifact Store");
   }
   if (!gate || typeof gate.cancelActiveAttempt !== "function" ||
-      typeof gate.resumeAfterAdversarialAdjudication !== "function") {
+      typeof gate.resumeAfterAdversarialAdjudication !== "function" ||
+      typeof gate.runVerificationAllowlisted !== "function") {
     throw new TypeError("Adversarial finding controller requires the existing execution gate");
   }
   if (typeof verifyFinding !== "function" || typeof verifyAdjudicationReceipt !== "function") {
@@ -105,7 +106,10 @@ export function createAdversarialFindingController({
 
     let verification;
     try {
-      verification = await verifyFinding(Object.freeze({ receipt, claim, gate }));
+      const verifierGate = Object.freeze({
+        runVerificationAllowlisted: (...args) => gate.runVerificationAllowlisted(...args),
+      });
+      verification = await verifyFinding(Object.freeze({ receipt, claim, gate: verifierGate }));
       if (!verification || !verification.adjudication || !verification.verifierReceipt) {
         throw new Error("Independent verifier returned an incomplete adjudication package");
       }
