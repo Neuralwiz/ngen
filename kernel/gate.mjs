@@ -53,19 +53,23 @@ async function resolveWorkspaceFile(root, relativePath, { mustExist = true } = {
   return { normalized, candidate };
 }
 
-export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, workspaceSnapshotStore = null, snapshotLimits = {}, snapshotReadOnlyPaths = [], trustedHostExecution = null }) {
+export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, verificationProvider = null, workspaceSnapshotStore = null, snapshotLimits = {}, snapshotReadOnlyPaths = [], trustedHostExecution = null }) {
   if (!Array.isArray(allowedPaths) || allowedPaths.length === 0) throw new TypeError("Trusted root path grants are required");
   if (typeof requireFencing !== "boolean") throw new TypeError("requireFencing must be boolean");
   if (fencingAdapter !== null && (!fencingAdapter || typeof fencingAdapter.acquire !== "function" || typeof fencingAdapter.commitPatchCas !== "function")) {
     throw new TypeError("Fencing adapter must implement acquire and atomic commitPatchCas");
   }
   if (requireFencing && !fencingAdapter) throw new Error("Fencing is required but no atomic host fencing adapter is configured");
-  if (executionProvider !== null && trustedHostExecution !== null) throw new Error("Choose exactly one execution boundary: sandbox provider or explicit trusted-host mode");
+  if ((executionProvider !== null || verificationProvider !== null) && trustedHostExecution !== null) throw new Error("Choose sandbox providers or explicit trusted-host mode, not both");
   const providerIdentity = executionProvider === null ? null : assertSandboxProvider(executionProvider);
-  if (executionProvider !== null && (!workspaceSnapshotStore || typeof workspaceSnapshotStore.put !== "function")) {
-    throw new TypeError("Remote sandbox execution requires a workspace snapshot store with put(snapshot)");
+  const verificationProviderIdentity = verificationProvider === null ? null : assertSandboxProvider(verificationProvider);
+  if (providerIdentity && verificationProviderIdentity && providerIdentity.id === verificationProviderIdentity.id) {
+    throw new Error("Independent verification requires a distinct provider identity");
   }
-  if (executionProvider === null && workspaceSnapshotStore !== null) {
+  if ((executionProvider !== null || verificationProvider !== null) && (!workspaceSnapshotStore || typeof workspaceSnapshotStore.put !== "function")) {
+    throw new TypeError("Remote sandbox providers require a workspace snapshot store with put(snapshot)");
+  }
+  if (executionProvider === null && verificationProvider === null && workspaceSnapshotStore !== null) {
     throw new TypeError("A workspace snapshot store is only valid with a sandbox execution provider");
   }
   if (!snapshotLimits || typeof snapshotLimits !== "object" || Array.isArray(snapshotLimits)) {
@@ -133,7 +137,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       for (const commandId of commandIds) {
         if (!commandRegistry.has(commandId)) throw new Error(`Command is not allowlisted: ${commandId}`);
       }
-      if (commandIds.length > 0 && !executionProvider && !trustedHostExecution?.enabled) {
+      if (commandIds.length > 0 && !executionProvider && !verificationProvider && !trustedHostExecution?.enabled) {
         throw new Error("Work denied before effects: command execution requires a sandbox provider or explicit trusted-fixture mode");
       }
       const root = await realpath(rootInput);
@@ -158,7 +162,12 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         maxOperations: Math.min(requestedOperations, maximumOperations),
         operations: 0,
       };
-      return Object.freeze({ workId, workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds], execution: executionProvider ? { mode: "sandbox-provider", provider: sandboxProviderSummary(executionProvider) } : trustedHostExecution ? { mode: "explicit-trusted-host", reason: trustedHostExecution.reason } : { mode: "deny-unconfigured" }, fencing: fencingLease ? { mode: "host-atomic", token: fencingLease.token } : { mode: "unfenced-process-local" } });
+      return Object.freeze({
+        workId, workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds],
+        execution: executionProvider ? { mode: "sandbox-provider", provider: sandboxProviderSummary(executionProvider) } : trustedHostExecution ? { mode: "explicit-trusted-host", reason: trustedHostExecution.reason } : { mode: "deny-unconfigured" },
+        verification: verificationProvider ? { mode: "independent-sandbox-provider", provider: sandboxProviderSummary(verificationProvider) } : trustedHostExecution ? { mode: "trusted-fixture-only" } : { mode: "deny-unconfigured" },
+        fencing: fencingLease ? { mode: "host-atomic", token: fencingLease.token } : { mode: "unfenced-process-local" },
+      });
     } finally {
       acquiring = false;
     }
@@ -260,6 +269,20 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   }
 
   async function runAllowlisted(commandId) {
+    if (!executionProvider && !trustedHostExecution?.enabled) {
+      throw new Error("Execution denied: no execution provider is configured");
+    }
+    return runAllowlistedWithProvider(commandId, executionProvider, providerIdentity);
+  }
+
+  async function runVerificationAllowlisted(commandId) {
+    if (!verificationProvider && !trustedHostExecution?.enabled) {
+      throw new Error("Independent verification provider is not configured; execution provider fallback is forbidden");
+    }
+    return runAllowlistedWithProvider(commandId, verificationProvider, verificationProviderIdentity);
+  }
+
+  async function runAllowlistedWithProvider(commandId, selectedProvider, selectedIdentity) {
     const grant = requireActive();
     if (!grant.commandIds.has(commandId)) throw new Error(`Command is outside the Work grant: ${commandId}`);
     const definition = commandRegistry.get(commandId);
@@ -272,11 +295,11 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     const timeoutMs = Math.min(definition.timeoutMs ?? 30_000, Math.max(1, remaining - compensationReserveMs));
     const maxOutputBytes = definition.maxOutputBytes ?? 64 * 1024;
 
-    if (executionProvider) {
-      // The provider is the only permitted route for untrusted repository code.
+    if (selectedProvider) {
+      // The selected provider is the only permitted route for untrusted repository code.
       // Its declared capabilities are a configuration contract, not independent attestation.
-      const currentIdentity = assertSandboxProvider(executionProvider);
-      if (currentIdentity.id !== providerIdentity.id || currentIdentity.version !== providerIdentity.version || currentIdentity.runtimeDigest !== providerIdentity.runtimeDigest) {
+      const currentIdentity = assertSandboxProvider(selectedProvider);
+      if (currentIdentity.id !== selectedIdentity.id || currentIdentity.version !== selectedIdentity.version || currentIdentity.runtimeDigest !== selectedIdentity.runtimeDigest) {
         throw new Error("Sandbox provider identity changed after gate initialization");
       }
       // Snapshot locally, then hand the provider only an opaque immutable reference.
@@ -313,7 +336,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         timeoutMs,
         maxOutputBytes,
       }), "utf8"));
-      const raw = await executionProvider.execute(Object.freeze({
+      const raw = await selectedProvider.execute(Object.freeze({
         protocolVersion: "ngen.execution.v1",
         workId: grant.workId,
         attemptId,
@@ -338,7 +361,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
           typeof raw.outputTruncated !== "boolean") {
         throw new Error("Sandbox provider returned an invalid execution observation");
       }
-      if (providerIdentity.id === "cloudflare.do-container") {
+      if (selectedIdentity.id === "cloudflare.do-container" || selectedIdentity.id === "cloudflare.verification-container") {
         const receipt = raw.receipt;
         if (!receipt || receipt.protocolVersion !== "ngen.container-receipt.v1" ||
             receipt.workId !== grant.workId || receipt.attemptId !== attemptId ||
@@ -347,8 +370,8 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
             receipt.snapshotSha256 !== snapshot.snapshotSha256 ||
             receipt.commandId !== commandId ||
             receipt.commandDefinitionDigest !== commandDefinitionDigest ||
-            receipt.imageDigest !== providerIdentity.runtimeDigest ||
-            typeof receipt.imageRef !== "string" || !receipt.imageRef.endsWith("@sha256:" + providerIdentity.runtimeDigest) ||
+            receipt.imageDigest !== selectedIdentity.runtimeDigest ||
+            typeof receipt.imageRef !== "string" || !receipt.imageRef.endsWith("@sha256:" + selectedIdentity.runtimeDigest) ||
             !Number.isSafeInteger(receipt.startedAt) || !Number.isSafeInteger(receipt.finishedAt) || receipt.finishedAt < receipt.startedAt ||
             receipt.networkPolicy !== "deny" || receipt.credentialsPolicy !== "deny" ||
             receipt.containerDestroyed !== true ||
@@ -373,7 +396,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         stderr: raw.stderr,
         outputTruncated: raw.outputTruncated,
         executionMode: "sandbox-provider",
-        providerIdentity,
+        providerIdentity: selectedIdentity,
         workId: grant.workId,
         attemptId,
         executionAttempt,

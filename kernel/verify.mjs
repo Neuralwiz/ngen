@@ -10,7 +10,7 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
   for (const commandId of commandIds) {
     let result;
     try {
-      result = await gate.runAllowlisted(commandId);
+      result = await (gate.runVerificationAllowlisted ?? gate.runAllowlisted).call(gate, commandId);
     } catch (error) {
       observations.push({ commandId, outcome: "not_run", error: error.message });
       verdict = "INCONCLUSIVE";
