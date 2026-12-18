@@ -32,6 +32,12 @@ NGEN turns user intent into durable work, dynamically composes permitted capabil
 - Self-improvement is experimental, measured, isolated and reversible.
 - Existing repositories are reference material, not inherited architecture.
 
+## Current research
+
+- [Reference repository register](docs/research/REFERENCE_REPOSITORIES.md)
+- [Preliminary findings](docs/research/PRELIMINARY_FINDINGS.md)
+- [NyaNinja source trace](docs/research/NYANINJA_SOURCE_TRACE.md)
+
 ## Repository map
 
 - docs/architecture — system model, boundaries and contracts.
