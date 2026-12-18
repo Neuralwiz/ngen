@@ -294,6 +294,8 @@ async function appendProviderVerifiedCompletion(store, workId, digest, { omitVer
       ...(omitVerifierReceipt ? {} : { providerReceipt: verificationReceipt }),
       attemptId: verificationAttemptId, executionAttempt: 1, commandDefinitionDigest: commandDigest,
       workspaceSnapshotRef: verificationSnapshotRef, workspaceSnapshotSha256: digest,
+      workspaceTargetPath: "src/target.mjs", workspaceTargetSha256: digest,
+      targetPath: "src/target.mjs", targetDigest: digest,
       snapshotReadBackVerified: true,
     },
   });

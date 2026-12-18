@@ -39,6 +39,8 @@ function providerReceiptIsValid(event) {
       receipt.snapshotRef !== payload.workspaceSnapshotRef ||
       receipt.snapshotSha256 !== payload.workspaceSnapshotSha256 ||
       payload.snapshotReadBackVerified !== true ||
+      payload.targetPath !== undefined && (payload.workspaceTargetPath !== payload.targetPath ||
+        payload.workspaceTargetSha256 !== payload.targetDigest) ||
       receipt.imageDigest !== identity.runtimeDigest ||
       typeof receipt.imageRef !== "string" || !receipt.imageRef.endsWith("@sha256:" + identity.runtimeDigest) ||
       receipt.networkPolicy !== "deny" || receipt.credentialsPolicy !== "deny" ||
@@ -82,7 +84,7 @@ function safePayload(event) {
     "work.accepted": ["verificationLockedAtIntake"],
     "operation.started": ["idempotencyKey", "capability", "commandId", "proposedSha256"],
     "operation.settled": ["idempotencyKey", "outcome", "resultSha256", "commandId", "workspaceSnapshotSha256"],
-    "verification.command_observed": ["commandId", "workspaceSnapshotSha256"],
+    "verification.command_observed": ["commandId", "workspaceSnapshotSha256", "targetPath", "targetDigest", "workspaceTargetSha256"],
     "operation.rolled_back": ["idempotencyKey", "restoredSha256"],
     "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
@@ -260,6 +262,9 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
           payload.snapshotReadBackVerified !== true ||
           typeof payload.workspaceSnapshotSha256 !== "string" ||
           !/^[a-f0-9]{64}$/.test(payload.workspaceSnapshotSha256) ||
+          payload.targetDigest !== targetDigest ||
+          payload.workspaceTargetSha256 !== targetDigest ||
+          typeof payload.targetPath !== "string" ||
           !providerReceiptIsValid(event)) {
         return Object.freeze({
           verdict: "FAIL", finding: "DIVERGENCE",
