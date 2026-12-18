@@ -51,3 +51,16 @@ The demo copies a known-buggy calculator into a temporary workspace, lets a dete
 - [Build constitution](docs/governance/BUILD_CONSTITUTION.md)
 - [Project status](PROJECT_STATUS.md)
 - [Roadmap](docs/roadmap/ROADMAP.md)
+
+## Cloudflare edge bootstrap
+
+A separate Worker entrypoint lives under `cloudflare/`. It is intentionally an edge control-plane shell, not the Node execution kernel or a sandbox.
+
+- Worker: `ngen-control-plane`
+- Hostname: `ngen.cryptchat.chat`
+- Health: `/health`
+- Explicit runtime state: `/api/status`
+- Execution is disabled until a real isolated provider and immutable snapshot store pass their acceptance gates.
+- Wrangler configuration is isolated in `cloudflare/wrangler.jsonc`; it does not reuse NyaNinja's Durable Object classes, migrations, R2 bucket, browser binding, rate limiters or container images.
+
+Run locally with `npm run cloudflare:dev`. Deploy only after explicit operator approval with `npm run cloudflare:deploy`.
