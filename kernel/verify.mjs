@@ -1,4 +1,4 @@
-export async function verifyWork({ gate, store, workId, commandIds, targetDigest = null }) {
+export async function verifyWork({ gate, store, workId, commandIds, targetDigest = null, targetPath = null }) {
   if (!Array.isArray(commandIds) || commandIds.length === 0) {
     return { verdict: "INCONCLUSIVE", reason: "No verification commands were locked at intake", evidenceRefs: [] };
   }

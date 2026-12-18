@@ -600,6 +600,7 @@ test("verification evidence preserves the reconciled Cloudflare provider receipt
     workId: "evidence-work",
     commandIds: ["fixture.verify"],
     targetDigest: "9".repeat(64),
+    targetPath: "src/target.mjs",
     gate: {
       async runAllowlisted() {
         return {
@@ -607,6 +608,8 @@ test("verification evidence preserves the reconciled Cloudflare provider receipt
           spawnError: null, stdout: "tests passed", stderr: "", outputTruncated: false,
           executionMode: "sandbox-provider",
           snapshotReadBackVerified: true,
+          workspaceTargetPath: "src/target.mjs",
+          workspaceTargetSha256: "9".repeat(64),
           providerIdentity: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "c".repeat(64) },
           providerReceipt: receipt,
         };
@@ -770,6 +773,7 @@ test("sandbox verification cannot PASS without the R2 read-back attestation", as
     workId: "work-no-readback-attestation",
     commandIds: ["fixture.verify"],
     targetDigest: "a".repeat(64),
+    targetPath: "src/target.mjs",
     gate: {
       async runVerificationAllowlisted() {
         return {
