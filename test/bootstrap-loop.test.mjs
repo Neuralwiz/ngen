@@ -84,6 +84,13 @@ test("bootstrap loop applies a scoped patch and returns an evidence-backed PASS"
   assert.equal(accepted.payload.executionProvenance.runtimeObserved.nodeVersion, process.version);
   assert.equal(accepted.payload.executionProvenance.evidenceClass, "runtime-observed-plus-host-reported");
   assert.ok(events.some((event) => event.type === "operation.settled"));
+
+  const currentBytes = await readFile(path.join(env.workspace, "src/value.mjs"));
+  const currentDigest = createHash("sha256").update(currentBytes).digest("hex");
+  const phantom = await env.loop.inspect({ workId: "pass-1", observedTargetDigest: currentDigest });
+  assert.equal(phantom.timeline.summary.eventCount, events.length);
+  assert.equal(phantom.challenge.finding, "CONSISTENT_WITH_OBSERVATION");
+  assert.equal(phantom.challenge.verdict, "INCONCLUSIVE");
 });
 
 test("a failed independent verifier causes CAS rollback and a FAIL receipt", async (t) => {
