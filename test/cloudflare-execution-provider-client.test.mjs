@@ -46,3 +46,20 @@ test("Cloudflare provider does not retry an ambiguous execution request", async 
   await assert.rejects(() => provider.execute({ workId: "w", attemptId: "a", deadlineAt: Date.now() + 60_000 }), /connection lost/i);
   assert.equal(calls, 2);
 });
+
+
+test("Cloudflare provider can discover the isolated verification namespace", async () => {
+  const calls = [];
+  const provider = await createCloudflareExecutionProvider({
+    endpoint: "https://ngen.example",
+    token: "x".repeat(48),
+    role: "verification",
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init });
+      return response({ providerId: "cloudflare.verification-container", version: "1.0.0",
+        imageRef: "registry.cloudflare.com/account/ngen-verifier@sha256:" + digest, imageDigest: digest });
+    },
+  });
+  assert.equal(provider.identity.id, "cloudflare.verification-container");
+  assert.equal(calls[0].url, "https://ngen.example/internal/v1/verifications/runtime");
+});

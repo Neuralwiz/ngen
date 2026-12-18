@@ -376,3 +376,42 @@ test("remote snapshot includes protected verifier files without granting the age
   }), /outside the Work grant|protected from agent writes/i);
   gate.endWork();
 });
+
+
+test("remote execution provider is never reused as an independent verifier", async (t) => {
+  const gate = await gateFixture(t, {
+    executionProvider: { identity, capabilities, async execute() { return observation; } },
+    workspaceSnapshotStore: createSnapshotStore(),
+  });
+  await gate.beginWork({ workId: "work-no-verifier-fallback", allowedPaths: ["src"], commandIds: ["test.command"] });
+  await assert.rejects(() => gate.runVerificationAllowlisted("test.command"), /execution provider fallback is forbidden/i);
+  gate.endWork();
+});
+
+test("verification commands use a distinct provider and an independent snapshot attempt", async (t) => {
+  const executionCalls = [], verificationCalls = [];
+  const executionProvider = {
+    identity: { id: "test.execution", version: "1.0.0", runtimeDigest: "1".repeat(64) },
+    capabilities,
+    async execute(input) { executionCalls.push(input); return observation; },
+  };
+  const verificationProvider = {
+    identity: { id: "test.verifier", version: "1.0.0", runtimeDigest: "2".repeat(64) },
+    capabilities,
+    async execute(input) { verificationCalls.push(input); return observation; },
+  };
+  const gate = await gateFixture(t, {
+    executionProvider,
+    verificationProvider,
+    workspaceSnapshotStore: createSnapshotStore(),
+  });
+  const grant = await gate.beginWork({ workId: "work-independent-verifier", allowedPaths: ["src"], commandIds: ["test.command"] });
+  assert.equal(grant.verification.mode, "independent-sandbox-provider");
+  await gate.runAllowlisted("test.command");
+  await gate.runVerificationAllowlisted("test.command");
+  assert.equal(executionCalls.length, 1);
+  assert.equal(verificationCalls.length, 1);
+  assert.notEqual(executionCalls[0].attemptId, verificationCalls[0].attemptId);
+  assert.equal(executionCalls[0].workId, verificationCalls[0].workId);
+  gate.endWork();
+});
