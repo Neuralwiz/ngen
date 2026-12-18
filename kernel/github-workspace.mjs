@@ -407,7 +407,7 @@ export function createGitHubWorkspaceAdapter({
     const acceptedSource = acceptance.payload?.sourceProvenance;
     const completedSource = completion.payload?.sourceProvenance;
     const candidateSource = candidate.source;
-    const sameSource = (source) => source?.kind === "github" &&
+    const sameSource = (source) => source?.kind === "github" && candidateSource?.kind === "github" &&
       source.owner === candidateSource?.owner && source.repo === candidateSource?.repo &&
       source.commitSha === candidateSource?.baseCommitSha &&
       source.treeSha === candidateSource?.treeSha && source.sourceDigest === candidateSource?.sourceDigest;

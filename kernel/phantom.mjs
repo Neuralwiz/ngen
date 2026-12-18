@@ -88,6 +88,7 @@ function safePayload(event) {
     "operation.started": ["idempotencyKey", "capability", "commandId", "proposedSha256"],
     "operation.settled": ["idempotencyKey", "outcome", "resultSha256", "commandId", "workspaceSnapshotSha256"],
     "verification.command_observed": ["commandId", "workspaceSnapshotSha256", "targetPath", "targetDigest", "workspaceTargetSha256"],
+    "github.candidate_prepared": ["candidateDigest", "baseCommitSha", "treeSha", "sourceDigest", "verificationTargetPath"],
     "operation.rolled_back": ["idempotencyKey", "restoredSha256"],
     "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
@@ -107,6 +108,25 @@ function safePayload(event) {
     safe.executionCommandCount = Array.isArray(source.executionCommandIds) ? source.executionCommandIds.length : 0;
     safe.verificationCommandCount = Array.isArray(source.verificationCommandIds) ? source.verificationCommandIds.length : 0;
     safe.snapshotReadOnlyPathCount = Array.isArray(source.snapshotReadOnlyPaths) ? source.snapshotReadOnlyPaths.length : 0;
+    const sourceProvenance = source.sourceProvenance;
+    if (sourceProvenance?.kind === "github") {
+      safe.sourceType = "github";
+      safe.sourceRepository = `${sourceProvenance.owner}/${sourceProvenance.repo}`;
+      safe.sourceRef = sourceProvenance.ref;
+      safe.sourceCommitSha = sourceProvenance.commitSha;
+      safe.sourceTreeSha = sourceProvenance.treeSha;
+      safe.sourceDigest = sourceProvenance.sourceDigest;
+    }
+  }
+  if (event.type === "github.candidate_prepared") {
+    if (Number.isSafeInteger(source.changeCount)) safe.changeCount = source.changeCount;
+    if (Number.isSafeInteger(source.changedBytes)) safe.changedBytes = source.changedBytes;
+    if (typeof source.verificationTargetSha256 === "string") safe.verificationTargetSha256 = source.verificationTargetSha256;
+    const artifactRef = source.artifactRef;
+    if (artifactRef && typeof artifactRef === "object") {
+      if (typeof artifactRef.digest === "string") safe.artifactDigest = artifactRef.digest;
+      else if (typeof artifactRef.sha256 === "string") safe.artifactDigest = artifactRef.sha256;
+    }
   }
   if (event.type === "operation.settled" || event.type === "verification.command_observed") {
     if (Number.isSafeInteger(source.exitCode) || source.exitCode === null) safe.exitCode = source.exitCode;
@@ -156,6 +176,7 @@ export function reconstructWorkTimeline({ events, workId }) {
   const providerReceiptCount = remoteProviderEvents.filter((event) => Boolean(event.payload?.providerReceipt)).length;
   const providerReceiptAnomalies = remoteProviderEvents.filter((event) => !providerReceiptIsValid(event)).length;
   const snapshotReadBackAttestedCount = providerEvents.filter((event) => event.payload?.snapshotReadBackVerified === true).length;
+  const candidatePreparedCount = selected.filter((event) => event.type === "github.candidate_prepared").length;
   const operationStarts = selected.filter((event) => event.type === "operation.started");
   const operationSettlements = selected.filter((event) => event.type === "operation.settled");
   const startsByKey = new Map();
@@ -193,6 +214,7 @@ export function reconstructWorkTimeline({ events, workId }) {
     providerReceiptCount,
     providerReceiptAnomalies,
     snapshotReadBackAttestedCount,
+    candidatePreparedCount,
     coverage: selected.length === 0 ? "NO_EVENTS" : remoteProviderEvents.length > 0 ? "INSTRUMENTED_JOURNAL_WITH_CONTAINER_RECEIPTS" : "INSTRUMENTED_JOURNAL_ONLY",
   });
   const projection = {
@@ -248,6 +270,41 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   const executionProviderId = acceptance?.payload?.executionProvider?.provider?.id ?? null;
   const verificationProvider = acceptance?.payload?.verificationProvider ?? null;
   const verificationProviderId = verificationProvider?.provider?.id ?? null;
+  const acceptedSource = acceptance?.payload?.sourceProvenance ?? null;
+  const completedSource = completion.payload?.sourceProvenance ?? null;
+  if (acceptedSource?.kind === "github") {
+    const sourceMatches = completedSource?.kind === "github" &&
+      acceptedSource.owner === completedSource.owner &&
+      acceptedSource.repo === completedSource.repo &&
+      acceptedSource.ref === completedSource.ref &&
+      acceptedSource.commitSha === completedSource.commitSha &&
+      acceptedSource.treeSha === completedSource.treeSha &&
+      acceptedSource.sourceDigest === completedSource.sourceDigest;
+    if (!sourceMatches ||
+        completion.payload.verificationTargetSha256 !== completion.payload.targetDigest ||
+        typeof completion.payload.verificationTargetPath !== "string") {
+      return Object.freeze({
+        verdict: "FAIL", finding: "DIVERGENCE",
+        reason: "Completed GitHub Work does not reconcile to its pinned source commit and verified target digest.",
+        projectionDigest: projection.projectionDigest,
+      });
+    }
+    const candidateEvents = selected.filter((event) => event.type === "github.candidate_prepared");
+    for (const event of candidateEvents) {
+      const payload = event.payload ?? {};
+      if (payload.baseCommitSha !== acceptedSource.commitSha ||
+          payload.treeSha !== acceptedSource.treeSha ||
+          payload.sourceDigest !== acceptedSource.sourceDigest ||
+          payload.verificationTargetPath !== completion.payload.verificationTargetPath ||
+          payload.verificationTargetSha256 !== completion.payload.verificationTargetSha256) {
+        return Object.freeze({
+          verdict: "FAIL", finding: "DIVERGENCE",
+          reason: "Prepared GitHub candidate does not match the verified Work source or target bytes.",
+          projectionDigest: projection.projectionDigest,
+        });
+      }
+    }
+  }
   const verificationObservations = prior.filter((event) => event.type === "verification.command_observed");
   if (verificationProvider?.mode === "independent-sandbox-provider") {
     if (!verificationProviderId || verificationProviderId === "cloudflare.do-container" ||
