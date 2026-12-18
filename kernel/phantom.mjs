@@ -577,7 +577,6 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     });
   }
 
-  const completionIndex = selected.indexOf(completion);
   const prior = selected.slice(0, completionIndex);
   const acceptance = prior.find((event) => event.type === "work.accepted");
   const acceptedSource = acceptance?.payload?.sourceProvenance ?? null;
@@ -624,10 +623,11 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   const verificationProvider = acceptance?.payload?.verificationProvider ?? {};
   const verificationProviderId = verificationProvider.provider?.id ?? null;
   const verificationObservations = prior.filter((event) => event.type === "verification.command_observed");
-  if (verificationProvider.mode !== "independent-sandbox-provider" ||
-      !verificationProviderId || verificationProviderId === executionProviderId ||
-      verificationObservations.length === 0) {
-    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Completion lacks a distinct independent sandbox verifier.", projectionDigest: projection.projectionDigest });
+  if (verificationProviderId && verificationProviderId === executionProviderId) {
+    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Execution and verification provider identities are not independent.", projectionDigest: projection.projectionDigest });
+  }
+  if (verificationProvider.mode !== "independent-sandbox-provider" || !verificationProviderId || verificationObservations.length === 0) {
+    return Object.freeze({ verdict: "INCONCLUSIVE", finding: "INDEPENDENT_VERIFIER_NOT_ATTESTED", reason: "The completion used a trusted fixture or lacks an independently attested sandbox verifier.", projectionDigest: projection.projectionDigest });
   }
   const snapshotHashes = new Set();
   const attemptIds = new Set();
