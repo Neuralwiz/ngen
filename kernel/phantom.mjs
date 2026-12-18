@@ -183,6 +183,7 @@ function analyzeVerificationProvenance(events, {
   operationKey,
   targetDigest,
   requiresSandbox,
+  verificationProviderId,
 }) {
   const payload = completion.payload ?? {};
   const observations = events.filter((event) =>
@@ -225,8 +226,8 @@ function analyzeVerificationProvenance(events, {
     if (item.executionMode === "sandbox-provider") {
       const identity = item.providerIdentity;
       const receipt = item.providerReceipt;
-      if (identity?.id !== "cloudflare.verification-container" ||
-          identity.version !== "1.0.0" ||
+      if (identity?.id !== verificationProviderId ||
+          typeof identity.version !== "string" || !identity.version.trim() ||
           !/^[a-f0-9]{64}$/.test(identity.runtimeDigest ?? "") ||
           item.snapshotReadBackVerified !== true ||
           typeof item.workspaceSnapshotRef !== "string" ||
@@ -234,7 +235,18 @@ function analyzeVerificationProvenance(events, {
           !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.attemptId ?? "") ||
           !Number.isSafeInteger(item.executionAttempt) || item.executionAttempt < 1 ||
           !/^[a-f0-9]{64}$/.test(item.commandDefinitionDigest ?? "") ||
-          !providerReceiptIsValid(event)) {
+          !providerReceiptIsValid(event) ||
+          receipt?.protocolVersion !== "ngen.container-receipt.v1" ||
+          receipt.workId !== event.workId || receipt.attemptId !== item.attemptId ||
+          receipt.executionAttempt !== item.executionAttempt || receipt.commandId !== item.commandId ||
+          receipt.commandDefinitionDigest !== item.commandDefinitionDigest ||
+          receipt.snapshotRef !== item.workspaceSnapshotRef ||
+          receipt.snapshotSha256 !== item.workspaceSnapshotSha256 ||
+          receipt.imageDigest !== identity.runtimeDigest ||
+          typeof receipt.imageRef !== "string" || !receipt.imageRef.endsWith(`@sha256:${identity.runtimeDigest}`) ||
+          receipt.containerDestroyed !== true || receipt.networkPolicy !== "deny" ||
+          receipt.credentialsPolicy !== "deny" || receipt.exitCode !== 0 ||
+          receipt.timedOut !== false || !/^[a-f0-9]{64}$/.test(receipt.receiptSha256 ?? "")) {
         return { valid: false, reason: "Sandbox verifier receipt, image identity or read-back snapshot is not valid." };
       }
       if (attemptIds.has(item.attemptId) || executionAttempts.has(item.executionAttempt)) {
@@ -947,6 +959,7 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     operationKey,
     targetDigest,
     requiresSandbox,
+    verificationProviderId,
   });
   if (!provenance.valid) {
     return Object.freeze({
