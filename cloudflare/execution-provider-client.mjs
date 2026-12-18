@@ -1,3 +1,5 @@
+export { REMOTE_COMMANDS } from "./src/remote-command-registry.mjs";
+
 import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
 
 const isDigest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);

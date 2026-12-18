@@ -9,6 +9,7 @@ import { createBootstrapLoop } from "../kernel/loop.mjs";
 import { createEventStore } from "../kernel/store.mjs";
 import { createExecutionProvenance } from "../kernel/provenance.mjs";
 import { verifyWork } from "../kernel/verify.mjs";
+import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
 
 async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-bootstrap-"));
@@ -663,4 +664,101 @@ test("engineering loop can run a locked execution command, observe its receipt, 
   assert.equal(result.verdict, "PASS");
   assert.equal(decisions, 2);
   assert.equal(await readFile(path.join(workspace, "src/value.mjs"), "utf8"), "export const value = 2;\n");
+});
+
+
+test("execution receipt is journaled before an output-artifact storage failure", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-receipt-before-artifact-"));
+  const workspace = path.join(root, "workspace");
+  await mkdir(path.join(workspace, "src"), { recursive: true });
+  await writeFile(path.join(workspace, "src", "value.mjs"), "export const value = 1;\n");
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const realStore = createEventStore(path.join(root, "state"));
+  const store = {
+    ...realStore,
+    async putArtifact(value, metadata = {}) {
+      if (metadata.mediaType === "application/vnd.ngen.execution-result+json") {
+        throw new Error("simulated artifact storage outage");
+      }
+      return realStore.putArtifact(value, metadata);
+    },
+  };
+  const capabilities = Object.fromEntries(REQUIRED_SANDBOX_CAPABILITIES.map((name) => [name, true]));
+  const receipt = {
+    protocolVersion: "ngen.container-receipt.v1",
+    workId: "work-receipt-journal",
+    attemptId: "123e4567-e89b-42d3-a456-426614174000",
+    executionAttempt: 1,
+    snapshotRef: "snapshot:fixture",
+    snapshotSha256: "a".repeat(64),
+    commandId: "exec.test",
+    commandDefinitionDigest: "b".repeat(64),
+    imageRef: "test://execution",
+    imageDigest: "c".repeat(64),
+    networkPolicy: "deny",
+    credentialsPolicy: "deny",
+    startedAt: 1,
+    finishedAt: 2,
+    containerDestroyed: true,
+    exitCode: 0,
+    timedOut: false,
+    stdoutSha256: createHash("sha256").update("precheck").digest("hex"),
+    stderrSha256: createHash("sha256").update("").digest("hex"),
+    receiptSha256: "d".repeat(64),
+  };
+  const executionProvider = {
+    identity: { id: "test.execution-journal", version: "1.0.0", runtimeDigest: "c".repeat(64) },
+    capabilities,
+    async execute() { return { commandId: "exec.test", exitCode: 0, signal: null, timedOut: false, spawnError: null, stdout: "precheck", stderr: "", outputTruncated: false, receipt }; },
+  };
+  const verificationProvider = {
+    identity: { id: "test.verifier-journal", version: "1.0.0", runtimeDigest: "e".repeat(64) },
+    capabilities,
+    async execute() { return { exitCode: 0, signal: null, timedOut: false, spawnError: null, stdout: "verified", stderr: "", outputTruncated: false }; },
+  };
+  const snapshotStore = {
+    async put(snapshot) {
+      return { snapshotRef: "snapshot:" + snapshot.snapshotSha256, snapshotSha256: snapshot.snapshotSha256, readBackVerified: true };
+    },
+  };
+  const gate = createExecutionGate({
+    workspaceRoot: workspace,
+    allowedPaths: ["src"],
+    commands: {
+      "exec.test": { executable: "node", args: ["--test"], timeoutMs: 10_000, maxOutputBytes: 8_192 },
+      "verify.test": { executable: "node", args: ["--test"], timeoutMs: 10_000, maxOutputBytes: 8_192 },
+    },
+    executionProvider,
+    verificationProvider,
+    workspaceSnapshotStore: snapshotStore,
+    limits: { maxOperations: 12, maxDurationMs: 30_000 },
+  });
+  const loop = createBootstrapLoop({ store, gate, maxAttempts: 3, maxDecisions: 4 });
+  const task = {
+    id: "work-receipt-journal",
+    goal: "Use a bounded precheck, then patch and independently verify the target",
+    allowedPaths: ["src"],
+    observePaths: ["src/value.mjs"],
+    executionCommandIds: ["exec.test"],
+    verificationCommandIds: ["verify.test"],
+    budget: { maxOperations: 12, maxDurationMs: 30_000 },
+  };
+  const original = await readFile(path.join(workspace, "src/value.mjs"), "utf8");
+  const expectedSha256 = createHash("sha256").update(original).digest("hex");
+  let decisions = 0;
+  const result = await loop.run(task, async () => {
+    decisions += 1;
+    if (decisions === 1) return { type: "PROPOSE_OP", operation: { capability: "exec.run_allowlisted", commandId: "exec.test" } };
+    return {
+      type: "PROPOSE_OP",
+      operation: { capability: "fs.patch_cas", path: "src/value.mjs", expectedSha256, content: "export const value = 2;\n" },
+    };
+  });
+  assert.equal(result.verdict, "PASS");
+  const events = await realStore.readEvents(task.id);
+  const settled = events.find((event) => event.type === "operation.settled" && event.payload.commandId === "exec.test");
+  assert.equal(settled.payload.providerReceipt.receiptSha256, receipt.receiptSha256);
+  assert.ok(events.some((event) => event.type === "operation.evidence_failed" && /artifact storage outage/i.test(event.payload.error)));
+  assert.ok(events.some((event) => event.type === "verification.command_observed" && event.payload.providerIdentity.id === "test.verifier-journal"));
 });
