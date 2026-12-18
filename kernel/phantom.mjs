@@ -928,6 +928,26 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     });
   }
 
+  const requiresSandbox = prior.some((event) =>
+    event.type === "red.finding_claimed" || event.type === "adversarial.stop_requested"
+  );
+  const provenance = analyzeVerificationProvenance(prior, {
+    completion,
+    verification,
+    targetObservation,
+    operationKey,
+    targetDigest,
+    requiresSandbox,
+  });
+  if (!provenance.valid) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "VERIFIER_PROVENANCE_DIVERGENCE",
+      reason: provenance.reason,
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
   if (observedTargetDigest === undefined || observedTargetDigest === null) {
     return Object.freeze({
       verdict: "INCONCLUSIVE",
