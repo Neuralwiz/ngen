@@ -363,6 +363,41 @@ export function createGitHubWorkspaceAdapter({
         sha256(Buffer.from(canonicalJson(unsignedBundle))) !== candidateDigest) {
       throw new Error("Candidate bundle digest is invalid");
     }
+    const seenPaths = new Set();
+    let computedChangedBytes = 0;
+    for (const change of candidate.changes) {
+      const filePath = normalizeRepoPath(change.path);
+      if (isSensitivePath(filePath) || seenPaths.has(filePath)) throw new Error("Candidate contains a sensitive or duplicate path");
+      seenPaths.add(filePath);
+      if (change.action === "add" || change.action === "modify") {
+        if ((change.mode !== "100644" && change.mode !== "100755") ||
+            !/^[a-f0-9]{64}$/.test(change.sha256 ?? "") ||
+            !Number.isSafeInteger(change.byteLength) || change.byteLength < 0 ||
+            typeof change.contentBase64 !== "string") {
+          throw new Error(`Candidate change metadata is invalid: ${filePath}`);
+        }
+        const bytes = Buffer.from(change.contentBase64, "base64");
+        if (bytes.toString("base64") !== change.contentBase64 ||
+            bytes.length !== change.byteLength || sha256(bytes) !== change.sha256) {
+          throw new Error(`Candidate file content digest mismatch: ${filePath}`);
+        }
+        computedChangedBytes += bytes.length;
+        if (change.action === "modify" && !/^[a-f0-9]{40}$/.test(change.baseBlobSha ?? "")) {
+          throw new Error(`Modified candidate is missing its base Git blob identity: ${filePath}`);
+        }
+        if (change.action === "add" && change.baseBlobSha !== undefined) {
+          throw new Error(`Added candidate unexpectedly declares a base Git blob: ${filePath}`);
+        }
+      } else if (change.action === "delete") {
+        if (!/^[a-f0-9]{40}$/.test(change.baseBlobSha ?? "") ||
+            change.sha256 !== null || change.byteLength !== 0 || change.contentBase64 !== undefined) {
+          throw new Error(`Deleted candidate metadata is invalid: ${filePath}`);
+        }
+      } else {
+        throw new Error(`Unsupported candidate change action: ${filePath}`);
+      }
+    }
+    if (computedChangedBytes !== candidate.changedBytes) throw new Error("Candidate changedBytes does not match its file contents");
     const events = await store.readEvents(workId);
     const acceptance = events.find((event) => event.type === "work.accepted");
     const completion = [...events].reverse().find((event) => event.type === "work.completed");
