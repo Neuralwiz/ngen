@@ -230,6 +230,10 @@ $('auth-form').addEventListener('submit',async event=>{
   try {
     const response=await fetch('/api/chat/status',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
     if(response.status===401) throw new Error('This token is not accepted.');
+    if(!response.ok) {
+      const problem=await response.json().catch(()=>({}));
+      throw new Error(problem.error==='operator_auth_not_configured'?'NGEN_OPERATOR_TOKEN is not configured on the Worker.':'Unable to authenticate this session.');
+    }
     $('auth-overlay').hidden=true; $('operator-token').value='';
   } catch(error) { $('auth-error').textContent=error.message; authToken=''; sessionStorage.removeItem('ngen.operator.token'); }
 });
