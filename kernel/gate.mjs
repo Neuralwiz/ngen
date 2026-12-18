@@ -336,6 +336,8 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
             receipt.commandId !== commandId ||
             receipt.commandDefinitionDigest !== commandDefinitionDigest ||
             receipt.imageDigest !== providerIdentity.runtimeDigest ||
+            typeof receipt.imageRef !== "string" || !receipt.imageRef.endsWith("@sha256:" + providerIdentity.runtimeDigest) ||
+            !Number.isSafeInteger(receipt.startedAt) || !Number.isSafeInteger(receipt.finishedAt) || receipt.finishedAt < receipt.startedAt ||
             receipt.networkPolicy !== "deny" || receipt.credentialsPolicy !== "deny" ||
             receipt.containerDestroyed !== true ||
             receipt.exitCode !== raw.exitCode || receipt.timedOut !== raw.timedOut ||
