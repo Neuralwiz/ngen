@@ -106,6 +106,8 @@ test("rejects truncated trees, symlinks, submodules, traversal paths and sensiti
     { name: "traversal", fake: fixture([{ path: "../outside", mode: "100644", type: "blob", sha: "d".repeat(40), size: 1 }]), pattern: /path traversal/i },
     { name: "secret", fake: fixture([{ path: ".env", mode: "100644", type: "blob", sha: "d".repeat(40), size: 1 }]), pattern: /sensitive path/i },
     { name: "git metadata", fake: fixture([{ path: ".git/config", mode: "100644", type: "blob", sha: "d".repeat(40), size: 1 }]), pattern: /sensitive path/i },
+    { name: "cloud credentials", fake: fixture([{ path: ".aws/credentials", mode: "100644", type: "blob", sha: "d".repeat(40), size: 1 }]), pattern: /sensitive path/i },
+    { name: "drive path", fake: fixture([{ path: "C:/outside", mode: "100644", type: "blob", sha: "d".repeat(40), size: 1 }]), pattern: /invalid relative path/i },
   ];
   for (const item of cases) {
     const adapter = createGitHubWorkspaceAdapter({ token: TOKEN, fetchImpl: item.fake.fetchImpl });
