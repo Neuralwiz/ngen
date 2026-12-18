@@ -306,3 +306,56 @@ export async function handleSnapshotStoreRequest(request, env) {
     return json({ error: status === 400 ? "invalid_snapshot_request" : message }, status);
   }
 }
+
+
+/**
+ * Reconstruct a committed snapshot directly from the bound R2 bucket.
+ * This is the trusted Worker/DO-side path; no R2 credential or bucket binding
+ * is ever passed into the execution Container.
+ */
+export async function readCommittedSnapshot(bucket, { snapshotRef, workId, attemptId } = {}) {
+  if (!bucket || typeof bucket.get !== "function" ||
+      !safeRef(snapshotRef) || !safeId(workId) || !safeAttemptId(attemptId)) {
+    throw new TypeError("Committed snapshot read requires an R2 bucket and exact Work/attempt scope");
+  }
+  const scopeRequest = new Request("https://ngen.internal/snapshot-read", {
+    headers: { "x-ngen-work-id": workId, "x-ngen-attempt-id": attemptId },
+  });
+  const record = await loadCommittedRef(bucket, snapshotRef, scopeRequest);
+  if (!record) throw new Error("Committed snapshot reference is missing, expired or outside Work/attempt scope");
+  const manifestObject = await bucket.get(record.manifestKey);
+  if (!manifestObject || !Number.isSafeInteger(manifestObject.size) ||
+      manifestObject.size > MAX_MANIFEST_BYTES + 256) {
+    throw new Error("Committed snapshot manifest is missing or exceeds its size limit");
+  }
+  const manifest = await objectJson(bucket, record.manifestKey);
+  const checked = await validateManifest(manifest);
+  if (checked.snapshotSha256 !== record.snapshotSha256 || checked.totalBytes !== record.totalBytes) {
+    throw new Error("Committed snapshot manifest does not match its reference");
+  }
+  const blobs = new Map();
+  for (const digest of checked.blobDigests) {
+    const entry = manifest.entries.find((item) => item.sha256 === digest);
+    const object = await bucket.get(blobKey(digest));
+    if (!entry || !object || object.size !== entry.byteLength ||
+        object.customMetadata?.sha256 !== digest ||
+        object.customMetadata?.byteLength !== String(entry.byteLength)) {
+      throw new Error("Committed snapshot blob is missing or has mismatched metadata");
+    }
+    const bytes = new Uint8Array(await object.arrayBuffer());
+    if (bytes.byteLength !== entry.byteLength || await sha256(bytes) !== digest) {
+      throw new Error("Committed snapshot blob failed byte-level integrity verification");
+    }
+    blobs.set(digest, bytes);
+  }
+  return Object.freeze({
+    snapshotRef, workId, attemptId,
+    snapshotSha256: checked.snapshotSha256,
+    totalBytes: checked.totalBytes,
+    manifest,
+    entries: Object.freeze(manifest.entries.map((entry) => Object.freeze({
+      path: entry.path, byteLength: entry.byteLength, sha256: entry.sha256,
+      executable: entry.executable, bytes: blobs.get(entry.sha256),
+    }))),
+  });
+}
