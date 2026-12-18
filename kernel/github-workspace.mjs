@@ -8,7 +8,7 @@ const DEFAULT_LIMITS = Object.freeze({
   maxFiles: 3_000,
   maxFileBytes: 1_048_576,
   maxTotalBytes: 16_777_216,
-  maxCandidateBytes: 4_194_304,
+  maxCandidateBytes: 2_097_152,
   maxJsonBytes: 2_097_152,
   concurrency: 4,
 });
@@ -431,7 +431,9 @@ export function createGitHubWorkspaceAdapter({
     }
     const verifiedTargetPath = completion.payload?.verificationTargetPath;
     const verifiedTargetSha256 = completion.payload?.verificationTargetSha256;
-    if (typeof verifiedTargetPath !== "string" || !/^[a-f0-9]{64}$/.test(verifiedTargetSha256 ?? "")) {
+    const verifiedSnapshotSha256 = completion.payload?.verificationSnapshotSha256;
+    if (typeof verifiedTargetPath !== "string" || !/^[a-f0-9]{64}$/.test(verifiedTargetSha256 ?? "") ||
+        !/^[a-f0-9]{64}$/.test(verifiedSnapshotSha256 ?? "")) {
       throw new Error("Verified Work completion is missing its exact target-file binding");
     }
     const targetChange = candidate.changes.find((change) => change.path === verifiedTargetPath);
@@ -453,6 +455,7 @@ export function createGitHubWorkspaceAdapter({
         changedBytes: candidate.changedBytes,
         verificationTargetPath: verifiedTargetPath,
         verificationTargetSha256: verifiedTargetSha256,
+        verificationSnapshotSha256: verifiedSnapshotSha256,
         artifactRef,
       },
     });
