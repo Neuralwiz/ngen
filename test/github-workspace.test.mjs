@@ -144,7 +144,7 @@ test("enforces file and total-byte limits before blob materialization", async (t
   });
   await assert.rejects(() => adapter.loadRepository({
     owner: "acme", repo: "demo", ref: "main", workspaceParent: root,
-  }), /file limit/i);
+  }), /workspace limit/i);
 });
 
 

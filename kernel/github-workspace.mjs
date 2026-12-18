@@ -179,6 +179,14 @@ export function createGitHubWorkspaceAdapter({
     if (tree.truncated === true) throw new Error("GitHub repository tree was truncated; partial workspaces are forbidden");
     if (!Array.isArray(tree.tree)) throw new Error("GitHub repository tree is malformed");
 
+    for (const entry of tree.tree) {
+      if (entry.type === "commit" || entry.mode === "160000") {
+        const submodulePath = normalizeRepoPath(entry.path);
+        if (include === null || include.some((prefix) => isWithinPrefix(submodulePath, prefix))) {
+          throw new Error(`Git submodules are not materialized into workspaces: ${submodulePath}`);
+        }
+      }
+    }
     const entries = tree.tree.filter((entry) => entry.type === "blob" && (include === null || include.some((prefix) => isWithinPrefix(normalizeRepoPath(entry.path), prefix))));
     if (entries.length > maxFiles) throw new Error(`Repository exceeds the ${maxFiles}-file workspace limit`);
     let declaredTotal = 0;
