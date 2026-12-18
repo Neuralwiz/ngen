@@ -10,7 +10,7 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
   for (const commandId of commandIds) {
     let result;
     try {
-      result = await (gate.runVerificationAllowlisted ?? gate.runAllowlisted).call(gate, commandId);
+      result = await (gate.runVerificationAllowlisted ?? gate.runAllowlisted).call(gate, commandId, { targetPath, expectedTargetDigest: targetDigest });
     } catch (error) {
       observations.push({ commandId, outcome: "not_run", error: error.message });
       verdict = "INCONCLUSIVE";
@@ -36,6 +36,10 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
           commandDefinitionDigest: result.commandDefinitionDigest ?? null,
           workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
           workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+          workspaceTargetPath: result.workspaceTargetPath ?? null,
+          workspaceTargetSha256: result.workspaceTargetSha256 ?? null,
+          targetDigest,
+          targetPath,
           snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
         },
       });
@@ -54,6 +58,10 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       `commandDefinitionDigest: ${result.commandDefinitionDigest ?? "none"}`,
       `workspaceSnapshotRef: ${result.workspaceSnapshotRef ?? "none"}`,
       `workspaceSnapshotSha256: ${result.workspaceSnapshotSha256 ?? "none"}`,
+      `workspaceTargetPath: ${result.workspaceTargetPath ?? "none"}`,
+      `workspaceTargetSha256: ${result.workspaceTargetSha256 ?? "none"}`,
+      `targetPath: ${targetPath ?? "none"}`,
+      `targetDigest: ${targetDigest}`,
       `snapshotReadBackVerified: ${result.snapshotReadBackVerified ?? false}`,
       `trustedHostReason: ${result.trustedHostReason ?? "none"}`,
       `stdout:\n${result.stdout}`,
@@ -76,13 +84,19 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       commandDefinitionDigest: result.commandDefinitionDigest ?? null,
       workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
       workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+      workspaceTargetPath: result.workspaceTargetPath ?? null,
+      workspaceTargetSha256: result.workspaceTargetSha256 ?? null,
+      targetPath,
+      targetDigest,
       snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
       trustedHostReason: result.trustedHostReason ?? null,
       evidenceRef: evidence,
     });
 
     // A sandbox result without a read-back-verified input is not attributable to the authorized snapshot.
-    if (result.executionMode === "sandbox-provider" && result.snapshotReadBackVerified !== true) {
+    if (result.executionMode === "sandbox-provider" && (result.snapshotReadBackVerified !== true ||
+        typeof targetPath !== "string" || result.workspaceTargetPath !== targetPath ||
+        result.workspaceTargetSha256 !== targetDigest)) {
       verdict = "INCONCLUSIVE";
       break;
     }

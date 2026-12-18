@@ -365,6 +365,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             workId: work.id,
             commandIds: verificationCommandIds,
             targetDigest: applied.sha256,
+            targetPath: operation.path,
           });
         } catch (error) {
           lastResult = {
