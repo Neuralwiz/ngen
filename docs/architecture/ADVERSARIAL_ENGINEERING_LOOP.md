@@ -229,6 +229,6 @@ Use a synthetic game/engineering fixture with deliberate, harmless defects. Blue
 
 ## 12. Current truth
 
-The implementation stack now includes local Bootstrap Core, R2 snapshot and generic Artifact Store adapters, Container execution and cancellation endpoints, separate DO classes/registries/images, locked command grants, content-bound ExploitReceipt persistence, trusted adjudication and regression receipts, gate-level pause/stop/resume enforcement and PHANTOM lifecycle challenges. These are still prototypes, not a production-grade adversarial engineering loop.
+The implementation stack now includes local Bootstrap Core, R2 snapshot and generic Artifact Store adapters, Container execution and cancellation endpoints, separate DO classes/registries/images, locked command grants, content-bound ExploitReceipt persistence, trusted adjudication and regression receipts, a bounded finding-lifecycle coordinator, gate-level pause/stop/resume enforcement and PHANTOM lifecycle challenges. These are still prototypes, not a production-grade adversarial engineering loop.
 
 No live R2 read-back, live Container isolation/termination proof, production verifier trust root, Red Team probe runtime, durable Mission-level permit revocation, queued-job cancellation or real repository repair has been accepted. Keep G2/G3 open until the evidence above exists.
