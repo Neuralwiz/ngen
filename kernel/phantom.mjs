@@ -222,7 +222,10 @@ export function reconstructWorkTimeline({ events, workId }) {
     providerReceiptAnomalies,
     snapshotReadBackAttestedCount,
     candidatePreparedCount,
-    coverage: selected.length === 0 ? "NO_EVENTS" : remoteProviderEvents.length > 0 ? "INSTRUMENTED_JOURNAL_WITH_CONTAINER_RECEIPTS" : "INSTRUMENTED_JOURNAL_ONLY",
+    coverage: selected.length === 0 ? "NO_EVENTS" :
+      remoteProviderEvents.length > 0 && candidatePreparedCount > 0 ? "INSTRUMENTED_JOURNAL_WITH_CONTAINER_RECEIPTS_AND_GITHUB_CANDIDATE" :
+      candidatePreparedCount > 0 ? "INSTRUMENTED_JOURNAL_WITH_GITHUB_CANDIDATE" :
+      remoteProviderEvents.length > 0 ? "INSTRUMENTED_JOURNAL_WITH_CONTAINER_RECEIPTS" : "INSTRUMENTED_JOURNAL_ONLY",
   });
   const projection = {
     version: PHANTOM_PROJECTION_VERSION,
