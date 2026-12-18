@@ -364,7 +364,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         timeoutMs,
         maxOutputBytes,
       }), "utf8"));
-      if (grant.stopped) throw new Error(`Work attempt stopped before provider dispatch: ${grant.stopReason ?? "adversarial stop"}`);
+      requireActive({ allowVerificationWhilePaused: role === "verification" });
       const attemptRecord = {
         workId: grant.workId,
         attemptId,
@@ -585,16 +585,17 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     }
   }
 
-  function resumeAfterAdversarialAdjudication({ decisionDigest, claimId } = {}) {
+  function resumeAfterAdversarialAdjudication({ decision } = {}) {
     const grant = active;
     if (!grant) throw new Error("No active Work grant to resume");
+    assertAdversarialStopDecision(decision);
+    if (decision.action !== "continue_with_new_probe" || !decision.claimId ||
+        !decision.adjudicationReceiptDigest) {
+      throw new Error("Only an authenticated non-finding adjudication can resume Red execution");
+    }
     if (grant.stopped) throw new Error("A stopped Work cannot resume");
     if (!grant.pausedForVerification) return false;
     if (!grant.verificationReady) throw new Error("Red teardown is not confirmed; verification must not be bypassed");
-    if (typeof decisionDigest !== "string" || !/^[a-f0-9]{64}$/.test(decisionDigest) ||
-        typeof claimId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(claimId)) {
-      throw new TypeError("A bound independent adjudication decision is required to resume Red execution");
-    }
     grant.pausedForVerification = false;
     grant.verificationReady = false;
     return true;
