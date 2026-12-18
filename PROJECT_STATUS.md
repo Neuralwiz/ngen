@@ -202,7 +202,7 @@ The implementation chain from PR #7 through PR #30 has been reviewed as one depe
 | Execution provider | Cloudflare DO Container adapter, digest-pinned image check, network deny, bounded output and teardown attempt | Live Container run, real egress test, cancellation/race tests and operational limits |
 | Verification | Separate DO class, command registry and image build definition; execution fallback removed | Independent evaluator provenance/trust root and live isolation proof |
 | PHANTOM | Read-only journal reconstruction, hash-chain validation, Red finding lifecycle, stop/enforcement lifecycle and verifier-resume gate | Trusted live observation source and remote artifact availability checks; PHANTOM is not a verifier |
-| Blue/Red | Protected paths; ExploitReceipt persistence; trusted adjudication/resolution; policy → gate → provider cancellation; verifier-only pause and trusted resume | Red probe engine, role-bound Work orchestration and durable Mission permit revocation |
+| Blue/Red | Protected paths; ExploitReceipt persistence; trusted adjudication/resolution; policy → gate → provider cancellation; verifier-only pause and trusted resume; bounded finding-lifecycle coordinator | Red probe engine, full role-bound Blue/Red Work orchestration and durable Mission permit revocation |
 | Stop/revoke | Bounded stop policy; journaled stop intent/outcome; exact-attempt DO cancellation endpoint; cancel-before-start tombstone; container destroy + inspect confirmation; gate blocks further Work | Durable Mission/Work permit revocation, queued-job cancellation, scheduler propagation and live Container termination proof |
 
 ### Verification hardening in this integration branch
