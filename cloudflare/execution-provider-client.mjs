@@ -1,4 +1,5 @@
-export { REMOTE_COMMANDS } from "./src/remote-command-registry.mjs";
+export { REMOTE_EXECUTION_COMMANDS } from "./src/remote-command-registry.mjs";
+export { REMOTE_VERIFICATION_COMMANDS } from "./src/verification-command-registry.mjs";
 
 import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
 
