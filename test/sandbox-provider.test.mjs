@@ -415,3 +415,39 @@ test("verification commands use a distinct provider and an independent snapshot 
   assert.equal(executionCalls[0].workId, verificationCalls[0].workId);
   gate.endWork();
 });
+
+
+test("execution and verification command IDs are separately locked at Work intake", async (t) => {
+  const executionCalls = [], verificationCalls = [];
+  const commands = {
+    "exec.command": { executable: process.execPath, args: ["-e", "process.exit(0)"] },
+    "verify.command": { executable: process.execPath, args: ["-e", "process.exit(0)"] },
+  };
+  const gate = await gateFixture(t, {
+    commands,
+    executionProvider: {
+      identity: { id: "test.execution-role", version: "1.0.0", runtimeDigest: "1".repeat(64) },
+      capabilities,
+      async execute(input) { executionCalls.push(input); return observation; },
+    },
+    verificationProvider: {
+      identity: { id: "test.verification-role", version: "1.0.0", runtimeDigest: "2".repeat(64) },
+      capabilities,
+      async execute(input) { verificationCalls.push(input); return observation; },
+    },
+    workspaceSnapshotStore: createSnapshotStore(),
+  });
+  await gate.beginWork({
+    workId: "work-role-command-locks",
+    allowedPaths: ["src"],
+    executionCommandIds: ["exec.command"],
+    verificationCommandIds: ["verify.command"],
+  });
+  await assert.rejects(() => gate.runAllowlisted("verify.command"), /outside the Work execution grant/i);
+  await assert.rejects(() => gate.runVerificationAllowlisted("exec.command"), /outside the Work verification grant/i);
+  await gate.runAllowlisted("exec.command");
+  await gate.runVerificationAllowlisted("verify.command");
+  assert.equal(executionCalls.length, 1);
+  assert.equal(verificationCalls.length, 1);
+  gate.endWork();
+});
