@@ -199,7 +199,11 @@ test("Node snapshot adapter completes the exact authenticated R2 staging protoco
   assert.match(result.snapshotRef, /^ngen1_[a-f0-9]{32}$/);
   assert.equal(seen[0].method, "POST");
   assert.ok(seen.some((item) => item.method === "PUT"));
-  assert.equal(seen.at(-1).method, "POST");
+  const commitIndex = seen.findIndex((item) => item.url.endsWith("/commit"));
+  assert.ok(commitIndex > 0);
+  assert.equal(seen[commitIndex].method, "POST");
+  assert.ok(seen.slice(commitIndex + 1).some((item) => item.method === "GET"));
+  assert.equal(seen.at(-1).method, "GET");
   assert.ok(seen.every((item) => !item.url.includes("workspaceRoot")));
 });
 
