@@ -121,7 +121,9 @@ function analyzeStopLifecycle(events) {
       if (!validId(payload.claimId) || boundClaims.length !== 1 ||
           events.indexOf(boundClaims[0]) >= events.indexOf(request) ||
           boundClaims[0].payload?.targetDigest !== payload.targetDigest ||
-          boundClaims[0].payload?.scopeDigest !== payload.scopeDigest) {
+          boundClaims[0].payload?.scopeDigest !== payload.scopeDigest ||
+          boundClaims[0].payload?.claimDigest !== payload.decision.claimDigest ||
+          boundClaims[0].payload?.claimDigest !== boundClaims[0].payload?.receiptDigest) {
         anomalies += 1;
         unresolved += 1;
         continue;
