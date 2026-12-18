@@ -170,12 +170,12 @@ class NgenContainerExecutionBase {
       }
       if (!sameIdentity(current, payload)) return { kind: "identity_mismatch" };
       if (current.state === "completed") return { kind: "already_completed" };
-      if (current.state === "inconclusive") return { kind: "already_inconclusive" };
       if (current.state === "cancelled" && current.containerDestroyed === true) return { kind: "already_cancelled" };
-      if (!["running", "cancel_requested", "cancelled"].includes(current.state)) return { kind: "invalid_state" };
+      if (!["running", "cancel_requested", "cancelled", "inconclusive"].includes(current.state)) return { kind: "invalid_state" };
       await this.ctx.storage.put(STATE_KEY, {
         ...current,
         state: "cancel_requested",
+        priorOutcomeUnknown: current.state === "inconclusive" || current.priorOutcomeUnknown === true,
         cancelReason: payload.reason,
         cancelRequestedAt: current.cancelRequestedAt ?? Date.now(),
       });
@@ -214,7 +214,8 @@ class NgenContainerExecutionBase {
       if (!sameIdentity(current, payload)) return { state: "identity_mismatch" };
       if (current.state === "completed") return { state: "completed" };
       if (current.state === "cancelled" && current.containerDestroyed === true) return { state: "cancelled" };
-      const state = destroyed ? "cancelled" : "inconclusive";
+      const priorOutcomeUnknown = current.priorOutcomeUnknown === true;
+      const state = destroyed && !priorOutcomeUnknown ? "cancelled" : "inconclusive";
       await this.ctx.storage.put(STATE_KEY, {
         ...current,
         state,
@@ -222,11 +223,20 @@ class NgenContainerExecutionBase {
         cancelledAt: destroyed ? Date.now() : null,
         cancelError: destroyError,
       });
-      return { state };
+      return { state, priorOutcomeUnknown, containerDestroyed: destroyed };
     });
     if (finalization.state === "cancelled") {
       return json({
         status: "cancelled",
+        workId: payload.workId,
+        attemptId: payload.attemptId,
+        executionAttempt: payload.executionAttempt,
+        containerDestroyed: true,
+      });
+    }
+    if (finalization.state === "inconclusive" && finalization.containerDestroyed) {
+      return json({
+        status: "stopped_outcome_unknown",
         workId: payload.workId,
         attemptId: payload.attemptId,
         executionAttempt: payload.executionAttempt,
