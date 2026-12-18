@@ -1,4 +1,4 @@
-export const REMOTE_COMMANDS = Object.freeze({
+export const REMOTE_EXECUTION_COMMANDS = Object.freeze({
   "ngen.node-tests": Object.freeze({
     executable: "node",
     args: Object.freeze(["--test"]),
