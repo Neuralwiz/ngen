@@ -25,13 +25,64 @@ function assertJournal(events) {
   }
 }
 
+
+function providerReceiptIsValid(event) {
+  const payload = event.payload ?? {};
+  const identity = payload.providerIdentity;
+  if (!identity || typeof identity.id !== "string" || !identity.id.startsWith("cloudflare.")) return true;
+  const receipt = payload.providerReceipt;
+  if (!receipt || receipt.protocolVersion !== "ngen.container-receipt.v1" ||
+      receipt.workId !== event.workId || receipt.attemptId !== payload.attemptId ||
+      receipt.executionAttempt !== payload.executionAttempt ||
+      receipt.commandId !== payload.commandId ||
+      receipt.commandDefinitionDigest !== payload.commandDefinitionDigest ||
+      receipt.snapshotRef !== payload.workspaceSnapshotRef ||
+      receipt.snapshotSha256 !== payload.workspaceSnapshotSha256 ||
+      payload.snapshotReadBackVerified !== true ||
+      receipt.imageDigest !== identity.runtimeDigest ||
+      typeof receipt.imageRef !== "string" || !receipt.imageRef.endsWith("@sha256:" + identity.runtimeDigest) ||
+      receipt.networkPolicy !== "deny" || receipt.credentialsPolicy !== "deny" ||
+      receipt.containerDestroyed !== true ||
+      receipt.exitCode !== payload.exitCode || receipt.timedOut !== payload.timedOut ||
+      !Number.isSafeInteger(receipt.startedAt) || !Number.isSafeInteger(receipt.finishedAt) ||
+      receipt.finishedAt < receipt.startedAt ||
+      !/^[a-f0-9]{64}$/.test(receipt.stdoutSha256 ?? "") ||
+      !/^[a-f0-9]{64}$/.test(receipt.stderrSha256 ?? "") ||
+      !/^[a-f0-9]{64}$/.test(receipt.receiptSha256 ?? "")) return false;
+  const { receiptSha256, ...unsignedReceipt } = receipt;
+  return sha256(JSON.stringify(unsignedReceipt)) === receiptSha256;
+}
+
+function addProviderSummary(safe, source) {
+  const identity = source.providerIdentity;
+  if (identity && typeof identity === "object") {
+    if (typeof identity.id === "string") safe.providerId = identity.id;
+    if (typeof identity.version === "string") safe.providerVersion = identity.version;
+    if (typeof identity.runtimeDigest === "string") safe.providerRuntimeDigest = identity.runtimeDigest;
+  }
+  const receipt = source.providerReceipt;
+  if (receipt && typeof receipt === "object") {
+    if (typeof receipt.receiptSha256 === "string") safe.providerReceiptDigest = receipt.receiptSha256;
+    if (typeof receipt.imageDigest === "string") safe.providerImageDigest = receipt.imageDigest;
+    if (typeof receipt.attemptId === "string") safe.providerAttemptId = receipt.attemptId;
+    if (typeof receipt.snapshotSha256 === "string") safe.providerSnapshotSha256 = receipt.snapshotSha256;
+    safe.containerDestroyed = receipt.containerDestroyed === true;
+  }
+  if (typeof source.snapshotReadBackVerified === "boolean") {
+    safe.snapshotReadBackVerified = source.snapshotReadBackVerified;
+  }
+  if (Number.isSafeInteger(source.executionAttempt)) safe.executionAttempt = source.executionAttempt;
+}
+
 function safePayload(event) {
   const source = event.payload ?? {};
   const safe = {};
   const fieldsByType = {
     "work.transition": ["state"],
-    "operation.started": ["idempotencyKey", "capability", "proposedSha256"],
-    "operation.settled": ["idempotencyKey", "outcome", "resultSha256"],
+    "work.accepted": ["verificationLockedAtIntake"],
+    "operation.started": ["idempotencyKey", "capability", "commandId", "proposedSha256"],
+    "operation.settled": ["idempotencyKey", "outcome", "resultSha256", "commandId", "workspaceSnapshotSha256"],
+    "verification.command_observed": ["commandId", "workspaceSnapshotSha256"],
     "operation.rolled_back": ["idempotencyKey", "restoredSha256"],
     "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
@@ -40,6 +91,23 @@ function safePayload(event) {
   for (const key of fieldsByType[event.type] ?? []) {
     const value = source[key];
     if (typeof value === "string" && value.length <= 128) safe[key] = value;
+  }
+  if (event.type === "work.accepted") {
+    const execution = source.executionProvider ?? {};
+    const verification = source.verificationProvider ?? {};
+    safe.executionMode = execution.mode ?? "unknown";
+    safe.verificationMode = verification.mode ?? "unknown";
+    if (typeof execution.provider?.id === "string") safe.executionProviderId = execution.provider.id;
+    if (typeof verification.provider?.id === "string") safe.verificationProviderId = verification.provider.id;
+    safe.executionCommandCount = Array.isArray(source.executionCommandIds) ? source.executionCommandIds.length : 0;
+    safe.verificationCommandCount = Array.isArray(source.verificationCommandIds) ? source.verificationCommandIds.length : 0;
+    safe.snapshotReadOnlyPathCount = Array.isArray(source.snapshotReadOnlyPaths) ? source.snapshotReadOnlyPaths.length : 0;
+  }
+  if (event.type === "operation.settled" || event.type === "verification.command_observed") {
+    if (Number.isSafeInteger(source.exitCode) || source.exitCode === null) safe.exitCode = source.exitCode;
+    if (typeof source.timedOut === "boolean") safe.timedOut = source.timedOut;
+    if (typeof source.outputTruncated === "boolean") safe.outputTruncated = source.outputTruncated;
+    addProviderSummary(safe, source);
   }
   if (event.type === "verification.completed" || event.type === "work.completed") {
     safe.evidenceRefCount = Array.isArray(source.evidenceRefs) ? source.evidenceRefs.length : 0;
@@ -73,6 +141,16 @@ export function reconstructWorkTimeline({ events, workId }) {
   const latestTransition = [...selected].reverse().find((event) => event.type === "work.transition");
   const completed = [...selected].reverse().find((event) => event.type === "work.completed");
   const verification = [...selected].reverse().find((event) => event.type === "verification.completed");
+  const providerEvents = selected.filter((event) =>
+    event.type === "operation.settled" || event.type === "verification.command_observed"
+  );
+  const remoteProviderEvents = providerEvents.filter((event) =>
+    typeof event.payload?.providerIdentity?.id === "string" &&
+    event.payload.providerIdentity.id.startsWith("cloudflare.")
+  );
+  const providerReceiptCount = remoteProviderEvents.filter((event) => Boolean(event.payload?.providerReceipt)).length;
+  const providerReceiptAnomalies = remoteProviderEvents.filter((event) => !providerReceiptIsValid(event)).length;
+  const snapshotReadBackAttestedCount = providerEvents.filter((event) => event.payload?.snapshotReadBackVerified === true).length;
   const operationStarts = selected.filter((event) => event.type === "operation.started");
   const operationSettlements = selected.filter((event) => event.type === "operation.settled");
   const startsByKey = new Map();
@@ -107,7 +185,10 @@ export function reconstructWorkTimeline({ events, workId }) {
     verificationVerdict: VERDICTS.has(verification?.payload?.verdict) ? verification.payload.verdict : null,
     unresolvedOperations,
     operationAnomalies,
-    coverage: selected.length === 0 ? "NO_EVENTS" : "INSTRUMENTED_JOURNAL_ONLY",
+    providerReceiptCount,
+    providerReceiptAnomalies,
+    snapshotReadBackAttestedCount,
+    coverage: selected.length === 0 ? "NO_EVENTS" : remoteProviderEvents.length > 0 ? "INSTRUMENTED_JOURNAL_WITH_CONTAINER_RECEIPTS" : "INSTRUMENTED_JOURNAL_ONLY",
   });
   const projection = {
     version: PHANTOM_PROJECTION_VERSION,
@@ -158,6 +239,48 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
 
   const completionIndex = selected.indexOf(completion);
   const prior = selected.slice(0, completionIndex);
+  const acceptance = selected.find((event) => event.type === "work.accepted");
+  const executionProviderId = acceptance?.payload?.executionProvider?.provider?.id ?? null;
+  const verificationProvider = acceptance?.payload?.verificationProvider ?? null;
+  const verificationProviderId = verificationProvider?.provider?.id ?? null;
+  const verificationObservations = prior.filter((event) => event.type === "verification.command_observed");
+  if (verificationProvider?.mode === "independent-sandbox-provider") {
+    if (!verificationProviderId || verificationObservations.length === 0 ||
+        executionProviderId && executionProviderId === verificationProviderId) {
+      return Object.freeze({
+        verdict: "FAIL", finding: "DIVERGENCE",
+        reason: "Independent verification was declared but no distinct verifier observation can be reconciled.",
+        projectionDigest: projection.projectionDigest,
+      });
+    }
+    for (const event of verificationObservations) {
+      const payload = event.payload ?? {};
+      if (payload.providerIdentity?.id !== verificationProviderId ||
+          payload.executionMode !== "sandbox-provider" ||
+          payload.snapshotReadBackVerified !== true ||
+          typeof payload.workspaceSnapshotSha256 !== "string" ||
+          !/^[a-f0-9]{64}$/.test(payload.workspaceSnapshotSha256) ||
+          !providerReceiptIsValid(event)) {
+        return Object.freeze({
+          verdict: "FAIL", finding: "DIVERGENCE",
+          reason: "Independent verifier observation is missing its authorized provider, read-back attestation or valid container receipt.",
+          projectionDigest: projection.projectionDigest,
+        });
+      }
+    }
+  }
+  const cloudflareEvents = prior.filter((event) =>
+    (event.type === "operation.settled" || event.type === "verification.command_observed") &&
+    typeof event.payload?.providerIdentity?.id === "string" &&
+    event.payload.providerIdentity.id.startsWith("cloudflare.")
+  );
+  if (cloudflareEvents.some((event) => !providerReceiptIsValid(event))) {
+    return Object.freeze({
+      verdict: "FAIL", finding: "DIVERGENCE",
+      reason: "A Cloudflare container event has a missing or invalid receipt, scope, image, teardown or snapshot read-back binding.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
   const operationKey = completion.payload?.idempotencyKey;
   if (typeof operationKey !== "string" || !operationKey) {
     return Object.freeze({
