@@ -39,12 +39,12 @@ async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${
   await store.appendEvent({
     workId,
     type: "target.observed",
-    payload: { idempotencyKey: key, path: "src/target.mjs", sha256: digest },
+    payload: { idempotencyKey: patchKey, path: "src/target.mjs", sha256: digest },
   });
   await store.appendEvent({
     workId,
     type: "work.completed",
-    payload: { idempotencyKey: key, status: "verified", targetDigest: digest },
+    payload: { idempotencyKey: patchKey, status: "verified", targetDigest: digest },
   });
 }
 
@@ -287,6 +287,15 @@ async function appendProviderVerifiedCompletion(store, workId, digest, { omitVer
       snapshotReadBackVerified: true,
     },
   });
+  const patchKey = "patch-" + workId;
+  await store.appendEvent({
+    workId, type: "operation.started",
+    payload: { idempotencyKey: patchKey, capability: "fs.patch_cas", proposedSha256: digest },
+  });
+  await store.appendEvent({
+    workId, type: "operation.settled",
+    payload: { idempotencyKey: patchKey, outcome: "applied", resultSha256: digest },
+  });
   await store.appendEvent({
     workId, type: "verification.command_observed",
     payload: {
@@ -303,7 +312,7 @@ async function appendProviderVerifiedCompletion(store, workId, digest, { omitVer
   await store.appendEvent({
     workId, type: "verification.completed",
     payload: {
-      idempotencyKey: key, verdict: "PASS", targetDigest: digest,
+      idempotencyKey: patchKey, verdict: "PASS", targetDigest: digest,
       evidenceRefs: [{ algorithm: "sha256", digest: "f".repeat(64), byteLength: 16 }],
     },
   });
