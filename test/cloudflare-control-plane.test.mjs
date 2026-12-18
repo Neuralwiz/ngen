@@ -118,12 +118,12 @@ test("edge gateway rejects unauthenticated cancellation before looking up a Dura
 test("chat assets are served locally with the expected content types", async () => {
   const css = await worker.fetch(new Request("https://ngen.cryptchat.chat/assets/app.css"), env);
   assert.equal(css.status, 200);
-  assert.match(css.headers.get("content-type"), /text\\/css/);
+  assert.ok(css.headers.get("content-type")?.includes("text/css"));
   const cssText = await css.text();
   assert.match(cssText, /--bg:/);
   assert.doesNotMatch(cssText, /fonts.googleapis.com/);
   const js = await worker.fetch(new Request("https://ngen.cryptchat.chat/assets/app.js"), env);
   assert.equal(js.status, 200);
-  assert.match(js.headers.get("content-type"), /javascript/);
-  assert.match(await js.text(), /api\\/chat/);
+  assert.ok(js.headers.get("content-type")?.includes("javascript"));
+  assert.ok((await js.text()).includes("/api/chat"));
 });
