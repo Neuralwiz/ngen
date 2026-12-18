@@ -91,12 +91,10 @@ test("PHANTOM detects current-state drift against a historical verified digest",
   assert.equal(result.finding, "DIVERGENCE");
 });
 
-test("PHANTOM only returns PASS when historical evidence and current observation agree", async (t) => {
+test("PHANTOM reports consistency without taking verifier PASS authority", async (t) => {
   const store = await makeStore(t);
   const digest = "e".repeat(64);
-  await store.appendEvent({ workId: "work-a", type: "operation.settled", payload: { outcome: "applied", resultSha256: digest } });
-  await store.appendEvent({ workId: "work-a", type: "verification.completed", payload: { verdict: "PASS", targetDigest: digest, evidenceRefs: [{ algorithm: "sha256", digest, byteLength: 1 }] } });
-  await store.appendEvent({ workId: "work-a", type: "work.completed", payload: { status: "verified", targetDigest: digest } });
+  await appendVerifiedCompletion(store, "work-a", digest);
   const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a", observedTargetDigest: digest });
   assert.equal(result.verdict, "INCONCLUSIVE");
   assert.equal(result.finding, "CONSISTENT_WITH_OBSERVATION");
