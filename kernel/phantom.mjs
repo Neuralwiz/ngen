@@ -377,6 +377,7 @@ function analyzeFindingLifecycle(events, expectedTargetDigest = null) {
   return Object.freeze({
     findingClaimCount: claims.length,
     findingAdjudicatedCount: adjudicatedCount,
+    findingResolutionCount: resolutions.length,
     unresolvedFindings,
     verifiedUnresolvedFindings,
     findingAnomalies: anomalies,
