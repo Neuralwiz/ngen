@@ -1,7 +1,7 @@
 import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
-import { NgenExecutionContainer } from "./execution-container-do.mjs";
+import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
 
-export { NgenExecutionContainer };
+export { NgenExecutionContainer, NgenVerificationContainer };
 
 const VERSION = "0.1.0-edge-bootstrap";
 
@@ -82,6 +82,35 @@ export default {
       return env.NGEN_EXECUTION.get(id).fetch(new Request("https://ngen.internal/runtime", {
         method: "GET",
         headers: request.headers,
+      }));
+    }
+
+
+    if (url.pathname === "/internal/v1/verifications/runtime" && request.method === "GET") {
+      if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
+      if (!env.NGEN_VERIFICATION) return json({ error: "verification_provider_not_configured" }, 503);
+      const id = env.NGEN_VERIFICATION.idFromName("ngen-verifier-runtime-metadata");
+      return env.NGEN_VERIFICATION.get(id).fetch(new Request("https://ngen.internal/runtime", {
+        method: "GET", headers: request.headers,
+      }));
+    }
+
+    if (url.pathname === "/internal/v1/verifications" && request.method === "POST") {
+      if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
+      if (!env.NGEN_VERIFICATION) return json({ error: "verification_provider_not_configured" }, 503);
+      const declared = Number(request.headers.get("content-length"));
+      if (Number.isFinite(declared) && declared > 32_768) return json({ error: "request_too_large" }, 413);
+      const bytes = await request.arrayBuffer();
+      if (bytes.byteLength > 32_768) return json({ error: "request_too_large" }, 413);
+      let identity;
+      try {
+        const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        if (typeof payload?.workId !== "string" || typeof payload?.attemptId !== "string") throw new Error("invalid_identity");
+        identity = `${payload.workId}:${payload.attemptId}`;
+      } catch { return json({ error: "invalid_verification_request" }, 400); }
+      const id = env.NGEN_VERIFICATION.idFromName(identity);
+      return env.NGEN_VERIFICATION.get(id).fetch(new Request("https://ngen.internal/run", {
+        method: "POST", headers: request.headers, body: bytes,
       }));
     }
 

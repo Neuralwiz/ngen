@@ -39,6 +39,7 @@ export async function createCloudflareExecutionProvider({
   token,
   fetchImpl = globalThis.fetch,
   timeoutMs = 150_000,
+  role = "execution",
 } = {}) {
   const base = new URL(endpoint);
   if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash ||
@@ -46,13 +47,16 @@ export async function createCloudflareExecutionProvider({
       typeof fetchImpl !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 10_000) {
     throw new TypeError("Cloudflare execution provider requires an HTTPS origin, high-entropy token and bounded fetch settings");
   }
+  if (role !== "execution" && role !== "verification") throw new TypeError("Provider role must be execution or verification");
+  const route = role === "verification" ? "/internal/v1/verifications" : "/internal/v1/executions";
+  const expectedProviderId = role === "verification" ? "cloudflare.verification-container" : "cloudflare.do-container";
   const headers = { authorization: `Bearer ${token}` };
-  const runtimeResponse = await fetchImpl(new URL("/internal/v1/executions/runtime", base), {
+  const runtimeResponse = await fetchImpl(new URL(route + "/runtime", base), {
     method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(15_000),
   });
   if (!runtimeResponse.ok) throw new Error(`Cloudflare execution runtime discovery failed (HTTP ${runtimeResponse.status})`);
   const runtime = await readJsonBounded(runtimeResponse, 16 * 1024);
-  if (runtime.providerId !== "cloudflare.do-container" || runtime.version !== "1.0.0" ||
+  if (runtime.providerId !== expectedProviderId || runtime.version !== "1.0.0" ||
       !isDigest(runtime.imageDigest) ||
       typeof runtime.imageRef !== "string" || !runtime.imageRef.endsWith(`@sha256:${runtime.imageDigest}`)) {
     throw new Error("Cloudflare execution host did not report a digest-pinned supported runtime");
@@ -72,7 +76,7 @@ export async function createCloudflareExecutionProvider({
         throw new Error("Cloudflare execution request has no live Work deadline");
       }
       const remainingMs = input.deadlineAt - Date.now();
-      const response = await fetchImpl(new URL("/internal/v1/executions", base), {
+      const response = await fetchImpl(new URL(route, base), {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify(input),

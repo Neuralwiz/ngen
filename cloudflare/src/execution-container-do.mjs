@@ -14,7 +14,7 @@ const REQUEST_KEYS = [
   "maxOutputBytes", "networkPolicy", "credentialsPolicy",
 ];
 
-export class NgenExecutionContainer {
+class NgenContainerExecutionBase {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
@@ -24,10 +24,10 @@ export class NgenExecutionContainer {
     const pathname = new URL(request.url).pathname;
     if (!await isAuthorizedSnapshotRequest(request, this.env)) return json({ error: "unauthorized" }, 401);
     if (request.method === "GET" && pathname === "/runtime") {
-      const imageRef = this.ctx.container?.images?.execution;
+      const imageRef = this.ctx.container?.images?.[this.constructor.imageKey];
       const imageDigest = typeof imageRef === "string" ? imageRef.match(/@sha256:([a-f0-9]{64})$/)?.[1] : null;
       if (!imageDigest) return json({ error: "digest_pinned_image_not_configured" }, 503);
-      return json({ providerId: "cloudflare.do-container", version: "1.0.0", imageRef, imageDigest });
+      return json({ providerId: this.constructor.providerId, version: "1.0.0", imageRef, imageDigest });
     }
     if (request.method !== "POST" || pathname !== "/run") return json({ error: "not_found" }, 404);
     const declared = Number(request.headers.get("content-length"));
@@ -62,7 +62,7 @@ export class NgenExecutionContainer {
       const snapshot = await readCommittedSnapshot(this.env.NGEN_SNAPSHOTS, {
         snapshotRef: payload.snapshotRef, workId: payload.workId, attemptId: payload.attemptId,
       });
-      const image = this.ctx.container?.images?.execution;
+      const image = this.ctx.container?.images?.[this.constructor.imageKey];
       if (!image) throw new Error("Digest-pinned execution image is not configured");
       const result = await executeInFreshContainer({
         container: this.ctx.container,
@@ -84,4 +84,14 @@ export class NgenExecutionContainer {
       return json({ error: "execution_inconclusive", reason: String(error?.message ?? "unknown").slice(0, 2_000) }, 409);
     }
   }
+}
+
+export class NgenExecutionContainer extends NgenContainerExecutionBase {
+  static providerId = "cloudflare.do-container";
+  static imageKey = "execution";
+}
+
+export class NgenVerificationContainer extends NgenContainerExecutionBase {
+  static providerId = "cloudflare.verification-container";
+  static imageKey = "verification";
 }

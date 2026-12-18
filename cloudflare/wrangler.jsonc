@@ -47,6 +47,15 @@
           "dockerfile": "../container/Dockerfile"
         }
       }
+    },
+    {
+      "class_name": "NgenVerificationContainer",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "verification": {
+          "dockerfile": "../container/Dockerfile"
+        }
+      }
     }
   ],
   "durable_objects": {
@@ -54,11 +63,19 @@
       {
         "name": "NGEN_EXECUTION",
         "class_name": "NgenExecutionContainer"
+      },
+      {
+        "name": "NGEN_VERIFICATION",
+        "class_name": "NgenVerificationContainer"
       }
     ]
   },
   "exports": {
     "NgenExecutionContainer": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "NgenVerificationContainer": {
       "type": "durable-object",
       "storage": "sqlite"
     }
