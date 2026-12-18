@@ -4,9 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createR2ArtifactStore } from "../cloudflare/r2-artifact-store-client.mjs";
-import { createEventArtifactStore, createEventStore, sha256 } from "../kernel/store.mjs";
+import { canonicalJson, createEventArtifactStore, createEventStore, sha256 } from "../kernel/store.mjs";
+import { decideAdversarialStop } from "../kernel/adversarial-policy.mjs";
+import { reconstructWorkTimeline } from "../kernel/phantom.mjs";
 import { verifyWorkspaceSnapshot } from "../kernel/workspace-snapshot.mjs";
-import { createExploitReceipt, recordExploitReceipt } from "../kernel/exploit-receipt.mjs";
+import { createExploitReceipt, exploitReceiptToFindingClaim, recordExploitReceipt, recordFindingAdjudication, recordFindingResolution } from "../kernel/exploit-receipt.mjs";
 
 const attemptId = "123e4567-e89b-42d3-a456-426614174000";
 function makeSnapshotProtocolDouble() {
@@ -140,4 +142,85 @@ test("R2 Artifact Store detects corrupted reconstructed blob bytes", async () =>
   const entry = snapshot.manifest.entries[0];
   snapshot.blobs.set(entry.blobRef, Buffer.from("tampered"));
   await assert.rejects(() => store.getArtifact(reference), /snapshot failed reconstruction|does not match|failed digest/i);
+});
+
+
+test("R2 Artifact Store carries the complete claim, adjudication and regression evidence chain", async (t) => {
+  const protocol = makeSnapshotProtocolDouble();
+  const artifactStore = createR2ArtifactStore({
+    workspaceSnapshotStore: protocol, workId: "work-r2-lifecycle", attemptId,
+    deadlineAt: () => Date.now() + 60_000, maxArtifactBytes: 64 * 1024,
+  });
+  const eventStore = await makeEventStore(t);
+  const store = createEventArtifactStore({ eventStore, artifactStore });
+  const refs = {
+    attack: await store.putArtifact(Buffer.from("left,left,right"), { mediaType: "application/vnd.ngen.attack-sequence+json" }),
+    before: await store.putArtifact(Buffer.from("player.x=0"), { mediaType: "text/plain" }),
+    after: await store.putArtifact(Buffer.from("player.x=999"), { mediaType: "text/plain" }),
+    telemetry: await store.putArtifact(Buffer.from("fps=0;physics=stalled"), { mediaType: "text/plain" }),
+  };
+  const receipt = createExploitReceipt(makeArtifactInput(refs));
+  await recordExploitReceipt(receipt, store);
+  const claim = exploitReceiptToFindingClaim(receipt);
+  const verifierReceipt = {
+    schema: "ngen.verifier-adjudication.v1",
+    status: "verified_finding",
+    claimId: claim.claimId,
+    targetDigest: claim.targetDigest,
+    scopeDigest: claim.scopeDigest,
+    verifierRunId: "verify-run-r2",
+    verifierTrustDomain: "verifier-container-domain",
+  };
+  const verifierReceiptDigest = sha256(Buffer.from(canonicalJson(verifierReceipt)));
+  const adjudication = {
+    status: "verified_finding",
+    ...claim,
+    verifierRunId: "verify-run-r2",
+    verifierId: "verifier-r2",
+    verifierTrustDomain: "verifier-container-domain",
+    evidenceDigest: "c".repeat(64),
+  };
+  const verifyAdjudicationReceipt = async () => ({ status: "passed", receiptDigest: verifierReceiptDigest });
+  const decision = await decideAdversarialStop({
+    workId: receipt.workId,
+    experimentId: receipt.experimentId,
+    targetDigest: receipt.targetDigest,
+    scopeDigest: receipt.scopeDigest,
+    round: 1, maxRounds: 5, probesUsed: 1, maxProbes: 10,
+    budgetRemaining: 5, repeatedFailureCount: 0, maxRepeatedFailures: 3,
+    emergencyStop: false, scopeViolation: false, isolationFailure: false,
+    claim, adjudication,
+  }, { verifyAdjudicationReceipt });
+  await recordFindingAdjudication({
+    receipt, adjudication, decision, verifierReceipt, store, verifyAdjudicationReceipt,
+  });
+
+  const regressionReceipt = {
+    schema: "ngen.regression-receipt.v1",
+    status: "PASS",
+    claimId: receipt.claimId,
+    workId: receipt.workId,
+    experimentId: receipt.experimentId,
+    repairedTargetDigest: "f".repeat(64),
+    scopeDigest: receipt.scopeDigest,
+    attackSequenceDigest: receipt.attackSequenceRef.digest,
+    verifierRunId: "regression-run-r2",
+    verifierId: "regression-verifier-r2",
+    verifierTrustDomain: "regression-container-domain",
+    evidenceDigest: "e".repeat(64),
+  };
+  const regressionDigest = sha256(Buffer.from(canonicalJson(regressionReceipt)));
+  await recordFindingResolution({
+    receipt,
+    regressionReceipt,
+    store,
+    verifyRegressionReceipt: async () => ({ status: "passed", receiptDigest: regressionDigest }),
+  });
+
+  const timeline = reconstructWorkTimeline({ events: await store.readEvents(receipt.workId), workId: receipt.workId });
+  assert.equal(timeline.summary.findingClaimCount, 1);
+  assert.equal(timeline.summary.findingAdjudicatedCount, 1);
+  assert.equal(timeline.summary.findingResolutionCount, 1);
+  assert.equal(timeline.summary.unresolvedFindings, 0);
+  assert.ok(protocol.objects.size >= 7);
 });
