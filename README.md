@@ -64,3 +64,15 @@ A separate Worker entrypoint lives under `cloudflare/`. It is intentionally an e
 - Wrangler configuration is isolated in `cloudflare/wrangler.jsonc`; it does not reuse NyaNinja's Durable Object classes, migrations, R2 bucket, browser binding, rate limiters or container images.
 
 Run locally with `npm run cloudflare:dev`. Deploy only after explicit operator approval with `npm run cloudflare:deploy`.
+
+## R2 snapshot staging (implementation in progress)
+
+The Cloudflare Worker has an authenticated internal snapshot-staging API backed by an R2 binding. The Node adapter is `cloudflare/snapshot-store-client.mjs`; the Worker protocol is `cloudflare/src/snapshot-store.mjs`.
+
+- The API stages bounded, canonical workspace manifests and SHA-256-addressed blobs.
+- Blob uploads are verified by digest and length; R2 writes use create-only conditional writes and compare existing bytes on collision.
+- Reservations and committed references are bound to a Work ID and execution-attempt UUID. Retrieval requires the same pair.
+- The API requires the Worker secret `NGEN_SNAPSHOT_INGEST_TOKEN`; set it with `npx wrangler@4 secret put NGEN_SNAPSHOT_INGEST_TOKEN --config cloudflare/wrangler.jsonc`.
+- The Wrangler config declares an isolated bucket named `ngen-snapshots`. The bucket must be created before deployment. No bucket or secret is created by this code change.
+- Expired references are denied, but object garbage collection/retention policy is not yet implemented. Do not treat logical expiry as physical deletion.
+- This is a staging transport component, not yet a Cloudflare execution provider. Untrusted repository execution remains blocked.
