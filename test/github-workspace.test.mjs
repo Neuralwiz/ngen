@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { createGitHubWorkspaceAdapter } from "../kernel/github-workspace.mjs";
 import { createEventStore } from "../kernel/store.mjs";
+import { createWorkspaceSnapshot } from "../kernel/workspace-snapshot.mjs";
 
 const COMMIT = "a".repeat(40);
 const TREE = "b".repeat(40);
@@ -198,6 +199,7 @@ test("records a candidate only after verified completion and exact source/target
   const targetBytes = Buffer.from("export const value = 2;\n");
   await writeFile(path.join(workspace.workspaceRoot, "src/value.mjs"), targetBytes);
   const candidate = await adapter.createCandidateBundle({ workspace });
+  const snapshot = await createWorkspaceSnapshot({ workspaceRoot: workspace.workspaceRoot, allowedPaths: ["src"], protectedPaths: ["test"], readOnlyPaths: ["test"] });
   const store = createEventStore(path.join(root, "journal"));
   const workId = "work-candidate-recording";
   await store.appendEvent({
@@ -205,6 +207,8 @@ test("records a candidate only after verified completion and exact source/target
     payload: {
       allowedPaths: ["src"],
       snapshotReadOnlyPaths: ["test"],
+      protectedPaths: ["test"],
+      snapshotLimits: {},
       sourceProvenance: workspace.sourceProvenance,
     },
   });
@@ -215,11 +219,11 @@ test("records a candidate only after verified completion and exact source/target
       targetDigest: sha256(targetBytes),
       verificationTargetPath: "src/value.mjs",
       verificationTargetSha256: sha256(targetBytes),
-      verificationSnapshotSha256: "e".repeat(64),
+      verificationSnapshotSha256: snapshot.snapshotSha256,
       sourceProvenance: workspace.sourceProvenance,
     },
   });
-  const recorded = await adapter.recordCandidateBundle({ store, workId, candidate });
+  const recorded = await adapter.recordCandidateBundle({ store, workId, candidate, workspace });
   assert.equal(recorded.candidateDigest, candidate.candidateDigest);
   const events = await store.readEvents(workId);
   const event = events.find((item) => item.type === "github.candidate_prepared");
@@ -238,20 +242,21 @@ test("refuses to record a candidate when Work is unverified or candidate content
   const targetBytes = Buffer.from("export const value = 2;\n");
   await writeFile(path.join(workspace.workspaceRoot, "src/value.mjs"), targetBytes);
   const candidate = await adapter.createCandidateBundle({ workspace });
+  const snapshot = await createWorkspaceSnapshot({ workspaceRoot: workspace.workspaceRoot, allowedPaths: ["src"], protectedPaths: ["test"], readOnlyPaths: ["test"] });
   const store = createEventStore(path.join(root, "journal"));
   const workId = "work-unverified-candidate";
   await store.appendEvent({
     workId, type: "work.accepted",
-    payload: { allowedPaths: ["src"], snapshotReadOnlyPaths: ["test"], sourceProvenance: workspace.sourceProvenance },
+    payload: { allowedPaths: ["src"], snapshotReadOnlyPaths: ["test"], protectedPaths: ["test"], snapshotLimits: {}, sourceProvenance: workspace.sourceProvenance },
   });
-  await assert.rejects(() => adapter.recordCandidateBundle({ store, workId, candidate }), /verified Work completion/i);
+  await assert.rejects(() => adapter.recordCandidateBundle({ store, workId, candidate, workspace }), /verified Work completion/i);
 
   await store.appendEvent({
     workId, type: "work.completed",
     payload: {
       status: "verified", targetDigest: sha256(targetBytes),
       verificationTargetPath: "src/value.mjs", verificationTargetSha256: sha256(targetBytes),
-      verificationSnapshotSha256: "e".repeat(64),
+      verificationSnapshotSha256: snapshot.snapshotSha256,
       sourceProvenance: workspace.sourceProvenance,
     },
   });
@@ -259,6 +264,6 @@ test("refuses to record a candidate when Work is unverified or candidate content
   tampered.changes[0].contentBase64 = Buffer.from("tampered bytes").toString("base64");
   const { candidateDigest, ...unsigned } = tampered;
   tampered.candidateDigest = sha256(Buffer.from(canonicalJson(unsigned)));
-  await assert.rejects(() => adapter.recordCandidateBundle({ store, workId, candidate: tampered }), /content digest mismatch/i);
+  await assert.rejects(() => adapter.recordCandidateBundle({ store, workId, candidate: tampered, workspace }), /content digest mismatch/i);
   await adapter.disposeWorkspace(workspace);
 });

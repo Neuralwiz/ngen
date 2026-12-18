@@ -51,6 +51,7 @@ const outcome = await github.withRepositoryWorkspace({
     store,
     workId: work.id,
     candidate,
+    workspace,
   });
   return { mission, candidate, candidateReceipt };
 });
