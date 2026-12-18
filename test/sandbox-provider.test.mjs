@@ -96,6 +96,19 @@ test("malformed provider observations are rejected and cannot become PASS", asyn
   gate.endWork();
 });
 
+test("sandbox provider output exceeding the configured bound is rejected", async (t) => {
+  const gate = await gateFixture(t, {
+    executionProvider: {
+      identity,
+      capabilities,
+      async execute() { return { ...observation, stdout: "x".repeat(64 * 1024 + 1) }; },
+    },
+  });
+  await gate.beginWork({ allowedPaths: ["src"], commandIds: ["test.command"] });
+  await assert.rejects(() => gate.runAllowlisted("test.command"), /invalid execution observation/i);
+  gate.endWork();
+});
+
 test("trusted host execution requires explicit opt-in and a meaningful reason", async (t) => {
   await assert.rejects(() => gateFixture(t, {
     trustedHostExecution: { enabled: true, reason: "test" },
