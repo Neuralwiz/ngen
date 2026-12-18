@@ -150,6 +150,8 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           goal: work.goal,
           attempt: attempts + 1,
           observedFiles: observed,
+          allowedExecutionCommandIds: executionCommandIds,
+          allowedVerificationCommandIds: verificationCommandIds,
           previousVerdict: lastResult?.verdict ?? null,
           lastExecutionResult,
         };
