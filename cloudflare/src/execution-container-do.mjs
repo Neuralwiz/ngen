@@ -156,21 +156,20 @@ class NgenContainerExecutionBase {
       const current = await this.ctx.storage.get(STATE_KEY);
       if (!current) {
         await this.ctx.storage.put(STATE_KEY, {
-          state: "cancelled",
+          state: "cancel_requested",
           workId: payload.workId,
           attemptId: payload.attemptId,
           executionAttempt: payload.executionAttempt,
           cancelReason: payload.reason,
           cancelRequestedAt: Date.now(),
-          cancelledAt: Date.now(),
           cancelledBeforeStart: true,
-          containerDestroyed: true,
+          containerDestroyed: false,
         });
-        return { kind: "cancelled_before_start" };
+        return { kind: "cancel_requested" };
       }
       if (!sameIdentity(current, payload)) return { kind: "identity_mismatch" };
       if (current.state === "completed") return { kind: "already_completed" };
-      if (current.state === "cancelled" && current.containerDestroyed === true) return { kind: "already_cancelled" };
+      if (current.state === "cancelled" && current.containerDestroyed === true) return { kind: "already_cancelled", cancelledBeforeStart: current.cancelledBeforeStart === true };
       if (!["running", "cancel_requested", "cancelled", "inconclusive"].includes(current.state)) return { kind: "invalid_state" };
       await this.ctx.storage.put(STATE_KEY, {
         ...current,
@@ -182,9 +181,9 @@ class NgenContainerExecutionBase {
       return { kind: "cancel_requested" };
     });
 
-    if (reservation.kind === "cancelled_before_start" || reservation.kind === "already_cancelled") {
+    if (reservation.kind === "already_cancelled") {
       return json({
-        status: reservation.kind,
+        status: "already_cancelled",
         workId: payload.workId,
         attemptId: payload.attemptId,
         executionAttempt: payload.executionAttempt,
@@ -223,11 +222,11 @@ class NgenContainerExecutionBase {
         cancelledAt: destroyed ? Date.now() : null,
         cancelError: destroyError,
       });
-      return { state, priorOutcomeUnknown, containerDestroyed: destroyed };
+      return { state, priorOutcomeUnknown, containerDestroyed: destroyed, cancelledBeforeStart: current.cancelledBeforeStart === true };
     });
     if (finalization.state === "cancelled") {
       return json({
-        status: "cancelled",
+        status: finalization.cancelledBeforeStart ? "cancelled_before_start" : "cancelled",
         workId: payload.workId,
         attemptId: payload.attemptId,
         executionAttempt: payload.executionAttempt,
