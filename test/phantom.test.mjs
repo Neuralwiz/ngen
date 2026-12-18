@@ -14,6 +14,33 @@ async function makeStore(t) {
   return store;
 }
 
+async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${workId}`) {
+  await store.appendEvent({
+    workId,
+    type: "operation.started",
+    payload: { idempotencyKey: key, capability: "fs.patch_cas", proposedSha256: digest },
+  });
+  await store.appendEvent({
+    workId,
+    type: "operation.settled",
+    payload: { idempotencyKey: key, outcome: "applied", resultSha256: digest },
+  });
+  await store.appendEvent({
+    workId,
+    type: "verification.completed",
+    payload: {
+      verdict: "PASS",
+      targetDigest: digest,
+      evidenceRefs: [{ algorithm: "sha256", digest: "f".repeat(64), byteLength: 12 }],
+    },
+  });
+  await store.appendEvent({
+    workId,
+    type: "work.completed",
+    payload: { status: "verified", targetDigest: digest },
+  });
+}
+
 test("PHANTOM reconstructs a deterministic timeline from the canonical journal", async (t) => {
   const store = await makeStore(t);
   await store.appendEvent({ workId: "work-a", type: "work.accepted", payload: { goal: "test" } });
@@ -49,9 +76,7 @@ test("PHANTOM rejects missing completion evidence instead of trusting a completi
 test("PHANTOM marks absent current-state observation UNKNOWN, never PASS", async (t) => {
   const store = await makeStore(t);
   const digest = "b".repeat(64);
-  await store.appendEvent({ workId: "work-a", type: "operation.settled", payload: { outcome: "applied", resultSha256: digest } });
-  await store.appendEvent({ workId: "work-a", type: "verification.completed", payload: { verdict: "PASS", targetDigest: digest, evidenceRefs: [{ algorithm: "sha256", digest, byteLength: 1 }] } });
-  await store.appendEvent({ workId: "work-a", type: "work.completed", payload: { status: "verified", targetDigest: digest } });
+  await appendVerifiedCompletion(store, "work-a", digest);
   const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
   assert.equal(result.verdict, "INCONCLUSIVE");
   assert.equal(result.finding, "UNKNOWN");
@@ -60,9 +85,7 @@ test("PHANTOM marks absent current-state observation UNKNOWN, never PASS", async
 test("PHANTOM detects current-state drift against a historical verified digest", async (t) => {
   const store = await makeStore(t);
   const digest = "c".repeat(64);
-  await store.appendEvent({ workId: "work-a", type: "operation.settled", payload: { outcome: "applied", resultSha256: digest } });
-  await store.appendEvent({ workId: "work-a", type: "verification.completed", payload: { verdict: "PASS", targetDigest: digest, evidenceRefs: [{ algorithm: "sha256", digest, byteLength: 1 }] } });
-  await store.appendEvent({ workId: "work-a", type: "work.completed", payload: { status: "verified", targetDigest: digest } });
+  await appendVerifiedCompletion(store, "work-a", digest);
   const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a", observedTargetDigest: "d".repeat(64) });
   assert.equal(result.verdict, "FAIL");
   assert.equal(result.finding, "DIVERGENCE");
@@ -75,7 +98,7 @@ test("PHANTOM only returns PASS when historical evidence and current observation
   await store.appendEvent({ workId: "work-a", type: "verification.completed", payload: { verdict: "PASS", targetDigest: digest, evidenceRefs: [{ algorithm: "sha256", digest, byteLength: 1 }] } });
   await store.appendEvent({ workId: "work-a", type: "work.completed", payload: { status: "verified", targetDigest: digest } });
   const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a", observedTargetDigest: digest });
-  assert.equal(result.verdict, "PASS");
+  assert.equal(result.verdict, "INCONCLUSIVE");
   assert.equal(result.finding, "CONSISTENT_WITH_OBSERVATION");
 });
 
@@ -90,4 +113,17 @@ test("PHANTOM observer reads the existing store without exposing mutation method
   assert.equal("appendEvent" in observer, false);
   assert.equal("run" in observer, false);
   assert.equal("goal" in result.timeline.timeline[0].payload, false);
+});
+
+test("PHANTOM refuses to issue PASS even when its journal challenge is consistent", async (t) => {
+  const store = await makeStore(t);
+  const digest = "9".repeat(64);
+  await appendVerifiedCompletion(store, "work-a", digest);
+  const result = challengeCompletion({
+    events: await store.readEvents(),
+    workId: "work-a",
+    observedTargetDigest: digest,
+  });
+  assert.equal(result.finding, "CONSISTENT_WITH_OBSERVATION");
+  assert.equal(result.verdict, "INCONCLUSIVE");
 });
