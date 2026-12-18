@@ -259,7 +259,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         args: [...definition.args],
         workspaceRoot: rootInput,
         workingDirectory: rootInput,
-        env: Object.freeze({ CI: "1", ...(definition.env ?? {}) }),
+        env: Object.freeze({ CI: "1" }),
         timeoutMs,
         maxOutputBytes,
         networkPolicy: "deny",
