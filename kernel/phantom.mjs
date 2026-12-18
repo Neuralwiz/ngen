@@ -88,7 +88,7 @@ function safePayload(event) {
     "operation.rolled_back": ["idempotencyKey", "restoredSha256"],
     "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
-    "verification.command_observed": ["commandId", "attemptId", "executionAttempt", "commandDefinitionDigest", "workspaceSnapshotRef", "workspaceSnapshotSha256"],
+    "verification.command_observed": ["idempotencyKey", "commandId", "executionMode", "attemptId", "commandDefinitionDigest", "workspaceSnapshotRef", "workspaceSnapshotSha256", "evidenceRefDigest"],
     "work.completed": ["idempotencyKey", "status", "targetDigest", "verificationSnapshotSha256", "verificationTargetPath", "verificationTargetSha256"],
     "github.candidate_prepared": ["candidateDigest", "sourceRef", "baseCommitSha", "treeSha", "sourceDigest", "verificationTargetPath", "verificationTargetSha256", "verificationSnapshotSha256"],
     "red.finding_claimed": ["claimId", "receiptDigest", "claimDigest", "targetDigest", "scopeDigest", "redRunId", "redProducerId", "redTrustDomain"],
@@ -125,7 +125,14 @@ function safePayload(event) {
     const artifactRef = source.artifactRef;
     if (artifactRef && typeof artifactRef === "object" && typeof artifactRef.digest === "string") safe.artifactDigest = artifactRef.digest;
   }
-  if (event.type === "verification.command_observed") addProviderSummary(safe, source, event);
+  if (event.type === "verification.command_observed") {
+    addProviderSummary(safe, source, event);
+    if (Number.isSafeInteger(source.exitCode)) safe.exitCode = source.exitCode;
+    if (typeof source.timedOut === "boolean") safe.timedOut = source.timedOut;
+    if (typeof source.outputTruncated === "boolean") safe.outputTruncated = source.outputTruncated;
+    if (typeof source.spawnError === "string") safe.spawnError = source.spawnError.slice(0, 128);
+    if (source.signal === null || typeof source.signal === "string") safe.signal = source.signal;
+  }
   if (event.type === "verification.completed" || event.type === "work.completed") {
     safe.evidenceRefCount = Array.isArray(source.evidenceRefs) ? source.evidenceRefs.length : 0;
   }
@@ -150,6 +157,120 @@ function safeEvent(event) {
 }
 
 
+
+
+function artifactRefDigestList(refs) {
+  if (!Array.isArray(refs) || refs.length === 0) return null;
+  const digests = [];
+  for (const ref of refs) {
+    if (!ref || ref.algorithm !== "sha256" || !/^[a-f0-9]{64}$/.test(ref.digest ?? "") ||
+        !Number.isSafeInteger(ref.byteLength) || ref.byteLength < 0) return null;
+    digests.push(ref.digest);
+  }
+  return digests;
+}
+
+function analyzeVerificationProvenance(events, {
+  completion,
+  verification,
+  targetObservation,
+  operationKey,
+  targetDigest,
+  requiresSandbox,
+}) {
+  const payload = completion.payload ?? {};
+  const observations = events.filter((event) =>
+    event.type === "verification.command_observed" &&
+    event.payload?.idempotencyKey === operationKey
+  );
+  const commandIds = payload.verificationCommandIds;
+  if (!Array.isArray(commandIds) || commandIds.length === 0 ||
+      !commandIds.every((id) => typeof id === "string" && id.length > 0) ||
+      observations.length !== commandIds.length ||
+      payload.verificationCommandCount !== commandIds.length) {
+    return { valid: false, reason: "Verifier command observations do not match the locked command list." };
+  }
+
+  const completionRefs = artifactRefDigestList(payload.evidenceRefs);
+  const verificationRefs = artifactRefDigestList(verification.payload?.evidenceRefs);
+  if (!completionRefs || !verificationRefs ||
+      canonicalJson(completionRefs) !== canonicalJson(verificationRefs)) {
+    return { valid: false, reason: "Completion and verification receipts do not reference the same evidence artifacts." };
+  }
+
+  const attemptIds = new Set();
+  const executionAttempts = new Set();
+  for (let index = 0; index < observations.length; index += 1) {
+    const event = observations[index];
+    const item = event.payload ?? {};
+    if (item.commandId !== commandIds[index] ||
+        item.idempotencyKey !== operationKey ||
+        item.exitCode !== 0 || item.signal !== null ||
+        item.timedOut !== false || item.spawnError !== null ||
+        item.outputTruncated !== false ||
+        !item.evidenceRef || item.evidenceRef.algorithm !== "sha256" ||
+        !/^[a-f0-9]{64}$/.test(item.evidenceRef.digest ?? "") ||
+        item.evidenceRefDigest !== item.evidenceRef.digest ||
+        !Number.isSafeInteger(item.evidenceRef.byteLength) || item.evidenceRef.byteLength < 0 ||
+        !completionRefs.includes(item.evidenceRef.digest)) {
+      return { valid: false, reason: "A verifier command observation is incomplete or unbound to its evidence artifact." };
+    }
+
+    if (item.executionMode === "sandbox-provider") {
+      const identity = item.providerIdentity;
+      const receipt = item.providerReceipt;
+      if (identity?.id !== "cloudflare.verification-container" ||
+          identity.version !== "1.0.0" ||
+          !/^[a-f0-9]{64}$/.test(identity.runtimeDigest ?? "") ||
+          item.snapshotReadBackVerified !== true ||
+          typeof item.workspaceSnapshotRef !== "string" ||
+          !/^[a-f0-9]{64}$/.test(item.workspaceSnapshotSha256 ?? "") ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.attemptId ?? "") ||
+          !Number.isSafeInteger(item.executionAttempt) || item.executionAttempt < 1 ||
+          !/^[a-f0-9]{64}$/.test(item.commandDefinitionDigest ?? "") ||
+          !providerReceiptIsValid(event)) {
+        return { valid: false, reason: "Sandbox verifier receipt, image identity or read-back snapshot is not valid." };
+      }
+      if (attemptIds.has(item.attemptId) || executionAttempts.has(item.executionAttempt)) {
+        return { valid: false, reason: "Verifier command attempts were reused within one completion." };
+      }
+      attemptIds.add(item.attemptId);
+      executionAttempts.add(item.executionAttempt);
+    } else if (item.executionMode === "trusted-host") {
+      if (requiresSandbox || typeof item.trustedHostReason !== "string" || item.trustedHostReason.trim().length < 12) {
+        return { valid: false, reason: "Trusted-host verification cannot establish an adversarial security completion." };
+      }
+    } else {
+      return { valid: false, reason: "Verification execution mode is unknown or unsupported." };
+    }
+  }
+
+  const last = observations.at(-1).payload;
+  const sandbox = last.executionMode === "sandbox-provider";
+  const expected = {
+    verificationCommandId: last.commandId,
+    verificationExecutionMode: last.executionMode,
+    verificationProviderId: sandbox ? last.providerIdentity.id : null,
+    verificationProviderRuntimeDigest: sandbox ? last.providerIdentity.runtimeDigest : null,
+    verificationReceiptSha256: sandbox ? last.providerReceipt.receiptSha256 : null,
+    verificationCommandDefinitionDigest: last.commandDefinitionDigest ?? null,
+    verificationEvidenceRefDigest: last.evidenceRefDigest,
+    verificationSnapshotRef: last.workspaceSnapshotRef ?? null,
+    verificationSnapshotSha256: last.workspaceSnapshotSha256 ?? null,
+    verificationAttemptId: last.attemptId ?? null,
+    verificationExecutionAttempt: last.executionAttempt ?? null,
+    verificationTrustedHostReason: last.trustedHostReason ?? null,
+    verificationTargetPath: targetObservation.payload?.path,
+    verificationTargetSha256: targetDigest,
+  };
+  for (const [key, value] of Object.entries(expected)) {
+    if (payload[key] !== value) return { valid: false, reason: `Completion field ${key} does not match the final verifier observation.` };
+  }
+  if (requiresSandbox && !sandbox) {
+    return { valid: false, reason: "Adversarial Work requires an isolated independent-verifier container." };
+  }
+  return { valid: true };
+}
 
 function analyzeStopLifecycle(events) {
   const requests = events.filter((event) => event.type === "adversarial.stop_requested");
