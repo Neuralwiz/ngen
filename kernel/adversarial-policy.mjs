@@ -249,3 +249,30 @@ export function assertAdversarialExperimentMayContinue(decision) {
   }
   return true;
 }
+
+
+/**
+ * Enforce a terminal policy decision through the existing execution gate.
+ * The gate stops accepting operations before it calls the provider's idempotent
+ * cancellation endpoint. A failed teardown remains INCONCLUSIVE.
+ */
+export async function enforceAdversarialStopDecision(decision, gate) {
+  assertAdversarialStopDecision(decision);
+  if (!decision.stopExperiment && !decision.stopWork) {
+    return Object.freeze({ status: "continue", stopApplied: false, processStopped: false, decisionDigest: decision.decisionDigest });
+  }
+  if (!gate || typeof gate.cancelActiveAttempt !== "function") {
+    throw new Error("Adversarial stop cannot be enforced: execution gate cancellation is unavailable");
+  }
+  const cancellation = await gate.cancelActiveAttempt({ reason: decision.reason });
+  const processStopped = cancellation?.containerDestroyed === true;
+  const outcomeUnknown = cancellation?.status === "stopped_outcome_unknown";
+  return Object.freeze({
+    status: !processStopped ? "inconclusive" : outcomeUnknown ? "stopped_outcome_unknown" : "stopped",
+    stopApplied: cancellation?.workStopped === true,
+    processStopped,
+    outcomeUnknown,
+    decisionDigest: decision.decisionDigest,
+    cancellation,
+  });
+}
