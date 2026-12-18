@@ -102,6 +102,7 @@ test("rejects truncated trees, symlinks, submodules, traversal paths and sensiti
     { name: "submodule", fake: fixture([{ path: "vendor/lib", mode: "160000", type: "commit", sha: "d".repeat(40) }]), pattern: /submodules are not materialized/i },
     { name: "traversal", fake: fixture([{ path: "../outside", mode: "100644", type: "blob", sha: "d".repeat(40), size: 1 }]), pattern: /path traversal/i },
     { name: "secret", fake: fixture([{ path: ".env", mode: "100644", type: "blob", sha: "d".repeat(40), size: 1 }]), pattern: /sensitive path/i },
+    { name: "git metadata", fake: fixture([{ path: ".git/config", mode: "100644", type: "blob", sha: "d".repeat(40), size: 1 }]), pattern: /sensitive path/i },
   ];
   for (const item of cases) {
     const adapter = createGitHubWorkspaceAdapter({ token: TOKEN, fetchImpl: item.fake.fetchImpl });
@@ -144,4 +145,33 @@ test("enforces file and total-byte limits before blob materialization", async (t
   await assert.rejects(() => adapter.loadRepository({
     owner: "acme", repo: "demo", ref: "main", workspaceParent: root,
   }), /file limit/i);
+});
+
+
+test("withRepositoryWorkspace always disposes its temporary workspace", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-github-with-workspace-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fake = fixture();
+  const adapter = createGitHubWorkspaceAdapter({ token: TOKEN, fetchImpl: fake.fetchImpl });
+  let materializedRoot;
+  await assert.rejects(() => adapter.withRepositoryWorkspace({
+    owner: "acme", repo: "demo", ref: "main", workspaceParent: root,
+  }, async (workspace) => {
+    materializedRoot = workspace.workspaceRoot;
+    throw new Error("mission callback failed");
+  }), /mission callback failed/i);
+  await assert.rejects(() => readFile(path.join(materializedRoot, "src/value.mjs")), { code: "ENOENT" });
+});
+
+test("includePaths materializes only the explicitly selected repository areas", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-github-include-paths-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fake = fixture();
+  const adapter = createGitHubWorkspaceAdapter({ token: TOKEN, fetchImpl: fake.fetchImpl });
+  const workspace = await adapter.loadRepository({
+    owner: "acme", repo: "demo", ref: "main", includePaths: ["src/value.mjs"], workspaceParent: root,
+  });
+  assert.deepEqual(workspace.files.map((file) => file.path), ["src/value.mjs"]);
+  assert.equal(workspace.fileCount, 1);
+  await adapter.disposeWorkspace(workspace);
 });
