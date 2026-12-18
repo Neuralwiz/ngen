@@ -307,3 +307,112 @@ test("PHANTOM requires every finding regression receipt to bind the final candid
   assert.equal(result.verdict, "FAIL");
   assert.equal(result.finding, "FINDING_EVIDENCE_DIVERGENCE");
 });
+
+
+async function appendStopRequest(store, workId, decisionDigest, action, claimId = null) {
+  await store.appendEvent({
+    workId,
+    type: "adversarial.stop_requested",
+    payload: {
+      decisionDigest,
+      action,
+      claimId,
+      targetDigest: "1".repeat(64),
+      scopeDigest: "2".repeat(64),
+      reason: "independent proof stop",
+    },
+  });
+}
+async function appendStopEnforced(store, workId, decisionDigest, {
+  status = "stopped",
+  cancellationStatus = "cancelled",
+  containerDestroyed = true,
+  outcomeUnknown = false,
+} = {}) {
+  await store.appendEvent({
+    workId,
+    type: "adversarial.stop_enforced",
+    payload: { decisionDigest, status, cancellationStatus, containerDestroyed, outcomeUnknown },
+  });
+}
+async function appendResumeAuthorized(store, workId, decisionDigest, claimId, adjudicationReceiptDigest) {
+  await store.appendEvent({
+    workId,
+    type: "adversarial.resume_authorized",
+    payload: { decisionDigest, claimId, adjudicationReceiptDigest },
+  });
+}
+
+test("PHANTOM refuses completion when a stop request has no enforcement receipt", async (t) => {
+  const store = await makeStore(t);
+  const target = "3".repeat(64);
+  await appendStopRequest(store, "work-a", "4".repeat(64), "stop_experiment_budget_exhausted");
+  await appendVerifiedCompletion(store, "work-a", target);
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(result.finding, "UNENFORCED_STOP_REQUEST");
+});
+
+test("PHANTOM fails completion when container teardown was not confirmed", async (t) => {
+  const store = await makeStore(t);
+  const target = "5".repeat(64), decision = "6".repeat(64);
+  await appendStopRequest(store, "work-a", decision, "stop_work_scope_violation");
+  await appendStopEnforced(store, "work-a", decision, {
+    status: "inconclusive", cancellationStatus: "cancellation_unconfirmed", containerDestroyed: false,
+  });
+  await appendVerifiedCompletion(store, "work-a", target);
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(result.finding, "STOP_ENFORCEMENT_UNCONFIRMED");
+});
+
+test("PHANTOM accepts a Red resume only after teardown and bound false-positive adjudication", async (t) => {
+  const store = await makeStore(t);
+  const target = "7".repeat(64), scope = "8".repeat(64);
+  const pauseDecision = "9".repeat(64), resumeDecision = "a".repeat(64), verifierReceipt = "b".repeat(64);
+  await appendFindingClaim(store, "work-a", target, scope);
+  await appendStopRequest(store, "work-a", pauseDecision, "pause_for_independent_verification", "claim-1");
+  await appendStopEnforced(store, "work-a", pauseDecision, {
+    status: "paused_for_independent_verification",
+    cancellationStatus: "stopped_outcome_unknown",
+    containerDestroyed: true,
+    outcomeUnknown: true,
+  });
+  await appendFindingAdjudication(store, "work-a", target, scope, "false_positive");
+  await appendResumeAuthorized(store, "work-a", resumeDecision, "claim-1", "b".repeat(64));
+  await appendVerifiedCompletion(store, "work-a", target);
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(result.finding, "CONSISTENT_AT_COMPLETION");
+});
+
+test("PHANTOM rejects a verifier resume without a matching independent adjudication", async (t) => {
+  const store = await makeStore(t);
+  const target = "c".repeat(64), scope = "d".repeat(64);
+  const pauseDecision = "e".repeat(64), resumeDecision = "f".repeat(64);
+  await appendFindingClaim(store, "work-a", target, scope);
+  await appendStopRequest(store, "work-a", pauseDecision, "pause_for_independent_verification", "claim-1");
+  await appendStopEnforced(store, "work-a", pauseDecision, { status: "paused_for_independent_verification" });
+  await appendResumeAuthorized(store, "work-a", resumeDecision, "claim-1", "1".repeat(64));
+  await appendVerifiedCompletion(store, "work-a", target);
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(result.finding, "STOP_EVIDENCE_DIVERGENCE");
+});
+
+test("PHANTOM accepts a verified finding only after terminal stop and final-candidate regression", async (t) => {
+  const store = await makeStore(t);
+  const target = "2".repeat(64), scope = "3".repeat(64), repaired = "4".repeat(64);
+  const pauseDecision = "5".repeat(64), terminalDecision = "6".repeat(64);
+  await appendFindingClaim(store, "work-a", target, scope);
+  await appendStopRequest(store, "work-a", pauseDecision, "pause_for_independent_verification", "claim-1");
+  await appendStopEnforced(store, "work-a", pauseDecision, { status: "paused_for_independent_verification" });
+  await appendFindingAdjudication(store, "work-a", target, scope, "verified_finding");
+  await appendStopRequest(store, "work-a", terminalDecision, "stop_experiment_verified_finding", "claim-1");
+  await appendStopEnforced(store, "work-a", terminalDecision, { status: "stopped" });
+  await appendFindingResolution(store, "work-a", repaired);
+  await appendVerifiedCompletion(store, "work-a", repaired);
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(result.finding, "CONSISTENT_AT_COMPLETION");
+});
