@@ -182,7 +182,7 @@ async function sendMessage(value) {
   const upstream=addEvent('Connecting to xAI','Waiting for the model stream.','active');
   setBusy(true); controller=new AbortController();
   try {
-    const response=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},body:JSON.stringify({messages}),signal:controller.signal});
+    const response=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},body:JSON.stringify({messages:messages.slice(-24)}),signal:controller.signal});
     if (response.status===401) { sessionStorage.removeItem('ngen.operator.token'); authToken=''; showAuth(); throw new Error('Operator token was rejected. Enter a valid NGEN operator token.'); }
     if (!response.ok) {
       const problem=await response.json().catch(()=>({}));
