@@ -43,7 +43,7 @@ test("PHANTOM detects tampering in the source journal before projecting", async 
 
 test("PHANTOM marks legacy completion without operation identity as UNKNOWN", async (t) => {
   const store = await makeStore(t);
-  await store.appendEvent({ workId: "work-a", type: "work.completed", payload: { status: "verified", targetDigest: "a".repeat(64), evidenceRefs: [] } });
+  await appendVerifiedCompletion(store, "work-a", "a".repeat(64), null);
   const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a", observedTargetDigest: "a".repeat(64) });
   assert.equal(result.verdict, "INCONCLUSIVE");
   assert.equal(result.finding, "UNKNOWN");
@@ -144,32 +144,7 @@ test("PHANTOM rejects completion backed by a non-PASS verifier receipt", async (
 test("PHANTOM requires a post-verification target observation before completion is consistent", async (t) => {
   const store = await makeStore(t);
   const digest = "7".repeat(64);
-  const key = "attempt-without-observation";
-  await store.appendEvent({
-    workId: "work-a",
-    type: "operation.started",
-    payload: { idempotencyKey: key, proposedSha256: digest },
-  });
-  await store.appendEvent({
-    workId: "work-a",
-    type: "operation.settled",
-    payload: { idempotencyKey: key, outcome: "applied", resultSha256: digest },
-  });
-  await store.appendEvent({
-    workId: "work-a",
-    type: "verification.completed",
-    payload: {
-      idempotencyKey: key,
-      verdict: "PASS",
-      targetDigest: digest,
-      evidenceRefs: [{ algorithm: "sha256", digest: "f".repeat(64), byteLength: 12 }],
-    },
-  });
-  await store.appendEvent({
-    workId: "work-a",
-    type: "work.completed",
-    payload: { idempotencyKey: key, status: "verified", targetDigest: digest },
-  });
+  await appendVerifiedCompletion(store, "work-a", digest, "attempt-without-observation", "PASS", false);
   const result = challengeCompletion({
     events: await store.readEvents(),
     workId: "work-a",
