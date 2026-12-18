@@ -78,6 +78,32 @@ function analyzeStopLifecycle(events) {
   const resumes = events.filter((event) => event.type === "adversarial.resume_authorized");
   const adjudications = events.filter((event) => event.type === "red.finding_adjudicated");
   const byDecision = new Map();
+  for (const candidate of unknownOutcomeCandidates) {
+    const claimId = candidate.request.payload?.claimId;
+    if (candidate.request.payload?.action === "pause_for_independent_verification" && validId(claimId)) {
+      const requestIndex = events.indexOf(candidate.request);
+      const resumed = resumes.some((event) => {
+        if (event.payload?.claimId !== claimId || events.indexOf(event) <= requestIndex) return false;
+        return adjudications.some((adjudication) =>
+          adjudication.payload?.claimId === claimId &&
+          adjudication.payload?.verifierReceiptDigest === event.payload?.adjudicationReceiptDigest &&
+          ["not_reproduced", "false_positive"].includes(adjudication.payload?.status) &&
+          events.indexOf(adjudication) < events.indexOf(event)
+        );
+      });
+      const terminalStop = requests.find((event) =>
+        event.payload?.claimId === claimId && events.indexOf(event) > requestIndex &&
+        typeof event.payload?.action === "string" && event.payload.action.startsWith("stop_experiment_")
+      );
+      const resolvedAfterStop = terminalStop && events.some((event) =>
+        event.type === "red.finding_resolved" && event.payload?.claimId === claimId &&
+        events.indexOf(event) > events.indexOf(terminalStop)
+      );
+      if (resumed || resolvedAfterStop) continue;
+    }
+    unknownOutcomes += 1;
+  }
+
   for (const event of enforcements) {
     const digest = event.payload?.decisionDigest;
     if (typeof digest === "string") byDecision.set(digest, [...(byDecision.get(digest) ?? []), event]);
@@ -88,6 +114,7 @@ function analyzeStopLifecycle(events) {
   let unconfirmed = 0;
   let unknownOutcomes = 0;
   let unresolvedPauses = 0;
+  const unknownOutcomeCandidates = [];
   const validDigest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
   const validId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 
@@ -112,7 +139,9 @@ function analyzeStopLifecycle(events) {
         anomalies += 1;
       } else {
         if (!result.containerDestroyed || result.status === "inconclusive") unconfirmed += 1;
-        if (result.outcomeUnknown || result.status === "stopped_outcome_unknown") unknownOutcomes += 1;
+        if (result.outcomeUnknown || result.status === "stopped_outcome_unknown") {
+          unknownOutcomeCandidates.push({ request, result });
+        }
       }
     }
 
@@ -153,6 +182,11 @@ function analyzeStopLifecycle(events) {
     if (!validDigest(digest) || matches.length !== 1) anomalies += 1;
   }
   for (const resume of resumes) {
+    const priorPause = requests.find((event) =>
+      event.payload?.action === "pause_for_independent_verification" &&
+      event.payload?.claimId === resume.payload?.claimId &&
+      events.indexOf(event) < events.indexOf(resume)
+    );
     const matchingAdjudication = adjudications.find((event) =>
       event.payload?.claimId === resume.payload?.claimId &&
       event.payload?.verifierReceiptDigest === resume.payload?.adjudicationReceiptDigest &&
@@ -162,7 +196,7 @@ function analyzeStopLifecycle(events) {
     if (!validDigest(resume.payload?.decisionDigest) ||
         !validId(resume.payload?.claimId) ||
         !validDigest(resume.payload?.adjudicationReceiptDigest) ||
-        !matchingAdjudication) anomalies += 1;
+        !priorPause || !matchingAdjudication) anomalies += 1;
   }
 
   return Object.freeze({
