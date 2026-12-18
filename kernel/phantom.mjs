@@ -1,4 +1,5 @@
 import { canonicalJson, sha256 } from "./store.mjs";
+import { assertAdversarialStopDecision } from "./adversarial-policy.mjs";
 
 export const PHANTOM_PROJECTION_VERSION = "phantom.timeline.v1";
 const VERDICTS = new Set(["PASS", "FAIL", "INCONCLUSIVE"]);
@@ -94,7 +95,19 @@ function analyzeStopLifecycle(events) {
 
   for (const request of requests) {
     const payload = request.payload ?? {};
-    if (!validDigest(payload.decisionDigest) || typeof payload.action !== "string" ||
+    let decisionValid = false;
+    try {
+      assertAdversarialStopDecision(payload.decision);
+      decisionValid = payload.decision.decisionDigest === payload.decisionDigest &&
+        payload.decision.action === payload.action &&
+        payload.decision.workId === request.workId &&
+        payload.decision.claimId === payload.claimId &&
+        payload.decision.targetDigest === payload.targetDigest &&
+        payload.decision.scopeDigest === payload.scopeDigest &&
+        payload.decision.reason === payload.reason;
+    } catch { decisionValid = false; }
+    if (!validDigest(payload.decisionDigest) || !decisionValid ||
+        typeof payload.action !== "string" ||
         !validDigest(payload.targetDigest) || !validDigest(payload.scopeDigest) ||
         (payload.action === "pause_for_independent_verification" && !validId(payload.claimId))) {
       anomalies += 1;
@@ -208,10 +221,19 @@ function analyzeStopLifecycle(events) {
       ["not_reproduced", "false_positive"].includes(event.payload?.status) &&
       events.indexOf(event) < events.indexOf(resume)
     );
+    let resumeDecisionValid = false;
+    try {
+      assertAdversarialStopDecision(resume.payload?.decision);
+      resumeDecisionValid = resume.payload.decision.decisionDigest === resume.payload.decisionDigest &&
+        resume.payload.decision.action === "continue_with_new_probe" &&
+        resume.payload.decision.workId === resume.workId &&
+        resume.payload.decision.claimId === resume.payload.claimId &&
+        resume.payload.decision.adjudicationReceiptDigest === resume.payload.adjudicationReceiptDigest;
+    } catch { resumeDecisionValid = false; }
     if (!validDigest(resume.payload?.decisionDigest) ||
         !validId(resume.payload?.claimId) ||
         !validDigest(resume.payload?.adjudicationReceiptDigest) ||
-        !priorPause || !matchingAdjudication) anomalies += 1;
+        !resumeDecisionValid || !priorPause || !matchingAdjudication) anomalies += 1;
   }
 
   return Object.freeze({
