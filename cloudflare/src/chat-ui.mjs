@@ -17,7 +17,7 @@ export const CHAT_HTML = `<!doctype html>
     <button class="nav-item active"><span class="nav-icon">◈</span> Chat <kbd>⌘ 1</kbd></button>
     <button class="nav-item" id="activity-nav"><span class="nav-icon">⌁</span> Live activity <span class="nav-count" id="activity-count">0</span></button>
     <div class="side-label recent-label">RECENT WORK</div>
-    <div class="recent-empty" id="recent-empty">Your work will appear here.</div>
+    <div class="recent-empty" id="recent-empty">No Work created yet.</div>
     <div class="sidebar-bottom">
       <div class="runtime-pill"><span class="pulse" id="runtime-pulse"></span><span id="runtime-label">Checking runtime</span></div>
       <button class="profile-button" id="settings-button"><span class="avatar">N</span><span><b>Operator</b><small>Local session</small></span><span class="more">···</span></button>
@@ -64,8 +64,8 @@ export const CHAT_HTML = `<!doctype html>
 
   <aside class="activity-panel" id="activity-panel">
     <div class="activity-header"><div><div class="panel-eyebrow">OBSERVABILITY</div><h2>Live activity</h2></div><span class="live-badge"><i></i> LIVE</span></div>
-    <div class="work-card"><div class="work-card-top"><span class="work-symbol">◈</span><span class="work-state" id="work-state">IDLE</span></div><b id="work-title">No active work</b><p id="work-description">Start a conversation to see the model and runtime activity here.</p></div>
-    <div class="timeline-heading"><span>SESSION TRACE</span><span id="event-total">0 events</span></div>
+    <div class="work-card"><div class="work-card-top"><span class="work-symbol">◈</span><span class="work-state" id="work-state">IDLE</span></div><b id="work-title">No active work</b><p id="work-description">Chat requests are not Work objects. Runtime integration is still pending.</p></div>
+    <div class="timeline-heading"><span>REQUEST TRACE</span><span id="event-total">0 events</span></div>
     <div class="timeline" id="timeline"><div class="timeline-empty">Waiting for your first message.</div></div>
     <div class="proof-card"><div class="proof-card-head"><span>PROOF STATUS</span><span class="proof-neutral" id="proof-state">NOT STARTED</span></div><div class="proof-row"><span>Model response</span><b id="proof-model">—</b></div><div class="proof-row"><span>Runtime execution</span><b class="muted" id="proof-runtime">Not connected</b></div><div class="proof-row"><span>Independent verifier</span><b class="muted">Not started</b></div><div class="proof-row"><span>Evidence receipt</span><b class="muted">None</b></div></div>
     <div class="panel-foot"><span class="shield">⛨</span><span>Claims are not proof.<br><b>Receipts decide what is real.</b></span></div>
@@ -123,9 +123,6 @@ function addEvent(title, detail, state='done') {
   node.innerHTML = '<span class="event-dot"></span><div><b>' + safe(title) + '</b><small>' + safe(detail) + '</small><time>' + time() + '</time></div>';
   $('timeline').append(node);
   $('timeline').scrollTop = $('timeline').scrollHeight;
-  $('work-state').textContent = state === 'active' ? 'RUNNING' : 'UPDATED';
-  $('work-title').textContent = title;
-  $('work-description').textContent = detail;
   return node;
 }
 function setActiveEvent(node, state, detail) {
@@ -161,7 +158,11 @@ async function checkStatus() {
     $('runtime-label').textContent='Edge online';
     $('runtime-pulse').classList.add('ready');
     $('proof-model').textContent=status.xaiConfigured?'Connected':'Not configured';
-    $('proof-runtime').textContent='Not connected';
+    $('proof-runtime').textContent=status.runtime?.workKernelConnected
+      ? 'Work runtime connected'
+      : status.runtime?.executionProviderConfigured
+        ? 'Provider ready · Work bridge missing'
+        : 'Not connected';
     if (!status.operatorConfigured) {
       $('connection-label').textContent='Operator auth missing';
       $('runtime-label').textContent='Setup required';
@@ -178,8 +179,11 @@ async function sendMessage(value) {
   $('composer').value=''; $('composer').style.height='auto';
   const responseNode=addMessage('assistant','');
   responseNode.textContent='';
-  const trace=addEvent('Request accepted','Preparing a bounded conversation for the xAI model.','done');
-  const upstream=addEvent('Connecting to xAI','Waiting for the model stream.','active');
+  addEvent('Request accepted','The Worker accepted this authenticated chat request.','done');
+  const upstream=addEvent('Connecting to xAI','Waiting for upstream response headers.','active');
+  $('work-state').textContent='CHAT';
+  $('work-title').textContent='Model conversation';
+  $('work-description').textContent='Chat response in progress. No NGEN Work has been accepted or executed.';
   setBusy(true); controller=new AbortController();
   try {
     const response=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},body:JSON.stringify({messages:messages.slice(-24)}),signal:controller.signal});
@@ -200,6 +204,10 @@ async function sendMessage(value) {
           if(!line.startsWith('data:')) continue;
           const data=line.slice(5).trim(); if(!data || data==='[DONE]') continue;
           let packet; try{packet=JSON.parse(data)}catch{continue}
+          if(packet.type==='ngen.activity') {
+            addEvent(packet.title || 'Runtime activity',packet.detail || 'Worker activity event.',packet.state || 'done');
+            continue;
+          }
           const delta=packet.choices?.[0]?.delta?.content;
           if(typeof delta==='string' && delta) { full+=delta; responseNode.textContent=full; scrollBottom(); }
         }
@@ -211,7 +219,9 @@ async function sendMessage(value) {
     setActiveEvent(streamEvent,'done','Response stream completed.');
     addEvent('Response complete','The model answered. No runtime execution or independent verification was triggered.','done');
     $('proof-state').textContent='MODEL ONLY';
-    $('work-state').textContent='COMPLETE';
+    $('work-state').textContent='CHAT DONE';
+    $('work-title').textContent='Chat response complete';
+    $('work-description').textContent='The model responded. No Work object, execution or independent verification was created.';
   } catch(error) {
     if(error.name==='AbortError') {
       responseNode.textContent += responseNode.textContent ? '\n\n[Response stopped.]' : 'Response stopped.';
@@ -219,6 +229,9 @@ async function sendMessage(value) {
     } else {
       responseNode.textContent=responseNode.textContent || 'I could not complete the request: '+error.message;
       addEvent('Request failed',error.message,'done');
+      $('work-state').textContent='CHAT FAILED';
+      $('work-title').textContent='Chat request failed';
+      $('work-description').textContent=error.message;
     }
   } finally {
     setBusy(false); controller=null; $('composer').disabled=false; $('composer').focus(); scrollBottom();
