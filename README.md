@@ -8,7 +8,7 @@ The first executable component is the minimal Bootstrap Core under `kernel/`. It
 
 `INTAKE → OBSERVE → DECIDE → GATE_EXECUTE → VERIFY → COMMIT_OR_ROLLBACK`
 
-Command execution is fail-closed by default: a sandbox provider is required, or an operator must explicitly enable trusted-host execution for a synthetic fixture with a documented reason. The current demo uses the latter; it is not a sandbox and must not run untrusted repositories.
+Command execution is fail-closed by default: a sandbox provider is required, or an operator must explicitly enable trusted-host execution for a synthetic fixture with a documented reason. The current demo uses the latter; it is not a sandbox and must not run untrusted repositories. The provider interface and its required capabilities are defined in [`kernel/sandbox-provider.mjs`](kernel/sandbox-provider.mjs). Verification receipts record whether a command ran through the provider or the explicit trusted-host fixture path.
 
 It supports:
 - structured planner decisions rather than free-form execution instructions;
