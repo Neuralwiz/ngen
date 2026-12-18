@@ -380,6 +380,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             workId: work.id,
             commandIds: verificationCommandIds,
             targetDigest: applied.sha256,
+            idempotencyKey,
           });
         } catch (error) {
           lastResult = {
@@ -420,6 +421,15 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
               evidenceRefs: lastResult.evidenceRefs,
               executionProvenanceDigest: executionProvenance.digest,
               sourceProvenance: work.sourceProvenance ?? null,
+              verificationCommandIds,
+              verificationCommandCount: lastResult.observations?.length ?? 0,
+              verificationCommandId: lastResult.observations?.at(-1)?.commandId ?? null,
+              verificationExecutionMode: lastResult.observations?.at(-1)?.executionMode ?? "unknown",
+              verificationProviderId: lastResult.observations?.at(-1)?.providerIdentity?.id ?? null,
+              verificationProviderRuntimeDigest: lastResult.observations?.at(-1)?.providerIdentity?.runtimeDigest ?? null,
+              verificationReceiptSha256: lastResult.observations?.at(-1)?.providerReceipt?.receiptSha256 ?? null,
+              verificationCommandDefinitionDigest: lastResult.observations?.at(-1)?.commandDefinitionDigest ?? null,
+              verificationEvidenceRefDigest: lastResult.observations?.at(-1)?.evidenceRef?.digest ?? null,
               verificationSnapshotRef: lastResult.observations?.at(-1)?.workspaceSnapshotRef ?? null,
               verificationSnapshotSha256: lastResult.observations?.at(-1)?.workspaceSnapshotSha256 ?? null,
               verificationAttemptId: lastResult.observations?.at(-1)?.attemptId ?? null,
