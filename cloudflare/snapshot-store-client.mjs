@@ -87,6 +87,8 @@ export function createR2WorkspaceSnapshotStore({
           headers: {
             "content-type": "application/octet-stream",
             "x-ngen-byte-length": String(bytes.byteLength),
+            "x-ngen-work-id": workId,
+            "x-ngen-attempt-id": attemptId,
           },
           body: bytes,
         });
@@ -94,6 +96,10 @@ export function createR2WorkspaceSnapshotStore({
 
       const committed = await request(`/internal/v1/snapshots/${reservation.snapshotRef}/commit`, {
         method: "POST",
+        headers: {
+          "x-ngen-work-id": workId,
+          "x-ngen-attempt-id": attemptId,
+        },
       });
       if (committed?.committed !== true || committed.snapshotRef !== reservation.snapshotRef ||
           committed.snapshotSha256 !== snapshot.snapshotSha256) {
