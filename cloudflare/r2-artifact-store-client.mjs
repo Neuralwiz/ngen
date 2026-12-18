@@ -46,8 +46,8 @@ export function createR2ArtifactStore({
       typeof tempRoot !== "string" || !tempRoot) {
     throw new TypeError("R2 Artifact Store limits are invalid");
   }
-  const context = { workId, attemptId, deadlineAt };
-  assertContext(context);
+  const initialDeadline = typeof deadlineAt === "function" ? deadlineAt() : deadlineAt;
+  assertContext({ workId, attemptId, deadlineAt: initialDeadline });
   const limits = {
     maxEntries: 1,
     maxFileBytes: maxArtifactBytes,
