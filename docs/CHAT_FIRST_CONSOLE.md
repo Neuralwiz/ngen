@@ -19,9 +19,11 @@ Do not reuse NyaNinja's operator token. NGEN remains a separate Worker and trust
 
 ## Current capability boundary
 
-This milestone provides the visual console, operator authentication, bounded xAI request validation, server-side model proxy and token streaming. It does **not** yet connect the chat to the NGEN Node kernel, Work scheduler, GitHub adapter, execution Containers, R2 journal or independent verifier. The UI states this explicitly; model prose is not treated as an action receipt.
+This milestone provides the visual console, operator authentication, bounded xAI request validation, server-side model proxy and token streaming. The Worker now emits server-originated activity frames inside the same SSE stream, and the UI distinguishes a model response from a real Work lifecycle. The kernel also has a bounded xAI decision adapter (`kernel/xai-decision-adapter.mjs`) implementing the `decide` callback expected by `createBootstrapLoop`; it returns only `PLAN_UPDATE`, `ASK_OWNER`, or allowlisted `PROPOSE_OP` decisions. The trusted Gate still authorizes every operation.
 
-Next integration must connect typed chat intents to the single canonical NGEN Work/gate/event-journal path. Each operation should stream its real lifecycle events from that runtime, and only the independent verifier may mark a result PASS. No client-supplied tool call or shell command is executed by this chat endpoint.
+The Worker does **not** yet invoke that Node adapter or connect chat to the Node Work scheduler, Event Journal, GitHub workspace adapter, execution Containers, R2 artifact store or independent verifier. The adapter is a tested kernel component, not a deployed runtime service. Model prose and SSE activity frames are not action receipts or proof.
+
+Next integration must host the Node Work runtime behind an authenticated, typed internal protocol and connect chat proposals to the single canonical NGEN Work/Gate/Event Journal path. The Worker must stream the runtime's actual hash-chained Work events (not client-generated progress), and only the independent verifier may mark a result PASS. Do not duplicate the kernel journal in a second chat-specific store. No client-supplied tool call or shell command is executed by this chat endpoint.
 
 ## Security notes
 
@@ -30,3 +32,10 @@ Next integration must connect typed chat intents to the single canonical NGEN Wo
 - Request bodies and message counts are bounded; only user/assistant text roles are accepted.
 - The xAI response body is streamed through without buffering; the browser renders content chunks as they arrive.
 - No arbitrary tool execution, target probing, repository writes or deployment is enabled by this chat-only endpoint.
+
+
+## xAI Work decision adapter
+
+`kernel/xai-decision-adapter.mjs` provides `createXaiDecisionAdapter({ apiKey, model, fetchImpl, timeoutMs })`, whose returned function matches the `decide` callback consumed by `createBootstrapLoop`. It sends bounded state/evidence context to the xAI Chat Completions API in JSON mode, rejects malformed or oversized responses, and permits only the Work loop's three decision types. Proposed operations are still constrained by `allowedCapabilities`; the existing Gate validates exact paths, compare-and-swap digests, and locked command IDs before any effect.
+
+The adapter is not yet wired into a deployed Node Work host. Do not expose its key to the browser. The Node host must receive `XAI_API_KEY` through its own secret injection mechanism, and the Worker must not assume its secret is automatically available inside a Container.
