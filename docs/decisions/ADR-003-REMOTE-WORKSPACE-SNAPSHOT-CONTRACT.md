@@ -1,6 +1,6 @@
 # ADR-003: Remote workspace snapshot and execution handoff
 
-**Status:** Contract implemented as a local prototype; remote transfer and provider integration are not implemented.  
+**Status:** Local snapshotter and provider-reference handoff implemented as prototypes; remote transfer and Cloudflare adapter are not implemented.  
 **Date:** 2026-12-18  
 **Depends on:** ADR-001 (Engineering Runtime boundaries), ADR-002 (Cloudflare execution-host target).  
 **Does not authorize:** remote code execution, Cloudflare resource creation, paid-plan changes, deployment, merge or production traffic.
@@ -115,15 +115,19 @@ The verifier cannot mutate the source snapshot, access candidate sandbox state, 
 
 ## Migration from the current provider interface
 
-Before a remote provider is implemented:
+The first local implementation now covers part of this sequence:
 
-1. Add a snapshotter and deterministic manifest test vectors.
-2. Add bounded blob staging and digest verification.
-3. Replace host-path fields in the provider contract with the opaque snapshot request.
-4. Add a fake remote adapter that proves no host path or environment secret crosses the boundary.
-5. Bind command IDs to immutable command definitions and receipts.
-6. Add failure tests for traversal, symlinks, mutation during snapshot, digest mismatch, missing blobs, oversized manifests, duplicate paths, timeout and ambiguous teardown.
-7. Only then implement the Cloudflare Worker/DO adapter behind the provider-neutral contract.
+1. `kernel/workspace-snapshot.mjs` creates deterministic, bounded snapshots and verifies canonical manifest bytes plus every content-addressed blob.
+2. `createExecutionGate` requires a `workspaceSnapshotStore.put(snapshot)` adapter whenever a sandbox provider is configured. The store receives only snapshot bytes/metadata, not a host path.
+3. The provider receives protocol version, trusted command ID and definition digest, opaque snapshot reference, snapshot digest, bounded environment and execution policy. It no longer receives `workspaceRoot`, `workingDirectory`, executable or argv.
+4. Tests prove that a mismatched staged digest blocks provider execution and that host paths and command implementation details are absent from the provider request.
+
+Still required:
+
+5. Implement a production-quality immutable blob staging service and authenticated remote transfer protocol.
+6. Add cross-runtime golden test vectors and adversarial tests for concurrent directory mutation, transfer interruption, missing blobs, timeout and ambiguous teardown.
+7. Bind the real provider receipt to Work/attempt identity and reconcile it in the Evidence Plane.
+8. Only then implement and validate the Cloudflare Worker/DO adapter behind the provider-neutral contract.
 
 Until these steps are complete, the current provider interface is a local prototype contract only. It must not be serialized as a remote API, and no Cloudflare execution provider may be configured.
 
