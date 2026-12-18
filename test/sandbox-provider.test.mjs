@@ -36,6 +36,7 @@ function createSnapshotStore(onPut = () => {}) {
 async function gateFixture(t, options = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-sandbox-contract-"));
   await mkdir(path.join(root, "src"), { recursive: true });
+  await writeFile(path.join(root, "src", "target.mjs"), "export const target = true;\\n");
   t.after(() => rm(root, { recursive: true, force: true }));
   return createExecutionGate({
     workspaceRoot: root,
@@ -449,5 +450,38 @@ test("execution and verification command IDs are separately locked at Work intak
   await gate.runVerificationAllowlisted("verify.command");
   assert.equal(executionCalls.length, 1);
   assert.equal(verificationCalls.length, 1);
+  gate.endWork();
+});
+
+
+test("verification provider is bound to the exact target file in its staged snapshot", async (t) => {
+  const calls = [];
+  const gate = await gateFixture(t, {
+    verificationProvider: {
+      identity: { id: "test.verifier-target", version: "1.0.0", runtimeDigest: "b".repeat(64) },
+      capabilities,
+      async execute(input) { calls.push(input); return observation; },
+    },
+    workspaceSnapshotStore: createSnapshotStore(),
+  });
+  await gate.beginWork({
+    workId: "work-target-snapshot-binding",
+    allowedPaths: ["src"],
+    executionCommandIds: [],
+    verificationCommandIds: ["test.command"],
+  });
+  const target = await gate.read("src/target.mjs");
+  const result = await gate.runVerificationAllowlisted("test.command", {
+    targetPath: "src/target.mjs",
+    expectedTargetDigest: target.sha256,
+  });
+  assert.equal(result.workspaceTargetPath, "src/target.mjs");
+  assert.equal(result.workspaceTargetSha256, target.sha256);
+  assert.equal(calls.length, 1);
+  await assert.rejects(() => gate.runVerificationAllowlisted("test.command", {
+    targetPath: "src/target.mjs",
+    expectedTargetDigest: "f".repeat(64),
+  }), /snapshot target does not match/i);
+  assert.equal(calls.length, 1);
   gate.endWork();
 });
