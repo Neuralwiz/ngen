@@ -285,6 +285,7 @@ export function createGitHubWorkspaceAdapter({
           info = await handle.stat();
           if (!info.isFile()) throw new Error(`Candidate file type changed during scan: ${safePath}`);
           if (info.size > maxFileBytes) throw new Error(`Candidate file exceeds size limit: ${safePath}`);
+          if (totalBytes + info.size > maxTotalBytes) throw new Error("Candidate workspace exceeds total byte limit");
           bytes = await handle.readFile();
         } finally {
           await handle.close();
@@ -292,7 +293,6 @@ export function createGitHubWorkspaceAdapter({
         if (bytes.length !== info.size) throw new Error(`Candidate file changed while being read: ${safePath}`);
         totalBytes += bytes.length;
         if (totalBytes > maxTotalBytes) throw new Error("Candidate workspace exceeds total byte limit");
-        if (current.size >= maxFiles) throw new Error("Candidate workspace exceeds file count limit");
         const mode = (info.mode & 0o111) !== 0 ? "100755" : "100644";
         current.set(safePath, { bytes, sha256: sha256(bytes), byteLength: bytes.length, mode });
       }
