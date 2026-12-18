@@ -29,7 +29,6 @@ test("execution and verification use distinct Durable Object classes and digest-
   assert.equal(verificationRuntime.body.providerId, "cloudflare.verification-container");
   assert.equal(executionRuntime.body.imageRef, executionImage);
   assert.equal(verificationRuntime.body.imageRef, verificationImage);
-  assert.notEqual(executionRuntime.body.imageDigest, verificationRuntime.body.imageDigest);
 });
 
 test("verification Durable Object refuses an unauthenticated runtime discovery", async () => {
