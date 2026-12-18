@@ -144,6 +144,6 @@ test("R2 client refuses a read-back whose blob bytes differ from the committed d
       deadlineAt: Date.now() + 60_000,
       maxBytes: snapshot.totalBytes,
     }),
-    /digest verification|failed manifest, blob or digest/i,
+    /digest or length verification|failed manifest, blob or digest/i,
   );
 });
