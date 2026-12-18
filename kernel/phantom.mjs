@@ -1,0 +1,148 @@
+import { canonicalJson, sha256 } from "./store.mjs";
+
+export const PHANTOM_PROJECTION_VERSION = "phantom.timeline.v1";
+const VERDICTS = new Set(["PASS", "FAIL", "INCONCLUSIVE"]);
+
+function assertJournal(events) {
+  if (!Array.isArray(events)) throw new TypeError("PHANTOM requires the complete journal event array");
+  let previousHash = "GENESIS";
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index];
+    if (!event || event.sequence !== index + 1) {
+      throw new Error(`Journal sequence gap or reorder at position ${index + 1}`);
+    }
+    if (event.previousHash !== previousHash) {
+      throw new Error(`Journal predecessor mismatch at sequence ${index + 1}`);
+    }
+    if (typeof event.hash !== "string" || !/^[a-f0-9]{64}$/.test(event.hash)) {
+      throw new Error(`Journal event hash is missing or malformed at sequence ${index + 1}`);
+    }
+    const { hash: _hash, ...body } = event;
+    if (sha256(canonicalJson(body)) !== event.hash) {
+      throw new Error(`Journal event hash mismatch at sequence ${index + 1}`);
+    }
+    previousHash = event.hash;
+  }
+}
+
+function safeEvent(event) {
+  return Object.freeze({
+    eventId: event.eventId,
+    sequence: event.sequence,
+    type: event.type,
+    at: event.at,
+    hash: event.hash,
+    previousHash: event.previousHash,
+    payload: structuredClone(event.payload ?? {}),
+  });
+}
+
+/**
+ * Deterministic, read-only projection of the complete canonical journal.
+ * Pass the complete journal so the global sequence and hash chain can be checked
+ * before filtering to one Work. This function never receives an execution adapter.
+ */
+export function reconstructWorkTimeline({ events, workId }) {
+  if (typeof workId !== "string" || !workId) throw new TypeError("workId is required");
+  assertJournal(events);
+  const selected = events.filter((event) => event.workId === workId);
+  const timeline = selected.map(safeEvent);
+  const latestTransition = [...selected].reverse().find((event) => event.type === "work.transition");
+  const completed = [...selected].reverse().find((event) => event.type === "work.completed");
+  const verification = [...selected].reverse().find((event) => event.type === "verification.completed");
+  const started = selected.filter((event) => event.type === "operation.started").length;
+  const settled = selected.filter((event) => event.type === "operation.settled").length;
+  const unresolvedOperations = Math.max(0, started - settled);
+  const summary = Object.freeze({
+    workId,
+    eventCount: selected.length,
+    firstSequence: selected[0]?.sequence ?? null,
+    lastSequence: selected.at(-1)?.sequence ?? null,
+    latestState: latestTransition?.payload?.state ?? null,
+    completionClaimed: Boolean(completed),
+    verificationVerdict: VERDICTS.has(verification?.payload?.verdict) ? verification.payload.verdict : null,
+    unresolvedOperations,
+    coverage: selected.length === 0 ? "NO_EVENTS" : "INSTRUMENTED_JOURNAL_ONLY",
+  });
+  const projection = {
+    version: PHANTOM_PROJECTION_VERSION,
+    workId,
+    summary,
+    timeline,
+  };
+  return Object.freeze({ ...projection, projectionDigest: sha256(canonicalJson(projection)) });
+}
+
+/**
+ * Challenges a completion claim using journal ordering and provenance only.
+ * It cannot verify current filesystem state; a separately supplied observed digest
+ * is required for that comparison. It never executes a command or changes state.
+ */
+export function challengeCompletion({ events, workId, observedTargetDigest } = {}) {
+  const projection = reconstructWorkTimeline({ events, workId });
+  const timeline = projection.timeline;
+  const completion = [...timeline].reverse().find((event) => event.type === "work.completed");
+  if (!completion) {
+    return Object.freeze({
+      verdict: "INCONCLUSIVE",
+      finding: "UNKNOWN",
+      reason: "No completion receipt exists in the canonical journal.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  const targetDigest = completion.payload?.targetDigest;
+  const completionSequence = completion.sequence;
+  const prior = timeline.filter((event) => event.sequence < completionSequence);
+  const applied = [...prior].reverse().find((event) =>
+    event.type === "operation.settled" &&
+    event.payload?.outcome === "applied" &&
+    event.payload?.resultSha256 === targetDigest
+  );
+  const verified = [...prior].reverse().find((event) =>
+    event.type === "verification.completed" &&
+    event.payload?.verdict === "PASS" &&
+    event.payload?.targetDigest === targetDigest &&
+    Array.isArray(event.payload?.evidenceRefs) &&
+    event.payload.evidenceRefs.length > 0
+  );
+
+  if (!/^[a-f0-9]{64}$/.test(targetDigest ?? "") || !applied || !verified) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "DIVERGENCE",
+      reason: "Completion claim lacks a preceding applied operation and matching PASS verification with evidence references.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  if (observedTargetDigest === undefined || observedTargetDigest === null) {
+    return Object.freeze({
+      verdict: "INCONCLUSIVE",
+      finding: "UNKNOWN",
+      reason: "Journal evidence supports the historical completion claim, but no current-state observation was supplied.",
+      targetDigest,
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  if (observedTargetDigest !== targetDigest) {
+    return Object.freeze({
+      verdict: "FAIL",
+      finding: "DIVERGENCE",
+      reason: "Current observed target digest differs from the digest recorded in the verified completion receipt.",
+      targetDigest,
+      observedTargetDigest,
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  return Object.freeze({
+    verdict: "PASS",
+    finding: "CONSISTENT_WITH_OBSERVATION",
+    reason: "The historical completion receipt is supported by a matching applied operation, PASS verification evidence, and the supplied current-state digest.",
+    targetDigest,
+    observedTargetDigest,
+    projectionDigest: projection.projectionDigest,
+  });
+}
