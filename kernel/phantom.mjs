@@ -166,3 +166,23 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     projectionDigest: projection.projectionDigest,
   });
 }
+
+
+/**
+ * Bind PHANTOM to the existing Event Store without introducing a second journal.
+ * The observer has read-only access to readEvents and deliberately exposes no
+ * append, artifact mutation, execution, or authorization method.
+ */
+export function createPhantomObserver({ store } = {}) {
+  if (!store || typeof store.readEvents !== "function") {
+    throw new TypeError("PHANTOM observer requires the existing read-only Event Store interface");
+  }
+  return Object.freeze({
+    async inspectWork({ workId, observedTargetDigest } = {}) {
+      const events = await store.readEvents();
+      const timeline = reconstructWorkTimeline({ events, workId });
+      const challenge = challengeCompletion({ events, workId, observedTargetDigest });
+      return Object.freeze({ timeline, challenge });
+    },
+  });
+}
