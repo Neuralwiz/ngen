@@ -66,6 +66,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
     let decisions = 0;
     let lastFailureSignature = null;
     let repeatedFailureCount = 0;
+    const seenStateFingerprints = new Map();
     let lastResult;
 
     try {
@@ -216,10 +217,46 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             evidenceRefs: [],
           };
         }
+        let cycleDetected = false;
+        let stateFingerprint = null;
+        let failingCheckSet = [];
+        if (lastResult.verdict === "FAIL") {
+          failingCheckSet = (lastResult.observations ?? []).filter((item) =>
+            item.outcome === "not_run" || item.timedOut || item.spawnError || item.exitCode !== 0
+          ).map((item) => ({
+            commandId: item.commandId ?? "unknown",
+            outcome: item.outcome ?? (item.timedOut ? "timeout" : item.spawnError ? "spawn_error" : "failed"),
+            exitCode: item.exitCode ?? null,
+            timedOut: Boolean(item.timedOut),
+            signal: item.signal ?? null,
+            spawnError: Boolean(item.spawnError),
+          }));
+          stateFingerprint = sha256(canonicalJson({
+            baseSha256: operation.expectedSha256,
+            patchSha256: proposedRef.digest,
+            failingCheckSet,
+          }));
+          const firstSeenAttempt = seenStateFingerprints.get(stateFingerprint);
+          cycleDetected = firstSeenAttempt !== undefined && firstSeenAttempt < attempts;
+          if (firstSeenAttempt === undefined) seenStateFingerprints.set(stateFingerprint, attempts + 1);
+          await store.appendEvent({
+            workId: work.id,
+            type: "verification.fingerprint",
+            payload: { state_fingerprint: stateFingerprint, patchSha256: proposedRef.digest, failing_check_set: failingCheckSet, attempt: attempts + 1 },
+          });
+          if (cycleDetected) {
+            await store.appendEvent({
+              workId: work.id,
+              type: "cycle_detected",
+              payload: { state_fingerprint: stateFingerprint, firstSeenAttempt, repeatedAtAttempt: attempts + 1 },
+            });
+          }
+        }
+
         await store.appendEvent({
           workId: work.id,
           type: "verification.completed",
-          payload: { verdict: lastResult.verdict, targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs },
+          payload: { verdict: lastResult.verdict, targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, state_fingerprint: stateFingerprint },
         });
 
         await transition(work.id, "COMMIT_OR_ROLLBACK", { verdict: lastResult.verdict });
@@ -262,6 +299,16 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           payload: { idempotencyKey, restoredSha256: rollback.sha256, failureSignature: signature, verificationVerdict: lastResult.verdict },
         });
         attempts += 1;
+
+        if (cycleDetected) {
+          const reason = "A previously observed failing state returned after a different candidate; strategy change or owner review is required";
+          await store.appendEvent({
+            workId: work.id,
+            type: "work.escalated",
+            payload: { reason, state_fingerprint: stateFingerprint, failing_check_set: failingCheckSet },
+          });
+          return { status: "WAITING_OWNER", verdict: "FAIL", reason, evidenceRefs: lastResult.evidenceRefs, attempts };
+        }
 
         if (verificationWasInconclusive) {
           await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason: "Verification was inconclusive; patch was rolled back", evidenceRefs: lastResult.evidenceRefs } });
