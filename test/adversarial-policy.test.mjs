@@ -156,3 +156,14 @@ test("decision digest tampering is rejected", async () => {
   const decision = await decideAdversarialStop(base());
   assert.throws(() => assertAdversarialStopDecision({ ...decision, reason: "tampered" }), /digest mismatch/i);
 });
+
+
+test("a non-reproduction cannot override the repeated-failure stop limit", async () => {
+  const input = base();
+  input.claim = claim();
+  input.adjudication = adjudication("not_reproduced");
+  input.repeatedFailureCount = input.maxRepeatedFailures;
+  const decision = await decideAdversarialStop(input, { verifyAdjudicationReceipt: trustedVerifier });
+  assert.equal(decision.action, "stop_experiment_stagnation");
+  assert.equal(decision.stopExperiment, true);
+});
