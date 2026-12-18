@@ -30,6 +30,7 @@ export async function runBootstrapFixture({ rootDirectory } = {}) {
       },
     },
     limits: { maxOperations: 8, maxDurationMs: 30_000 },
+    trustedHostExecution: { enabled: true, reason: "Synthetic calculator fixture only; no external repository code" },
   });
   const loop = createBootstrapLoop({ store, gate, maxAttempts: 1, maxDecisions: 2 });
 
