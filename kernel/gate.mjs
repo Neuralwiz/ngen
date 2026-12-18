@@ -325,6 +325,29 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
           typeof raw.outputTruncated !== "boolean") {
         throw new Error("Sandbox provider returned an invalid execution observation");
       }
+      if (providerIdentity.id === "cloudflare.do-container") {
+        const receipt = raw.receipt;
+        if (!receipt || receipt.protocolVersion !== "ngen.container-receipt.v1" ||
+            receipt.workId !== grant.workId || receipt.attemptId !== attemptId ||
+            receipt.executionAttempt !== executionAttempt ||
+            receipt.snapshotRef !== staged.snapshotRef ||
+            receipt.snapshotSha256 !== snapshot.snapshotSha256 ||
+            receipt.commandId !== commandId ||
+            receipt.commandDefinitionDigest !== commandDefinitionDigest ||
+            receipt.imageDigest !== providerIdentity.runtimeDigest ||
+            receipt.networkPolicy !== "deny" || receipt.credentialsPolicy !== "deny" ||
+            receipt.containerDestroyed !== true ||
+            receipt.exitCode !== raw.exitCode || receipt.timedOut !== raw.timedOut ||
+            receipt.stdoutSha256 !== digest(Buffer.from(raw.stdout, "utf8")) ||
+            receipt.stderrSha256 !== digest(Buffer.from(raw.stderr, "utf8")) ||
+            !/^[a-f0-9]{64}$/.test(receipt.receiptSha256 ?? "")) {
+          throw new Error("Cloudflare provider receipt does not reconcile with the authorized Work and observed output");
+        }
+        const { receiptSha256, ...unsignedReceipt } = receipt;
+        if (digest(Buffer.from(JSON.stringify(unsignedReceipt), "utf8")) !== receiptSha256) {
+          throw new Error("Cloudflare provider receipt digest is invalid");
+        }
+      }
       return {
         commandId,
         exitCode: raw.exitCode,
