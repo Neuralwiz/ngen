@@ -391,7 +391,7 @@ test("PHANTOM rejects a verifier resume without a matching independent adjudicat
   const target = "c".repeat(64), scope = "d".repeat(64);
   const pauseDecision = "e".repeat(64), resumeDecision = "f".repeat(64);
   await appendFindingClaim(store, "work-a", target, scope);
-  await appendStopRequest(store, "work-a", pauseDecision, "pause_for_independent_verification", "claim-1");
+  await appendStopRequest(store, "work-a", pauseDecision, "pause_for_independent_verification", "claim-1", target, scope);
   await appendStopEnforced(store, "work-a", pauseDecision, { status: "paused_for_independent_verification" });
   await appendResumeAuthorized(store, "work-a", resumeDecision, "claim-1", "1".repeat(64));
   await appendVerifiedCompletion(store, "work-a", target);
