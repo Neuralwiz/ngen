@@ -28,6 +28,12 @@ async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutM
     allowedPaths: ["src"],
     protectedPaths: ["src/locked.mjs"],
     commands: {
+      "fixture.inspect": {
+        executable: process.execPath,
+        args: ["-e", "console.log('inspection-ok')"],
+        timeoutMs: verifierTimeoutMs,
+        maxOutputBytes: 8_192,
+      },
       "fixture.verify": {
         executable: process.execPath,
         args: ["--input-type=module", "-e", verifier],
@@ -43,12 +49,13 @@ async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutM
   return { root, workspace, state, store, gate, loop };
 }
 
-function work(id) {
+function work(id, { executionCommandIds = [] } = {}) {
   return {
     id,
     goal: "Change the fixture value and prove it with the locked verifier",
     allowedPaths: ["src"],
     observePaths: ["src/value.mjs"],
+    executionCommandIds,
     verificationCommandIds: ["fixture.verify"],
     budget: { maxOperations: 12, maxDurationMs: 30_000 },
   };
@@ -618,4 +625,40 @@ test("verification evidence preserves the reconciled Cloudflare provider receipt
   assert.match(outputArtifact, /ngen\.container-receipt\.v1/);
   const verdictArtifact = JSON.parse(artifacts.at(-1).toString("utf8"));
   assert.equal(verdictArtifact.observations[0].providerReceipt.receiptSha256, receipt.receiptSha256);
+});
+
+
+test("engineering loop can run a locked execution command, observe its receipt, then patch and verify", async (t) => {
+  const { loop, workspace } = await fixture(t, { expectedValue: 2, maxAttempts: 3 });
+  let decisions = 0;
+  let observedExecution;
+  const original = await readFile(path.join(workspace, "src/value.mjs"), "utf8");
+  const expectedSha256 = createHash("sha256").update(original).digest("hex");
+  const result = await loop.run(work("iterative-execution", { executionCommandIds: ["fixture.inspect"] }), async ({ stateSummary, allowedCapabilities }) => {
+    decisions += 1;
+    if (decisions === 1) {
+      assert.ok(allowedCapabilities.includes("exec.run_allowlisted"));
+      return {
+        type: "PROPOSE_OP",
+        operation: { capability: "exec.run_allowlisted", commandId: "fixture.inspect" },
+      };
+    }
+    observedExecution = stateSummary.lastExecutionResult;
+    assert.equal(observedExecution.commandId, "fixture.inspect");
+    assert.equal(observedExecution.outcome, "completed");
+    assert.match(observedExecution.stdoutPreview, /inspection-ok/);
+    assert.ok(observedExecution.evidenceRef);
+    return {
+      type: "PROPOSE_OP",
+      operation: {
+        capability: "fs.patch_cas",
+        path: "src/value.mjs",
+        expectedSha256,
+        content: "export const value = 2;\n",
+      },
+    };
+  });
+  assert.equal(result.verdict, "PASS");
+  assert.equal(decisions, 2);
+  assert.equal(await readFile(path.join(workspace, "src/value.mjs"), "utf8"), "export const value = 2;\n");
 });
