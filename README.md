@@ -1,37 +1,66 @@
 # NGEN
 
-NGEN is an evidence-first intelligent work system. Its core rule is: **models propose; trusted runtime code authorizes, executes and verifies.**
+> An evidence-first intelligent work system: one Work model, one runtime, composable capabilities, isolated execution and independently checked outcomes.
 
-## Current implementation
+**Current state:** implementation candidate in an integration branch; not yet merged or approved for untrusted repository execution.
 
-The first executable component is the minimal Bootstrap Core under `kernel/`. It is a local, single-process prototype for a scoped Engineering work loop:
+## The core rule
 
-`INTAKE → OBSERVE → DECIDE → GATE_EXECUTE → VERIFY → COMMIT_OR_ROLLBACK`
+**Models propose. Trusted control code authorizes. Constrained providers execute. Independent verifiers judge. The evidence journal records what actually happened.**
 
-Command execution is fail-closed by default: a sandbox provider is required, or an operator must explicitly enable trusted-host execution for a synthetic fixture with a documented reason. The current demo uses the latter; it is not a sandbox and must not run untrusted repositories. The provider interface and its required capabilities are defined in [`kernel/sandbox-provider.mjs`](kernel/sandbox-provider.mjs). When a provider is configured, the gate requires a workspace snapshot store, creates and verifies a bounded content-addressed snapshot, and sends the provider only an opaque snapshot reference and digest—not host paths or command argv. The local snapshotter is in [`kernel/workspace-snapshot.mjs`](kernel/workspace-snapshot.mjs). No production snapshot store, remote transport or Cloudflare adapter exists yet. Verification receipts record the execution mode and snapshot/command digests. Provider observations that exceed the configured combined stdout/stderr byte budget are rejected.
+NGEN is a clean-generation project. NyaNinja, Ninja, Planka and other repositories remain independent reference systems. Their code is not imported by default.
 
-It supports:
-- structured planner decisions rather than free-form execution instructions;
-- a scoped filesystem read and SHA-256 compare-before-write patch;
-- fixed, operator-configured verifier commands (no model-provided shell);
-- append-only hash-chained events and content-addressed artifacts;
-- PASS / FAIL / INCONCLUSIVE verification results;
-- CAS rollback after failed or inconclusive verification;
-- fail-closed quarantine of interrupted, non-terminal Work;
-- bounded file previews and artifact references instead of unbounded context blobs.
+## One coherent runtime
 
-It does **not** yet provide a secure OS sandbox, cross-process durability, automatic recovery of ambiguous effects, Git commit/merge, hosted execution or model-provider integration. The current fixture is synthetic and trusted; do not run arbitrary external repositories or untrusted code through this prototype. See [Bootstrap Core boundary](docs/architecture/BOOTSTRAP_CORE.md).
+The target architecture has four logical security responsibilities, not four competing orchestration systems:
 
-## Engineering Runtime direction
+1. **Control:** owns Work identity, scope, capabilities, approvals, budgets, leases, cancellation and retry decisions.
+2. **Execution:** runs an exact, bounded snapshot through an isolated provider. Blue Team may change only granted implementation paths; Red Team may probe but cannot change the candidate or protected harness.
+3. **Verification:** independently reproduces claims against exact candidate and criteria digests. It alone may issue PASS, FAIL or INCONCLUSIVE.
+4. **Evidence:** owns the canonical event journal and artifact references. PHANTOM reads and challenges this evidence; it never becomes a second journal or verifier.
 
-The proposed next architecture separates four logical security responsibilities: Control, Execution, Verification and Evidence. These are not assumed to be four microservices. The boundary contract and its G2 proposal are documented here:
+The Event Journal, Materialized State and Artifact Store are distinct responsibilities, not automatically separate services. One canonical Work and one authoritative runtime coordinate them.
 
-- [Four-plane Engineering Runtime boundary contract](docs/architecture/ENGINEERING_RUNTIME_BOUNDARIES.md)
-- [ADR-001: Four-plane Engineering Runtime boundaries](docs/decisions/ADR-001-ENGINEERING-RUNTIME-BOUNDARIES.md)
-- [ADR-002: Cloudflare Containers as the first isolated execution host](docs/decisions/ADR-002-CLOUDFLARE-CONTAINER-EXECUTION-HOST.md)
-- [ADR-003: Remote workspace snapshot and execution handoff](docs/decisions/ADR-003-REMOTE-WORKSPACE-SNAPSHOT-CONTRACT.md)
+## Current implementation candidate
 
-Cloudflare Containers are the proposed first host target, not yet integrated; the decision and validation gates are recorded in ADR-002. The current verifier is a separate process, **not** an independently isolated security domain. A real OS/container/VM sandbox, verifier isolation and protected evidence storage are prerequisites before untrusted repository code can be executed. The first real-repository repair is a later acceptance proof, not something the synthetic fixture already demonstrates.
+The stacked implementation work is being consolidated in [PR #31](https://github.com/Neuralwiz/ngen/pull/31). It includes the Bootstrap Core and the follow-on work represented by PRs #7–30.
+
+- `kernel/loop.mjs`: bounded evidence-first Engineering loop with structured decisions, CAS patching, verification and rollback.
+- `kernel/gate.mjs`: scoped reads/writes, protected paths, fixed command IDs, execution/verification command grants and fail-closed provider selection.
+- `kernel/store.mjs`: local prototype Event Journal and content-addressed artifact store.
+- `kernel/workspace-snapshot.mjs`: deterministic, bounded, content-addressed workspace snapshots.
+- `cloudflare/src/snapshot-store.mjs` and `cloudflare/snapshot-store-client.mjs`: authenticated R2 staging, scoped commit/read and full client-side read-back reconstruction before a snapshot is accepted.
+- `cloudflare/src/snapshot-materializer.mjs`: verified snapshot reconstruction into a bounded archive for a container.
+- `cloudflare/src/execution-container-do.mjs`: separate execution and verification Durable Object container classes.
+- `kernel/phantom.mjs`: deterministic, read-only reconstruction and challenge over the existing journal.
+
+The latest stacked CI run for PR #30 passed the Node test suite and bootstrap demo. PR #31 will run the full chain against `main`.
+
+## What is not yet proven
+
+- The R2 tests use an in-memory R2 contract double. No live upload/read-back/reconstruction run against a provisioned Cloudflare bucket has been completed.
+- The Container provider is exercised through test doubles. No live container isolation, network-denial, cancellation or teardown acceptance run has been completed.
+- Execution and verification have separate Durable Object classes, but the current draft still shares a command registry and Dockerfile recipe. This is not yet a sufficiently independent verifier trust root.
+- The remote registry currently exposes only the NGEN Node test command. A real Red Team probe registry and domain adapters do not exist yet.
+- PHANTOM validates journal consistency and challenges supplied observations. It does not independently observe the live filesystem or runtime.
+- The Blue/Red/Independent-Verifier repair cycle and proof-then-stop orchestration are architecture targets, not completed runtime behavior.
+- The local JSONL journal and local artifact store are prototype storage, not a production multi-process evidence service.
+
+**Do not run untrusted repositories or external security targets.** No production deployment, paid Container allocation, R2 bucket provisioning or secret creation is authorized by this implementation branch.
+
+## The adversarial engineering loop
+
+The intended cycle is:
+
+`Blue candidate → immutable snapshot → Red probes → Exploit Receipt → independent reproduction → stop current experiment → Blue repair → regression replay`
+
+- Blue cannot edit the Red harness, protected test paths or verifier definitions.
+- Red can control test inputs and stress patterns within the exact authorized scope, but cannot rewrite the candidate or evidence.
+- The verifier recomputes candidate/scope digests and reproduces the alleged failure. A model claim or screenshot alone is never a finding.
+- A verified boundary violation stops the current experiment immediately. The runtime revokes its permit, cancels pending work and terminates the isolated container. A repair is a new, separately authorized attempt.
+- Budgets, maximum rounds, repeated-failure detection and explicit INCONCLUSIVE states prevent endless loops.
+
+See [Adversarial Engineering Loop](docs/architecture/ADVERSARIAL_ENGINEERING_LOOP.md) for the architecture, contracts, implementation sequence and acceptance gates.
 
 ## Development
 
@@ -42,37 +71,10 @@ npm test
 npm run demo:bootstrap
 ```
 
-The demo copies a known-buggy calculator into a temporary workspace, lets a deterministic test planner propose one hash-guarded patch, runs the fixed regression verifier and prints the evidence receipt. It does not modify the repository.
+The synthetic calculator demo is a trusted fixture, not a sandbox validation.
 
-## Architecture and governance
+## Cloudflare
 
-- [Architecture blueprint](docs/architecture/ARCHITECTURE_BLUEPRINT.md)
-- [Bootstrap Core](docs/architecture/BOOTSTRAP_CORE.md)
-- [Build constitution](docs/governance/BUILD_CONSTITUTION.md)
-- [Project status](PROJECT_STATUS.md)
-- [Roadmap](docs/roadmap/ROADMAP.md)
+The separate Worker shell is `ngen-control-plane` at the intended hostname `ngen.cryptchat.chat`. It is not the Node kernel and does not itself prove remote execution. Wrangler configuration is isolated in `cloudflare/wrangler.jsonc`.
 
-## Cloudflare edge bootstrap
-
-A separate Worker entrypoint lives under `cloudflare/`. It is intentionally an edge control-plane shell, not the Node execution kernel or a sandbox.
-
-- Worker: `ngen-control-plane`
-- Hostname: `ngen.cryptchat.chat`
-- Health: `/health`
-- Explicit runtime state: `/api/status`
-- Execution is disabled until a real isolated provider and immutable snapshot store pass their acceptance gates.
-- Wrangler configuration is isolated in `cloudflare/wrangler.jsonc`; it does not reuse NyaNinja's Durable Object classes, migrations, R2 bucket, browser binding, rate limiters or container images.
-
-Run locally with `npm run cloudflare:dev`. Deploy only after explicit operator approval with `npm run cloudflare:deploy`.
-
-## R2 snapshot staging (implementation in progress)
-
-The Cloudflare Worker has an authenticated internal snapshot-staging API backed by an R2 binding. The Node adapter is `cloudflare/snapshot-store-client.mjs`; the Worker protocol is `cloudflare/src/snapshot-store.mjs`.
-
-- The API stages bounded, canonical workspace manifests and SHA-256-addressed blobs.
-- Blob uploads are verified by digest and length; R2 writes use create-only conditional writes and compare existing bytes on collision.
-- Reservations and committed references are bound to a Work ID and execution-attempt UUID. Retrieval requires the same pair.
-- The API requires the Worker secret `NGEN_SNAPSHOT_INGEST_TOKEN`; set it with `npx wrangler@4 secret put NGEN_SNAPSHOT_INGEST_TOKEN --config cloudflare/wrangler.jsonc`.
-- The Wrangler config declares an isolated bucket named `ngen-snapshots`. The bucket must be created before deployment. No bucket or secret is created by this code change.
-- Expired references are denied, but object garbage collection/retention policy is not yet implemented. Do not treat logical expiry as physical deletion.
-- This is a staging transport component, not yet a Cloudflare execution provider. Untrusted repository execution remains blocked.
+Do not deploy or provision resources until the live validation gates and explicit operator approval are complete.
