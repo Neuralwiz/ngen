@@ -336,7 +336,10 @@ test("Cloudflare container provider receipt is preserved only after full reconci
     executionProvider: provider,
   });
   await gate.beginWork({ workId: "work-cloudflare-receipt-ok", allowedPaths: ["src"], commandIds: ["test.command"] });
-  // Receipt is bound to the exact staged Work and attempt; a mismatched Work ID must fail.
-  await assert.rejects(() => gate.runAllowlisted("test.command"), /receipt does not reconcile/i);
+  const result = await gate.runAllowlisted("test.command");
+  assert.equal(result.providerReceipt.receiptSha256.length, 64);
+  assert.equal(result.providerReceipt.containerDestroyed, true);
+  assert.equal(result.providerReceipt.workId, "work-cloudflare-receipt-ok");
+  assert.equal(result.attemptId, staged.attemptId);
   gate.endWork();
 });
