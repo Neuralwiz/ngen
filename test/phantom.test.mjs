@@ -209,3 +209,85 @@ test("PHANTOM requires a post-verification target observation before completion 
   assert.equal(result.verdict, "INCONCLUSIVE");
   assert.equal(result.finding, "UNKNOWN");
 });
+
+
+async function appendFindingClaim(store, workId, targetDigest, scopeDigest, claimId = "claim-1") {
+  await store.appendEvent({
+    workId,
+    type: "red.finding_claimed",
+    payload: { claimId, receiptDigest: "a".repeat(64), targetDigest, scopeDigest },
+  });
+}
+async function appendFindingAdjudication(store, workId, targetDigest, scopeDigest, status = "verified_finding", claimId = "claim-1") {
+  await store.appendEvent({
+    workId,
+    type: "red.finding_adjudicated",
+    payload: { claimId, status, verifierReceiptDigest: "b".repeat(64), targetDigest, scopeDigest },
+  });
+}
+async function appendFindingResolution(store, workId, repairedTargetDigest, claimId = "claim-1") {
+  await store.appendEvent({
+    workId,
+    type: "red.finding_resolved",
+    payload: { claimId, regressionReceiptDigest: "c".repeat(64), repairedTargetDigest },
+  });
+}
+
+test("PHANTOM blocks completion while a Red finding claim is unadjudicated", async (t) => {
+  const store = await makeStore(t);
+  const digest = "1".repeat(64), scope = "2".repeat(64);
+  await appendFindingClaim(store, "work-a", digest, scope);
+  await appendVerifiedCompletion(store, "work-a", digest);
+  const events = await store.readEvents();
+  const timeline = reconstructWorkTimeline({ events, workId: "work-a" });
+  assert.equal(timeline.summary.findingClaimCount, 1);
+  assert.equal(timeline.summary.unresolvedFindings, 1);
+  const result = challengeCompletion({ events, workId: "work-a", observedTargetDigest: digest });
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(result.finding, "UNADJUDICATED_FINDING");
+});
+
+test("PHANTOM blocks completion while an independently verified finding remains unrepaired", async (t) => {
+  const store = await makeStore(t);
+  const digest = "3".repeat(64), scope = "4".repeat(64);
+  await appendFindingClaim(store, "work-a", digest, scope);
+  await appendFindingAdjudication(store, "work-a", digest, scope, "verified_finding");
+  await appendVerifiedCompletion(store, "work-a", digest);
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a", observedTargetDigest: digest });
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(result.finding, "UNRESOLVED_VERIFIED_FINDING");
+});
+
+test("PHANTOM accepts a verified finding lifecycle only after a later regression resolution", async (t) => {
+  const store = await makeStore(t);
+  const digest = "5".repeat(64), scope = "6".repeat(64), repaired = "7".repeat(64);
+  await appendFindingClaim(store, "work-a", digest, scope);
+  await appendFindingAdjudication(store, "work-a", digest, scope, "verified_finding");
+  await appendFindingResolution(store, "work-a", repaired);
+  await appendVerifiedCompletion(store, "work-a", repaired);
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(result.finding, "CONSISTENT_AT_COMPLETION");
+});
+
+test("PHANTOM closes a finding only after a bound non-reproduction or false-positive adjudication", async (t) => {
+  const store = await makeStore(t);
+  const digest = "8".repeat(64), scope = "9".repeat(64);
+  await appendFindingClaim(store, "work-a", digest, scope);
+  await appendFindingAdjudication(store, "work-a", digest, scope, "false_positive");
+  await appendVerifiedCompletion(store, "work-a", digest);
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(result.finding, "CONSISTENT_AT_COMPLETION");
+});
+
+test("PHANTOM rejects adjudication bound to a different target or scope", async (t) => {
+  const store = await makeStore(t);
+  const digest = "a".repeat(64), scope = "b".repeat(64);
+  await appendFindingClaim(store, "work-a", digest, scope);
+  await appendFindingAdjudication(store, "work-a", digest, "c".repeat(64), "not_reproduced");
+  await appendVerifiedCompletion(store, "work-a", digest);
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(result.finding, "FINDING_EVIDENCE_DIVERGENCE");
+});
