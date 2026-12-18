@@ -1,4 +1,7 @@
-import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";\nimport { NgenExecutionContainer } from "./execution-container-do.mjs";\n\nexport { NgenExecutionContainer };
+import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
+import { NgenExecutionContainer } from "./execution-container-do.mjs";
+
+export { NgenExecutionContainer };
 
 const VERSION = "0.1.0-edge-bootstrap";
 
