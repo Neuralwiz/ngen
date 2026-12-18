@@ -8,6 +8,7 @@ import { createExecutionGate } from "../kernel/gate.mjs";
 import { createBootstrapLoop } from "../kernel/loop.mjs";
 import { createEventStore } from "../kernel/store.mjs";
 import { createExecutionProvenance } from "../kernel/provenance.mjs";
+import { verifyWork } from "../kernel/verify.mjs";
 
 async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-bootstrap-"));
@@ -485,4 +486,57 @@ test("concurrent beginWork calls cannot race while the fencing adapter acquires 
   const grant = await first;
   assert.equal(grant.fencing.token, 1);
   gate.endWork();
+});
+
+
+test("verification is INCONCLUSIVE when successful command output was truncated", async () => {
+  const artifacts = [];
+  const result = await verifyWork({
+    workId: "truncated-evidence",
+    commandIds: ["fixture.verify"],
+    gate: {
+      async runAllowlisted() {
+        return {
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          spawnError: null,
+          outputTruncated: true,
+          stdout: "partial output",
+          stderr: "",
+        };
+      },
+    },
+    store: {
+      async putArtifact(value, metadata) {
+        const bytes = Buffer.from(value);
+        const ref = { algorithm: "sha256", digest: createHash("sha256").update(bytes).digest("hex"), byteLength: bytes.length, mediaType: metadata.mediaType };
+        artifacts.push({ value: bytes.toString("utf8"), ref });
+        return ref;
+      },
+    },
+  });
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(result.observations[0].outputTruncated, true);
+  assert.equal(artifacts.length, 2);
+  assert.match(artifacts[1].value, /"verdict": "INCONCLUSIVE"/);
+});
+
+test("verification is INCONCLUSIVE when a command exits by signal", async () => {
+  const result = await verifyWork({
+    workId: "signal-evidence",
+    commandIds: ["fixture.verify"],
+    gate: {
+      async runAllowlisted() {
+        return { exitCode: 0, signal: "SIGKILL", timedOut: false, spawnError: null, outputTruncated: false, stdout: "", stderr: "" };
+      },
+    },
+    store: {
+      async putArtifact(value, metadata) {
+        const bytes = Buffer.from(value);
+        return { algorithm: "sha256", digest: createHash("sha256").update(bytes).digest("hex").toString?.() ?? createHash("sha256").update(bytes).digest("hex"), byteLength: bytes.length, mediaType: metadata.mediaType };
+      },
+    },
+  });
+  assert.equal(result.verdict, "INCONCLUSIVE");
 });
