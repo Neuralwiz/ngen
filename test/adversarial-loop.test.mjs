@@ -89,7 +89,7 @@ function decisionContext() {
 }
 
 function fakeGate({ teardownConfirmed = true } = {}) {
-  const state = { paused: false, stopped: false, resumed: false, calls: [] };
+  const state = { paused: false, stopped: false, resumed: false, calls: [], verificationRuns: [] };
   return {
     state,
     async cancelActiveAttempt({ reason, mode }) {
@@ -114,6 +114,10 @@ function fakeGate({ teardownConfirmed = true } = {}) {
       state.paused = false;
       state.resumed = true;
       return true;
+    },
+    async runVerificationAllowlisted(commandId) {
+      state.verificationRuns.push(commandId);
+      return { commandId, exitCode: 0 };
     },
   };
 }
@@ -163,7 +167,9 @@ test("adversarial finding controller pauses Red, verifies independently, and res
     gate,
     async verifyFinding({ gate: activeGate }) {
       verifierCalls += 1;
-      assert.equal(activeGate.state.paused, true);
+      assert.deepEqual(Object.keys(activeGate), ["runVerificationAllowlisted"]);
+      assert.equal(typeof activeGate.runAllowlisted, "undefined");
+      await activeGate.runVerificationAllowlisted("verify.exploit");
       return {
         adjudication: verification.adjudication,
         verifierReceipt: verification.verifierReceipt,
@@ -174,6 +180,7 @@ test("adversarial finding controller pauses Red, verifies independently, and res
   const result = await controller.handleExploitReceipt(receipt, decisionContext());
   assert.equal(result.status, "continue_with_new_probe");
   assert.equal(verifierCalls, 1);
+  assert.deepEqual(gate.state.verificationRuns, ["verify.exploit"]);
   assert.equal(gate.state.resumed, true);
   assert.equal(gate.state.stopped, false);
   assert.deepEqual(gate.state.calls.map(call => call.mode), ["pause_for_verification"]);
@@ -195,7 +202,8 @@ test("adversarial finding controller stops the experiment after an independently
     store,
     gate,
     async verifyFinding() {
-      assert.equal(gate.state.paused, true);
+      assert.deepEqual(Object.keys(gate), ["runVerificationAllowlisted"]);
+      await gate.runVerificationAllowlisted("verify.exploit");
       return { adjudication: verification.adjudication, verifierReceipt: verification.verifierReceipt };
     },
     verifyAdjudicationReceipt: verification.verifyAdjudicationReceipt,
