@@ -215,7 +215,7 @@ async function appendFindingClaim(store, workId, targetDigest, scopeDigest, clai
   await store.appendEvent({
     workId,
     type: "red.finding_claimed",
-    payload: { claimId, receiptDigest: "a".repeat(64), targetDigest, scopeDigest,
+    payload: { claimId, receiptDigest: "a".repeat(64), claimDigest: "a".repeat(64), targetDigest, scopeDigest,
       redRunId: "red-run-1", redProducerId: "red-agent-1", redTrustDomain: "red-container-domain" },
   });
 }
