@@ -72,14 +72,14 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       evidenceRef: evidence,
     });
 
-    // A non-zero exit is a concrete failure even if its diagnostics were truncated.
-    if (result.exitCode !== null && result.exitCode !== 0) {
-      verdict = "FAIL";
-      break;
-    }
-    // Never certify success when execution or its evidence is incomplete.
+    // A sandbox result without a read-back-verified input is not attributable to the authorized snapshot.
     if (result.executionMode === "sandbox-provider" && result.snapshotReadBackVerified !== true) {
       verdict = "INCONCLUSIVE";
+      break;
+    }
+    // A non-zero exit is a concrete failure once the input snapshot is attested.
+    if (result.exitCode !== null && result.exitCode !== 0) {
+      verdict = "FAIL";
       break;
     }
     if (result.timedOut || result.spawnError || result.exitCode === null ||
