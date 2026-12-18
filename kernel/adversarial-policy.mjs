@@ -265,7 +265,9 @@ export async function enforceAdversarialStopDecision(decision, gate, { store } =
       event.type === type && event.payload?.decisionDigest === decision.decisionDigest
     );
     if (matches.length > 1) return false;
-    if (matches.length === 1) return true;
+    if (matches.length === 1) {
+      return canonicalJson(matches[0].payload) === canonicalJson(payload);
+    }
     await store.appendEvent({ workId: decision.workId, type, payload });
     return true;
   };
@@ -280,6 +282,7 @@ export async function enforceAdversarialStopDecision(decision, gate, { store } =
       try {
         journaled = await appendOnce("adversarial.resume_authorized", {
           decisionDigest: decision.decisionDigest,
+          decision,
           claimId: decision.claimId,
           adjudicationReceiptDigest: decision.adjudicationReceiptDigest,
         });
@@ -301,6 +304,7 @@ export async function enforceAdversarialStopDecision(decision, gate, { store } =
   try {
     requestJournaled = await appendOnce("adversarial.stop_requested", {
       decisionDigest: decision.decisionDigest,
+      decision,
       action: decision.action,
       claimId: decision.claimId,
       targetDigest: decision.targetDigest,
