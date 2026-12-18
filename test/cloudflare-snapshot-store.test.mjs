@@ -158,10 +158,13 @@ test("R2 staging refuses altered or incomplete blobs and never publishes a manif
   const reservation = await reserve(env, snapshot);
   const ref = reservation.body.snapshotRef;
   const digest = reservation.body.blobDigests[0];
+  const original = new Uint8Array(snapshot.blobs.get(`sha256:${digest}`));
+  const alteredBytes = new Uint8Array(original);
+  alteredBytes[0] = alteredBytes[0] ^ 1;
   const altered = await call(env, "PUT", `/internal/v1/snapshots/${ref}/blobs/${digest}`, {
-    body: new TextEncoder().encode("tampered"),
+    body: alteredBytes,
     headers: {
-      "x-ngen-byte-length": "8",
+      "x-ngen-byte-length": String(original.byteLength),
       "x-ngen-work-id": WORK_ID,
       "x-ngen-attempt-id": ATTEMPT_ID,
     },
