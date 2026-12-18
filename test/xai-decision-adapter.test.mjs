@@ -94,3 +94,11 @@ test("decision adapter fails closed on malformed provider content and safe upstr
   });
   await assert.rejects(() => unauthorized({ stateSummary, allowedCapabilities }), /HTTP 401/);
 });
+
+test("decision adapter enforces the response byte ceiling before JSON parsing", async () => {
+  const oversized = createXaiDecisionAdapter({
+    apiKey: "xai-test-key",
+    fetchImpl: async () => new Response("x".repeat(20_000)),
+  });
+  await assert.rejects(() => oversized({ stateSummary, allowedCapabilities }), /response exceeded the size limit/);
+});
