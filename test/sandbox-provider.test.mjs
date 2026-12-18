@@ -33,9 +33,10 @@ async function gateFixture(t, options = {}) {
 
 test("unconfigured execution fails closed and never falls back to the host process", async (t) => {
   const gate = await gateFixture(t);
-  await gate.beginWork({ allowedPaths: ["src"], commandIds: ["test.command"] });
-  await assert.rejects(() => gate.runAllowlisted("test.command"), /no sandbox provider is configured/i);
-  gate.endWork();
+  await assert.rejects(
+    () => gate.beginWork({ allowedPaths: ["src"], commandIds: ["test.command"] }),
+    /work denied before effects/i,
+  );
 });
 
 test("sandbox provider must declare every required isolation capability", async (t) => {
