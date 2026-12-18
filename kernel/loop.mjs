@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { canonicalJson } from "./store.mjs";
 import { verifyWork } from "./verify.mjs";
 import { reconcileWork } from "./reconcile.mjs";
+import { createExecutionProvenance } from "./provenance.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const STATES = Object.freeze(["INTAKE", "OBSERVE", "DECIDE", "GATE_EXECUTE", "VERIFY", "COMMIT_OR_ROLLBACK"]);
@@ -27,11 +28,13 @@ function assertWork(work) {
 }
 
 
-export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576 }) {
+export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576, hostReportedProvenance = {} }) {
   if (!store || !gate) throw new TypeError("A durable store and trusted execution gate are required");
   for (const [name, value] of Object.entries({ maxAttempts, maxDecisions, maxObservedBytes })) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
   }
+
+  const executionProvenance = createExecutionProvenance({ hostReported: hostReportedProvenance });
 
   async function transition(workId, state, payload = {}) {
     return store.appendEvent({ workId, type: "work.transition", payload: { state, ...payload } });
@@ -79,6 +82,8 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             verificationCommandIds,
             budget: work.budget ?? {},
             verificationLockedAtIntake: true,
+            executionProvenance: executionProvenance.manifest,
+            executionProvenanceDigest: executionProvenance.digest,
           },
         });
       await transition(work.id, "INTAKE", { goal: work.goal });
@@ -228,9 +233,9 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           await store.appendEvent({
             workId: work.id,
             type: "work.completed",
-            payload: { status: "verified", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, delivery: "isolated-workspace-only; no git commit or external write" },
+            payload: { status: "verified", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, delivery: "isolated-workspace-only; no git commit or external write" },
           });
-          return { status: "COMPLETED", verdict: "PASS", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, attempts: attempts + 1 };
+          return { status: "COMPLETED", verdict: "PASS", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, attempts: attempts + 1 };
         }
 
         const signature = sha256(canonicalJson({
