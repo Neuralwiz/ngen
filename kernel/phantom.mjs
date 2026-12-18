@@ -37,7 +37,7 @@ function safePayload(event) {
     "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
     "work.completed": ["idempotencyKey", "status", "targetDigest"],
-    "red.finding_claimed": ["claimId", "receiptDigest", "targetDigest", "scopeDigest", "redRunId", "redProducerId", "redTrustDomain"],
+    "red.finding_claimed": ["claimId", "receiptDigest", "claimDigest", "targetDigest", "scopeDigest", "redRunId", "redProducerId", "redTrustDomain"],
     "red.finding_adjudicated": ["claimId", "status", "verifierReceiptDigest", "targetDigest", "scopeDigest", "verifierRunId", "verifierId", "verifierTrustDomain"],
     "red.finding_resolved": ["claimId", "regressionReceiptDigest", "repairedTargetDigest", "verifierRunId", "verifierId", "verifierTrustDomain"],
     "adversarial.stop_requested": ["decisionDigest", "action", "claimId", "targetDigest", "scopeDigest", "reason"],
@@ -279,7 +279,8 @@ function analyzeFindingLifecycle(events, expectedTargetDigest = null) {
     const claim = claimEvent.payload ?? {};
     const claimId = claim.claimId;
     if (typeof claimId !== "string" || !claimId ||
-        !validDigest(claim.receiptDigest) || !validDigest(claim.targetDigest) ||
+        !validDigest(claim.receiptDigest) || !validDigest(claim.claimDigest) ||
+        claim.claimDigest !== claim.receiptDigest || !validDigest(claim.targetDigest) ||
         !validDigest(claim.scopeDigest) || !validId(claim.redRunId) ||
         !validId(claim.redProducerId) || !validId(claim.redTrustDomain) ||
         claimsById.get(claimId)?.length !== 1) {
