@@ -6,7 +6,7 @@ const hex = (bytes) => [...new Uint8Array(bytes)].map((value) => value.toString(
 async function sha256(value) {
   return hex(await crypto.subtle.digest("SHA-256", value));
 }
-function commandDigest(definition, timeoutMs, maxOutputBytes) {
+async function commandDigest(definition, timeoutMs, maxOutputBytes) {
   return sha256(encoder.encode(JSON.stringify({
     executable: definition.executable,
     args: [...definition.args],
@@ -87,22 +87,28 @@ const target=path.resolve(root,rel);if(target!==root&&!target.startsWith(root+pa
 fs.mkdirSync(path.dirname(target),{recursive:true});const fd=fs.openSync(target,"wx",mode&73?493:420);try{fs.writeFileSync(fd,data.subarray(off+512,off+512+n));fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
 off+=512+Math.ceil(n/512)*512;count++}if(!count&&data.length>1024)throw Error("empty_archive")})().catch(e=>{process.stderr.write(String(e.message));process.exitCode=2});`;
 
+export async function validateContainerExecutionRequest(request, commandRegistry) {
+  if (!validRequest(request)) throw new TypeError("Invalid NGEN execution request");
+  const definition = commandRegistry?.[request.commandId];
+  if (!definition || typeof definition.executable !== "string" || !Array.isArray(definition.args) ||
+      !definition.args.every((value) => typeof value === "string") ||
+      !Number.isSafeInteger(definition.timeoutMs) || !Number.isSafeInteger(definition.maxOutputBytes) ||
+      request.timeoutMs > definition.timeoutMs || request.maxOutputBytes !== definition.maxOutputBytes) {
+    throw new Error("Command ID is not in the trusted remote command registry");
+  }
+  if (await commandDigest(definition, request.timeoutMs, request.maxOutputBytes) !== request.commandDefinitionDigest) {
+    throw new Error("Command definition digest does not match the trusted registry");
+  }
+  return definition;
+}
+
 export async function executeInFreshContainer({ container, image, request, snapshot, commandRegistry }) {
   if (!container || typeof container.start !== "function" || typeof container.exec !== "function" ||
       typeof container.destroy !== "function" || typeof container.inspect !== "function") {
     throw new TypeError("Cloudflare Container API binding is required");
   }
   if (!validRequest(request)) throw new TypeError("Invalid NGEN execution request");
-  const definition = commandRegistry?.[request.commandId];
-  if (!definition || typeof definition.executable !== "string" || !Array.isArray(definition.args) ||
-      !definition.args.every((value) => typeof value === "string") ||
-      !Number.isSafeInteger(definition.maxTimeoutMs) || !Number.isSafeInteger(definition.maxOutputBytes) ||
-      request.timeoutMs > definition.maxTimeoutMs || request.maxOutputBytes !== definition.maxOutputBytes) {
-    throw new Error("Command ID is not in the trusted remote command registry");
-  }
-  if (await commandDigest(definition, request.timeoutMs, request.maxOutputBytes) !== request.commandDefinitionDigest) {
-    throw new Error("Command definition digest does not match the trusted registry");
-  }
+  const definition = await validateContainerExecutionRequest(request, commandRegistry);
   if (!snapshot || snapshot.snapshotRef !== request.snapshotRef ||
       snapshot.workId !== request.workId || snapshot.attemptId !== request.attemptId ||
       snapshot.snapshotSha256 !== request.snapshotSha256) {
@@ -132,6 +138,8 @@ export async function executeInFreshContainer({ container, image, request, snaps
     const ready = await container.exec(["node", "--version"]);
     const readyOutput = await ready.output();
     if (readyOutput.exitCode !== 0) throw new Error("Container readiness probe failed");
+    const inspected = await container.inspect();
+    if (!inspected || inspected.image !== image) throw new Error("Running Container image does not match the digest-pinned execution image");
 
     const extraction = await container.exec(["node", "-e", EXTRACTOR_SOURCE], {
       cwd: "/workspace",

@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createCloudflareExecutionProvider } from "../cloudflare/execution-provider-client.mjs";
+const digest = "d".repeat(64);
+function response(body, status = 200) {
+  return { ok: status >= 200 && status < 300, status, async arrayBuffer() {
+    return new TextEncoder().encode(JSON.stringify(body)).buffer;
+  } };
+}
+test("Cloudflare provider discovers and pins the deployed image before exposing its identity", async () => {
+  const calls = [];
+  const provider = await createCloudflareExecutionProvider({
+    endpoint: "https://ngen.example",
+    token: "x".repeat(48),
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init });
+      return response({ providerId: "cloudflare.do-container", version: "1.0.0",
+        imageRef: "registry.cloudflare.com/account/ngen@sha256:" + digest, imageDigest: digest });
+    },
+  });
+  assert.equal(provider.identity.id, "cloudflare.do-container");
+  assert.equal(provider.identity.runtimeDigest, digest);
+  assert.equal(provider.capabilities.networkIsolation, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.method, "GET");
+  assert.equal(calls[0].init.headers.authorization, "Bearer " + "x".repeat(48));
+});
+test("Cloudflare provider refuses a mutable or mismatched runtime image", async () => {
+  await assert.rejects(() => createCloudflareExecutionProvider({
+    endpoint: "https://ngen.example", token: "x".repeat(48),
+    fetchImpl: async () => response({ providerId: "cloudflare.do-container", version: "1.0.0",
+      imageRef: "node:latest", imageDigest: digest }),
+  }), /digest-pinned/i);
+});
+test("Cloudflare provider does not retry an ambiguous execution request", async () => {
+  let calls = 0;
+  const provider = await createCloudflareExecutionProvider({
+    endpoint: "https://ngen.example", token: "x".repeat(48),
+    fetchImpl: async (url, init) => {
+      calls += 1;
+      if (init.method === "GET") return response({ providerId: "cloudflare.do-container", version: "1.0.0",
+        imageRef: "registry.cloudflare.com/account/ngen@sha256:" + digest, imageDigest: digest });
+      throw new Error("connection lost after dispatch");
+    },
+  });
+  await assert.rejects(() => provider.execute({ workId: "w", attemptId: "a" }), /connection lost/i);
+  assert.equal(calls, 2);
+});

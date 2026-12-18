@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { readCommittedSnapshot, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
 import { REMOTE_COMMANDS } from "./remote-command-registry.mjs";
-import { executeInFreshContainer } from "./container-execution-core.mjs";
+import { executeInFreshContainer, validateContainerExecutionRequest } from "./container-execution-core.mjs";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -35,6 +35,8 @@ export class NgenExecutionContainer extends DurableObject {
       payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch { return json({ error: "invalid_request" }, 400); }
     if (!exactKeys(payload, REQUEST_KEYS)) return json({ error: "invalid_request_schema" }, 400);
+    try { await validateContainerExecutionRequest(payload, REMOTE_COMMANDS); }
+    catch (error) { return json({ error: "execution_request_rejected", reason: String(error?.message ?? "invalid_request").slice(0, 1_000) }, 400); }
 
     const stateKey = "execution-attempt";
     const payloadDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(payload)));
