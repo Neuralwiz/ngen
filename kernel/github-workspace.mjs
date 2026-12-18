@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, open, readdir, readFile, lstat, rm } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { mkdir, mkdtemp, open, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -147,6 +148,7 @@ export function createGitHubWorkspaceAdapter({
         authorization: `Bearer ${token}`,
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
+        "user-agent": "NGEN-GitHubWorkspaceAdapter/0.1",
       },
     });
     if (!response.ok) throw new Error(`GitHub API request failed with HTTP ${response.status}: ${endpoint}`);
@@ -277,13 +279,20 @@ export function createGitHubWorkspaceAdapter({
           continue;
         }
         if (!entry.isFile()) throw new Error(`Candidate contains a non-regular file: ${safePath}`);
-        const info = await lstat(absolute);
-        if (!info.isFile() || info.isSymbolicLink()) throw new Error(`Candidate file type changed during scan: ${safePath}`);
-        if (info.size > maxFileBytes) throw new Error(`Candidate file exceeds size limit: ${safePath}`);
-        totalBytes += info.size;
+        const handle = await open(absolute, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+        let info, bytes;
+        try {
+          info = await handle.stat();
+          if (!info.isFile()) throw new Error(`Candidate file type changed during scan: ${safePath}`);
+          if (info.size > maxFileBytes) throw new Error(`Candidate file exceeds size limit: ${safePath}`);
+          bytes = await handle.readFile();
+        } finally {
+          await handle.close();
+        }
+        if (bytes.length !== info.size) throw new Error(`Candidate file changed while being read: ${safePath}`);
+        totalBytes += bytes.length;
         if (totalBytes > maxTotalBytes) throw new Error("Candidate workspace exceeds total byte limit");
         if (current.size >= maxFiles) throw new Error("Candidate workspace exceeds file count limit");
-        const bytes = await readFile(absolute);
         const mode = (info.mode & 0o111) !== 0 ? "100755" : "100644";
         current.set(safePath, { bytes, sha256: sha256(bytes), byteLength: bytes.length, mode });
       }
