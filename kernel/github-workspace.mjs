@@ -1,0 +1,310 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, open, readdir, readFile, lstat, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+const DEFAULT_LIMITS = Object.freeze({
+  maxFiles: 3_000,
+  maxFileBytes: 1_048_576,
+  maxTotalBytes: 16_777_216,
+  maxCandidateBytes: 4_194_304,
+  maxJsonBytes: 2_097_152,
+  concurrency: 4,
+});
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const sha1 = (bytes) => createHash("sha1").update(bytes).digest("hex");
+const gitBlobSha = (bytes) => sha1(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes]));
+
+function canonicalValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalValue(value[key])]));
+  }
+  return value;
+}
+const canonicalJson = (value) => JSON.stringify(canonicalValue(value));
+
+function positiveLimit(value, name) {
+  if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
+  return value;
+}
+
+function normalizeRepoPath(value) {
+  if (typeof value !== "string" || value.length === 0 || value.length > 1024 ||
+      value.startsWith("/") || value.includes("\\") || value.includes("\0")) {
+    throw new TypeError("Git tree contains an invalid relative path");
+  }
+  const parts = value.split("/");
+  if (parts.some((part) => !part || part === "." || part === "..")) {
+    throw new TypeError("Git tree path traversal is forbidden");
+  }
+  return parts.join("/");
+}
+
+function isWithinPrefix(filePath, prefix) {
+  return filePath === prefix || filePath.startsWith(prefix + "/");
+}
+
+async function readBoundedJson(response, maxBytes, endpoint) {
+  const declared = Number(response.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`GitHub API response exceeds the ${maxBytes}-byte limit: ${endpoint}`);
+  }
+  let bytes;
+  if (response.body?.getReader) {
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel();
+          throw new Error(`GitHub API response exceeds the ${maxBytes}-byte limit: ${endpoint}`);
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock?.();
+    }
+    bytes = Buffer.concat(chunks, total);
+  } else {
+    bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length > maxBytes) throw new Error(`GitHub API response exceeds the ${maxBytes}-byte limit: ${endpoint}`);
+  }
+  try {
+    return JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new Error(`GitHub API returned invalid JSON: ${endpoint}`);
+  }
+}
+
+async function mapLimit(items, concurrency, callback) {
+  const results = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await callback(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+function validateIdentityPart(value, name) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(value) || value === "." || value === "..") {
+    throw new TypeError(`Invalid GitHub ${name}`);
+  }
+  return value;
+}
+
+export function createGitHubWorkspaceAdapter({
+  token,
+  fetchImpl = globalThis.fetch,
+  apiBaseUrl = "https://api.github.com/",
+  limits = {},
+} = {}) {
+  if (typeof token !== "string" || token.trim().length === 0) throw new TypeError("A GitHub API token is required");
+  if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
+  const apiBase = new URL(apiBaseUrl);
+  if (apiBase.protocol !== "https:") throw new TypeError("GitHub API base URL must use HTTPS");
+  const maxFiles = positiveLimit(limits.maxFiles ?? DEFAULT_LIMITS.maxFiles, "maxFiles");
+  const maxFileBytes = positiveLimit(limits.maxFileBytes ?? DEFAULT_LIMITS.maxFileBytes, "maxFileBytes");
+  const maxTotalBytes = positiveLimit(limits.maxTotalBytes ?? DEFAULT_LIMITS.maxTotalBytes, "maxTotalBytes");
+  const maxCandidateBytes = positiveLimit(limits.maxCandidateBytes ?? DEFAULT_LIMITS.maxCandidateBytes, "maxCandidateBytes");
+  const maxJsonBytes = positiveLimit(limits.maxJsonBytes ?? DEFAULT_LIMITS.maxJsonBytes, "maxJsonBytes");
+  const concurrency = positiveLimit(limits.concurrency ?? DEFAULT_LIMITS.concurrency, "concurrency");
+  const ownedRoots = new Set();
+
+  async function getJson(endpoint) {
+    const url = new URL(endpoint.replace(/^\/+/, ""), apiBase);
+    const response = await fetchImpl(url, {
+      method: "GET",
+      redirect: "error",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+      },
+    });
+    if (!response.ok) throw new Error(`GitHub API request failed with HTTP ${response.status}: ${endpoint}`);
+    return readBoundedJson(response, maxJsonBytes, endpoint);
+  }
+
+  async function loadRepository({ owner, repo, ref, expectedCommitSha = null, includePaths = null, workspaceParent = os.tmpdir() } = {}) {
+    owner = validateIdentityPart(owner, "owner");
+    repo = validateIdentityPart(repo, "repository");
+    if (typeof ref !== "string" || ref.trim().length === 0 || ref.length > 256 || /[\r\n\0]/.test(ref)) {
+      throw new TypeError("A bounded Git reference is required");
+    }
+    if (expectedCommitSha !== null && !/^[a-f0-9]{40}$/.test(expectedCommitSha)) {
+      throw new TypeError("expectedCommitSha must be a full Git commit SHA");
+    }
+    const include = includePaths === null ? null : includePaths.map(normalizeRepoPath);
+    const repositoryPrefix = `repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+    const commit = await getJson(`${repositoryPrefix}/commits/${encodeURIComponent(ref)}`);
+    if (!/^[a-f0-9]{40}$/.test(commit.sha ?? "") || !/^[a-f0-9]{40}$/.test(commit.commit?.tree?.sha ?? "")) {
+      throw new Error("GitHub commit response is missing canonical SHA identities");
+    }
+    if (expectedCommitSha && commit.sha !== expectedCommitSha) {
+      throw new Error("GitHub ref moved: resolved commit does not match expectedCommitSha");
+    }
+    const treeSha = commit.commit.tree.sha;
+    const tree = await getJson(`${repositoryPrefix}/git/trees/${treeSha}?recursive=1`);
+    if (tree.truncated === true) throw new Error("GitHub repository tree was truncated; partial workspaces are forbidden");
+    if (!Array.isArray(tree.tree)) throw new Error("GitHub repository tree is malformed");
+
+    const entries = tree.tree.filter((entry) => entry.type === "blob" && (include === null || include.some((prefix) => isWithinPrefix(normalizeRepoPath(entry.path), prefix))));
+    if (entries.length > maxFiles) throw new Error(`Repository exceeds the ${maxFiles}-file workspace limit`);
+    let declaredTotal = 0;
+    const selected = entries.map((entry) => {
+      const relativePath = normalizeRepoPath(entry.path);
+      if (entry.mode !== "100644" && entry.mode !== "100755") {
+        throw new Error(`Unsupported Git file mode for ${relativePath}; symlinks and submodules are denied`);
+      }
+      if (!/^[a-f0-9]{40}$/.test(entry.sha ?? "") || !Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > maxFileBytes) {
+        throw new Error(`Invalid or oversized Git blob metadata for ${relativePath}`);
+      }
+      declaredTotal += entry.size;
+      if (declaredTotal > maxTotalBytes) throw new Error(`Repository exceeds the ${maxTotalBytes}-byte workspace limit`);
+      return { path: relativePath, gitBlobSha: entry.sha, byteLength: entry.size, mode: entry.mode };
+    }).sort((a, b) => a.path.localeCompare(b.path));
+
+    await mkdir(workspaceParent, { recursive: true });
+    const workspaceRoot = await mkdtemp(path.join(workspaceParent, "ngen-github-workspace-"));
+    ownedRoots.add(workspaceRoot);
+    try {
+      const files = await mapLimit(selected, concurrency, async (entry) => {
+        const blob = await getJson(`${repositoryPrefix}/git/blobs/${entry.gitBlobSha}`);
+        if (blob.sha !== entry.gitBlobSha || blob.encoding !== "base64" || typeof blob.content !== "string" || blob.size !== entry.byteLength) {
+          throw new Error(`Git blob response identity mismatch for ${entry.path}`);
+        }
+        const bytes = Buffer.from(blob.content.replace(/\s+/g, ""), "base64");
+        if (bytes.length !== entry.byteLength || gitBlobSha(bytes) !== entry.gitBlobSha) {
+          throw new Error(`Git blob content failed SHA-1 integrity validation for ${entry.path}`);
+        }
+        if (bytes.length > maxFileBytes) throw new Error(`Git blob exceeds file limit for ${entry.path}`);
+        const target = path.resolve(workspaceRoot, ...entry.path.split("/"));
+        if (!target.startsWith(workspaceRoot + path.sep)) throw new Error("Resolved repository path escaped the workspace");
+        await mkdir(path.dirname(target), { recursive: true });
+        const handle = await open(target, "wx", entry.mode === "100755" ? 0o755 : 0o644);
+        try {
+          await handle.writeFile(bytes);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        return Object.freeze({ ...entry, sha256: sha256(bytes) });
+      });
+      const sourceManifest = {
+        schemaVersion: "ngen.github-source.v1",
+        owner, repo, ref, commitSha: commit.sha, treeSha,
+        files: files.map(({ path: filePath, gitBlobSha: blobSha, sha256: fileSha, byteLength, mode }) => ({
+          path: filePath, gitBlobSha: blobSha, sha256: fileSha, byteLength, mode,
+        })),
+      };
+      const workspace = Object.freeze({
+        ...sourceManifest,
+        workspaceRoot,
+        fileCount: files.length,
+        totalBytes: declaredTotal,
+        sourceDigest: sha256(Buffer.from(canonicalJson(sourceManifest))),
+      });
+      return workspace;
+    } catch (error) {
+      await rm(workspaceRoot, { recursive: true, force: true });
+      ownedRoots.delete(workspaceRoot);
+      throw error;
+    }
+  }
+
+  async function createCandidateBundle({ workspace, workspaceRoot = workspace?.workspaceRoot } = {}) {
+    if (!workspace || typeof workspace.workspaceRoot !== "string" || !ownedRoots.has(workspace.workspaceRoot)) {
+      throw new TypeError("Candidate generation requires a live workspace created by this adapter");
+    }
+    const root = path.resolve(workspaceRoot);
+    if (root !== workspace.workspaceRoot) throw new Error("Candidate workspace root cannot be redirected");
+    const baseline = new Map(workspace.files.map((file) => [file.path, file]));
+    const current = new Map();
+    let totalBytes = 0;
+
+    async function walk(directory, relative = "") {
+      const entries = await readdir(directory, { withFileTypes: true });
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        const childRelative = relative ? `${relative}/${entry.name}` : entry.name;
+        const safePath = normalizeRepoPath(childRelative);
+        const absolute = path.join(directory, entry.name);
+        if (entry.isSymbolicLink()) throw new Error(`Candidate contains a symbolic link: ${safePath}`);
+        if (entry.isDirectory()) {
+          await walk(absolute, safePath);
+          continue;
+        }
+        if (!entry.isFile()) throw new Error(`Candidate contains a non-regular file: ${safePath}`);
+        const info = await lstat(absolute);
+        if (!info.isFile() || info.isSymbolicLink()) throw new Error(`Candidate file type changed during scan: ${safePath}`);
+        if (info.size > maxFileBytes) throw new Error(`Candidate file exceeds size limit: ${safePath}`);
+        totalBytes += info.size;
+        if (totalBytes > maxTotalBytes) throw new Error("Candidate workspace exceeds total byte limit");
+        if (current.size >= maxFiles) throw new Error("Candidate workspace exceeds file count limit");
+        const bytes = await readFile(absolute);
+        const mode = (info.mode & 0o111) !== 0 ? "100755" : "100644";
+        current.set(safePath, { bytes, sha256: sha256(bytes), byteLength: bytes.length, mode });
+      }
+    }
+    await walk(root);
+
+    const changes = [];
+    let candidateBytes = 0;
+    for (const [filePath, file] of current) {
+      const original = baseline.get(filePath);
+      if (original && original.sha256 === file.sha256 && original.mode === file.mode) continue;
+      candidateBytes += file.byteLength;
+      if (candidateBytes > maxCandidateBytes) throw new Error("Candidate patch exceeds the bounded change-set size");
+      changes.push({
+        path: filePath,
+        action: original ? "modify" : "add",
+        ...(original ? { baseBlobSha: original.gitBlobSha } : {}),
+        sha256: file.sha256,
+        byteLength: file.byteLength,
+        mode: file.mode,
+        contentBase64: file.bytes.toString("base64"),
+      });
+    }
+    for (const [filePath, original] of baseline) {
+      if (!current.has(filePath)) {
+        changes.push({ path: filePath, action: "delete", baseBlobSha: original.gitBlobSha, sha256: null, byteLength: 0, mode: original.mode });
+      }
+    }
+    changes.sort((a, b) => a.path.localeCompare(b.path));
+    const unsignedBundle = {
+      schemaVersion: "ngen.github-candidate.v1",
+      source: {
+        owner: workspace.owner, repo: workspace.repo, baseCommitSha: workspace.commitSha,
+        treeSha: workspace.treeSha, sourceDigest: workspace.sourceDigest,
+      },
+      changeCount: changes.length,
+      changedBytes: candidateBytes,
+      changes,
+    };
+    return Object.freeze({
+      ...unsignedBundle,
+      candidateDigest: sha256(Buffer.from(canonicalJson(unsignedBundle))),
+    });
+  }
+
+  async function disposeWorkspace(workspace) {
+    const root = workspace?.workspaceRoot;
+    if (typeof root !== "string" || !ownedRoots.has(root)) throw new Error("Workspace is not owned by this adapter");
+    await rm(root, { recursive: true, force: true });
+    ownedRoots.delete(root);
+    return true;
+  }
+
+  return Object.freeze({ loadRepository, createCandidateBundle, disposeWorkspace });
+}
