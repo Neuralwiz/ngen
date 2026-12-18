@@ -133,3 +133,16 @@ ADR-003 defines a bounded, digest-verified snapshot-in / observation-out contrac
 - No Cloudflare resources were created or deployed.
 - Existing provider interface remains local-prototype-only until the snapshot contract is implemented.
 - Untrusted repository execution remains blocked.
+
+
+## Workspace snapshotter prototype (2026-12-18)
+
+A first local implementation now exists in `kernel/workspace-snapshot.mjs`, with focused tests in `test/workspace-snapshot.test.mjs`.
+
+- Deterministic canonical manifest bytes and SHA-256 snapshot identity.
+- Content-addressed blobs with per-file digest and length verification.
+- Explicit scopes, bounded entries/files/total bytes/manifest size, sorted paths and normalized executable-bit metadata.
+- Rejects traversal, backslash ambiguity, non-NFC paths, symlinks, hard links, special files, sensitive/protected paths, overlapping scopes, duplicate paths and malformed/unreferenced snapshot data.
+- Detects ordinary file mutation during reads using file identity and metadata checks.
+
+This remains a local snapshotter prototype, not an immutable-source security boundary. It is not yet wired into the execution gate, has no remote blob-transfer service, and does not provide a Cloudflare adapter. The caller must keep the source workspace quiescent while snapshotting. Untrusted repository execution remains blocked.
