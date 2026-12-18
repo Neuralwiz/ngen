@@ -10,6 +10,8 @@
   "scripts": {
     "test": "node --test",
     "test:bootstrap": "node --test test/bootstrap-loop.test.mjs test/bootstrap-fixture.test.mjs",
-    "demo:bootstrap": "node examples/run-bootstrap-fixture.mjs"
+    "demo:bootstrap": "node examples/run-bootstrap-fixture.mjs",
+    "cloudflare:dev": "npx wrangler@4 dev --config cloudflare/wrangler.jsonc",
+    "cloudflare:deploy": "npx wrangler@4 deploy --config cloudflare/wrangler.jsonc"
   }
 }
