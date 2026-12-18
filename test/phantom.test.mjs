@@ -239,9 +239,10 @@ function makeContainerReceipt({ workId, attemptId, commandId, snapshotRef, snaps
   return receipt;
 }
 
-async function appendProviderVerifiedCompletion(store, workId, digest, { omitVerifierReceipt = false, tamperVerifierReceipt = false } = {}) {
+async function appendProviderVerifiedCompletion(store, workId, digest, { omitVerifierReceipt = false, tamperVerifierReceipt = false, sameProvider = false } = {}) {
   const executionProvider = { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "a".repeat(64) };
-  const verificationProvider = { id: "cloudflare.verification-container", version: "1.0.0", runtimeDigest: "b".repeat(64) };
+  const verificationProvider = { id: sameProvider ? executionProvider.id : "cloudflare.verification-container", version: "1.0.0", runtimeDigest: "b".repeat(64) };
+  const snapshotDigest = "c".repeat(64);
   const executionAttemptId = "123e4567-e89b-42d3-a456-426614174000";
   const verificationAttemptId = "123e4567-e89b-42d3-a456-426614174001";
   const executionSnapshotRef = "ngen1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -251,12 +252,12 @@ async function appendProviderVerifiedCompletion(store, workId, digest, { omitVer
   const commandDigest = "1".repeat(64);
   const executionReceipt = makeContainerReceipt({
     workId, attemptId: executionAttemptId, commandId: executionCommand,
-    snapshotRef: executionSnapshotRef, snapshotSha256: digest, imageDigest: executionProvider.runtimeDigest,
+    snapshotRef: executionSnapshotRef, snapshotSha256: snapshotDigest, imageDigest: executionProvider.runtimeDigest,
     stdout: "execution-ok",
   });
   let verificationReceipt = makeContainerReceipt({
     workId, attemptId: verificationAttemptId, commandId: verificationCommand,
-    snapshotRef: verificationSnapshotRef, snapshotSha256: digest, imageDigest: verificationProvider.runtimeDigest,
+    snapshotRef: verificationSnapshotRef, snapshotSha256: snapshotDigest, imageDigest: verificationProvider.runtimeDigest,
     stdout: "verification-ok",
   });
   if (tamperVerifierReceipt) verificationReceipt.imageDigest = "c".repeat(64);
@@ -282,7 +283,7 @@ async function appendProviderVerifiedCompletion(store, workId, digest, { omitVer
       outcome: "completed", exitCode: 0, timedOut: false, outputTruncated: false,
       providerIdentity: executionProvider, providerReceipt: executionReceipt,
       attemptId: executionAttemptId, executionAttempt: 1, commandDefinitionDigest: commandDigest,
-      workspaceSnapshotRef: executionSnapshotRef, workspaceSnapshotSha256: digest,
+      workspaceSnapshotRef: executionSnapshotRef, workspaceSnapshotSha256: snapshotDigest,
       snapshotReadBackVerified: true,
     },
   });
@@ -293,7 +294,7 @@ async function appendProviderVerifiedCompletion(store, workId, digest, { omitVer
       executionMode: "sandbox-provider", providerIdentity: verificationProvider,
       ...(omitVerifierReceipt ? {} : { providerReceipt: verificationReceipt }),
       attemptId: verificationAttemptId, executionAttempt: 1, commandDefinitionDigest: commandDigest,
-      workspaceSnapshotRef: verificationSnapshotRef, workspaceSnapshotSha256: digest,
+      workspaceSnapshotRef: verificationSnapshotRef, workspaceSnapshotSha256: snapshotDigest,
       workspaceTargetPath: "src/target.mjs", workspaceTargetSha256: digest,
       targetPath: "src/target.mjs", targetDigest: digest,
       snapshotReadBackVerified: true,
@@ -347,4 +348,14 @@ test("PHANTOM rejects missing or tampered Cloudflare verifier receipts", async (
     assert.equal(challenge.verdict, "FAIL");
     assert.equal(challenge.finding, "DIVERGENCE");
   }
+});
+
+
+test("PHANTOM rejects an execution provider reused as the verifier identity", async (t) => {
+  const store = await makeStore(t);
+  const digest = "d".repeat(64);
+  await appendProviderVerifiedCompletion(store, "work-same-provider", digest, { sameProvider: true });
+  const challenge = challengeCompletion({ events: await store.readEvents(), workId: "work-same-provider", observedTargetDigest: digest });
+  assert.equal(challenge.verdict, "FAIL");
+  assert.equal(challenge.finding, "DIVERGENCE");
 });
