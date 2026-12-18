@@ -239,7 +239,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
         await store.appendEvent({
           workId: work.id,
           type: "verification.completed",
-          payload: { verdict: lastResult.verdict, targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs },
+          payload: { idempotencyKey, verdict: lastResult.verdict, targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs },
         });
 
         await transition(work.id, "COMMIT_OR_ROLLBACK", { verdict: lastResult.verdict });
@@ -247,7 +247,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           await store.appendEvent({
             workId: work.id,
             type: "work.completed",
-            payload: { status: "verified", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, delivery: "isolated-workspace-only; no git commit or external write" },
+            payload: { idempotencyKey, status: "verified", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, delivery: "isolated-workspace-only; no git commit or external write" },
           });
           return { status: "COMPLETED", verdict: "PASS", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, attempts: attempts + 1 };
         }
