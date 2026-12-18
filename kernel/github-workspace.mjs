@@ -3,6 +3,7 @@ import { constants as fsConstants } from "node:fs";
 import { mkdir, mkdtemp, open, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createWorkspaceSnapshot } from "./workspace-snapshot.mjs";
 
 const DEFAULT_LIMITS = Object.freeze({
   maxFiles: 3_000,
@@ -349,13 +350,16 @@ export function createGitHubWorkspaceAdapter({
     });
   }
 
-  async function recordCandidateBundle({ store, workId, candidate } = {}) {
+  async function recordCandidateBundle({ store, workId, candidate, workspace } = {}) {
     if (!store || typeof store.readEvents !== "function" ||
         typeof store.putArtifact !== "function" || typeof store.appendEvent !== "function") {
       throw new TypeError("Candidate recording requires an event store with readEvents, putArtifact and appendEvent");
     }
     if (typeof workId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(workId)) {
       throw new TypeError("Candidate recording requires a stable Work ID");
+    }
+    if (!workspace || typeof workspace.workspaceRoot !== "string" || !ownedRoots.has(workspace.workspaceRoot)) {
+      throw new TypeError("Candidate recording requires the live pinned workspace");
     }
     if (!candidate || candidate.schemaVersion !== "ngen.github-candidate.v1" ||
         !Array.isArray(candidate.changes) || candidate.changeCount !== candidate.changes.length ||
@@ -416,7 +420,7 @@ export function createGitHubWorkspaceAdapter({
       source.owner === candidateSource?.owner && source.repo === candidateSource?.repo &&
       source.ref === candidateSource?.ref && source.commitSha === candidateSource?.baseCommitSha &&
       source.treeSha === candidateSource?.treeSha && source.sourceDigest === candidateSource?.sourceDigest;
-    if (!sameSource(acceptedSource) || !sameSource(completedSource)) {
+    if (!sameSource(acceptedSource) || !sameSource(completedSource) || !sameSource(workspace.sourceProvenance)) {
       throw new Error("Candidate base commit does not match the Work's accepted and completed GitHub source");
     }
     if (events.some((event) => event.type === "github.candidate_prepared")) {
@@ -437,6 +441,25 @@ export function createGitHubWorkspaceAdapter({
     const verifiedTargetPath = completion.payload?.verificationTargetPath;
     const verifiedTargetSha256 = completion.payload?.verificationTargetSha256;
     const verifiedSnapshotSha256 = completion.payload?.verificationSnapshotSha256;
+    const protectedPaths = acceptance.payload?.protectedPaths;
+    const snapshotLimits = acceptance.payload?.snapshotLimits ?? {};
+    if (!Array.isArray(protectedPaths) || !snapshotLimits || typeof snapshotLimits !== "object" || Array.isArray(snapshotLimits)) {
+      throw new Error("Work journal is missing the exact protected snapshot policy");
+    }
+    const currentSnapshot = await createWorkspaceSnapshot({
+      workspaceRoot: workspace.workspaceRoot,
+      allowedPaths,
+      protectedPaths,
+      readOnlyPaths: readOnlyPaths,
+      limits: snapshotLimits,
+    });
+    if (currentSnapshot.snapshotSha256 !== verifiedSnapshotSha256) {
+      throw new Error("Workspace no longer matches the exact snapshot independently verified by NGEN");
+    }
+    const currentCandidate = await createCandidateBundle({ workspace });
+    if (currentCandidate.candidateDigest !== candidateDigest) {
+      throw new Error("Candidate bundle no longer matches the live pinned workspace");
+    }
     if (typeof verifiedTargetPath !== "string" || !/^[a-f0-9]{64}$/.test(verifiedTargetSha256 ?? "") ||
         !/^[a-f0-9]{64}$/.test(verifiedSnapshotSha256 ?? "")) {
       throw new Error("Verified Work completion is missing its exact target-file binding");
