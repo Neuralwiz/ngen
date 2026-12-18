@@ -606,6 +606,7 @@ test("verification evidence preserves the reconciled Cloudflare provider receipt
           commandId: "fixture.verify", exitCode: 0, signal: null, timedOut: false,
           spawnError: null, stdout: "tests passed", stderr: "", outputTruncated: false,
           executionMode: "sandbox-provider",
+          snapshotReadBackVerified: true,
           providerIdentity: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "c".repeat(64) },
           providerReceipt: receipt,
         };
@@ -761,4 +762,26 @@ test("execution receipt is journaled before an output-artifact storage failure",
   assert.equal(settled.payload.providerReceipt.receiptSha256, receipt.receiptSha256);
   assert.ok(events.some((event) => event.type === "operation.evidence_failed" && /artifact storage outage/i.test(event.payload.error)));
   assert.ok(events.some((event) => event.type === "verification.command_observed" && event.payload.providerIdentity.id === "test.verifier-journal"));
+});
+
+
+test("sandbox verification cannot PASS without the R2 read-back attestation", async () => {
+  const result = await verifyWork({
+    workId: "work-no-readback-attestation",
+    commandIds: ["fixture.verify"],
+    targetDigest: "a".repeat(64),
+    gate: {
+      async runVerificationAllowlisted() {
+        return {
+          commandId: "fixture.verify", exitCode: 0, signal: null, timedOut: false,
+          spawnError: null, stdout: "tests passed", stderr: "", outputTruncated: false,
+          executionMode: "sandbox-provider",
+          snapshotReadBackVerified: false,
+          providerIdentity: { id: "test.verifier", version: "1.0.0", runtimeDigest: "b".repeat(64) },
+        };
+      },
+    },
+    store: { async putArtifact(value) { return { ref: "artifact:" + String(value).length }; } },
+  });
+  assert.equal(result.verdict, "INCONCLUSIVE");
 });
