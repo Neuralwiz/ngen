@@ -29,6 +29,7 @@ function baseDecision(input, fields) {
     budgetRemaining: input.budgetRemaining,
     targetDigest: input.targetDigest,
     scopeDigest: input.scopeDigest,
+    claimDigest: HASH.test(input.claim?.evidenceDigest ?? "") ? input.claim.evidenceDigest : null,
     ...fields,
   };
   return Object.freeze({ ...decision, decisionDigest: sha256(canonicalJson(decision)) });
@@ -42,7 +43,7 @@ function stop(input, action, reason, extra = {}) {
     requireOwner: false,
     verifiedFinding: false,
     adjudicationReceiptDigest: null,
-    claimId: input.claim?.claimId ?? null,
+    claimId: ID.test(input.claim?.claimId ?? "") ? input.claim.claimId : null,
     ...extra,
   });
 }
@@ -220,6 +221,13 @@ export function assertAdversarialStopDecision(decision) {
   }
   const { decisionDigest, ...body } = decision;
   if (sha256(canonicalJson(body)) !== decisionDigest) throw new Error("Adversarial stop decision digest mismatch");
+  if (decision.claimId === null && decision.claimDigest !== null) {
+    throw new Error("A stop decision without a finding claim cannot carry a claim digest");
+  }
+  if (decision.claimId !== null &&
+      (!ID.test(decision.claimId) || !HASH.test(decision.claimDigest ?? ""))) {
+    throw new Error("A stop decision claim must be bound to the exact claim evidence digest");
+  }
   if (decision.verifiedFinding && (
     decision.action !== "stop_experiment_verified_finding" ||
     decision.stopExperiment !== true || decision.revokeRunPermit !== true ||
