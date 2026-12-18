@@ -168,6 +168,9 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           observedFiles: observed,
           allowedExecutionCommandIds: executionCommandIds,
           allowedVerificationCommandIds: verificationCommandIds,
+          allowedPaths: grant.allowedPaths,
+          snapshotReadOnlyPaths: grant.snapshotReadOnlyPaths ?? [],
+          sourceProvenance: work.sourceProvenance ?? null,
           previousVerdict: lastResult?.verdict ?? null,
           lastExecutionResult,
         };
