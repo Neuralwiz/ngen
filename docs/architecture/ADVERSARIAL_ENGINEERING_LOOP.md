@@ -76,7 +76,7 @@ The current Bootstrap Core states remain the authoritative Work lifecycle. These
 - Recomputes candidate, harness, scope and artifact digests.
 - Replays the claimed input sequence from a clean baseline and records raw results.
 - Returns exactly PASS, FAIL or INCONCLUSIVE. Missing, stale, contradictory, truncated or unbound evidence is INCONCLUSIVE.
-- A separate Durable Object class alone is not enough if it shares the same mutable image, registry or evaluator trust root.
+- Separate Durable Object classes, registries and image definitions improve separation, but do not alone establish an independent trust root. The evaluator source, build provenance and protected test inputs must be pinned and independently governed.
 
 ## 5. ExploitReceipt contract
 
@@ -167,7 +167,7 @@ PHANTOM may report divergence, missing coverage or inconsistency. It never issue
 Keep the kernel provider-neutral. The first provider candidate remains Cloudflare Durable Object Containers, with one fresh container per attempt, outbound Internet disabled, no credentials, exact image digest, bounded resource/time/output limits and confirmed destruction.
 
 Before production acceptance:
-- Split execution and verification image build roots and command registries.
+- Execution and verification now have separate command registries and separate Dockerfile build definitions. They still share the Worker source repository and need independently pinned evaluator provenance.
 - Verify that the runtime image actually started matches the configured digest.
 - Add explicit `/cancel` or equivalent provider cancellation keyed by Work, attempt and fence.
 - Make cancellation idempotent and race-safe with start, result, artifact upload and completion.
