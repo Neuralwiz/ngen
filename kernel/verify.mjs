@@ -46,6 +46,9 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       `executionMode: ${result.executionMode ?? "unknown"}`,
       `providerIdentity: ${result.providerIdentity ? JSON.stringify(result.providerIdentity) : "none"}`,
       `providerReceipt: ${result.providerReceipt ? JSON.stringify(result.providerReceipt) : "none"}`,
+      `workspaceSnapshotRef: ${result.workspaceSnapshotRef ?? "none"}`,
+      `workspaceSnapshotSha256: ${result.workspaceSnapshotSha256 ?? "none"}`,
+      `snapshotReadBackVerified: ${result.snapshotReadBackVerified ?? false}`,
       `trustedHostReason: ${result.trustedHostReason ?? "none"}`,
       `stdout:\n${result.stdout}`,
       `stderr:\n${result.stderr}`,
@@ -75,6 +78,10 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       break;
     }
     // Never certify success when execution or its evidence is incomplete.
+    if (result.executionMode === "sandbox-provider" && result.snapshotReadBackVerified !== true) {
+      verdict = "INCONCLUSIVE";
+      break;
+    }
     if (result.timedOut || result.spawnError || result.exitCode === null ||
         result.signal !== null && result.signal !== undefined || result.outputTruncated) {
       verdict = "INCONCLUSIVE";

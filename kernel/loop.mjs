@@ -264,6 +264,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
               providerReceipt: result.providerReceipt ?? null,
               workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
               workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+              snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
               stdout: result.stdout,
               stderr: result.stderr,
             }, null, 2), { mediaType: "application/vnd.ngen.execution-result+json" });
