@@ -562,3 +562,60 @@ test("re-running completed Work returns INCONCLUSIVE if workspace changed after 
   assert.equal(recovered.verdict, "INCONCLUSIVE");
   assert.match(recovered.reason, /workspace content differs/i);
 });
+
+
+test("verification evidence preserves the reconciled Cloudflare provider receipt", async () => {
+  const receipt = {
+    protocolVersion: "ngen.container-receipt.v1",
+    workId: "evidence-work",
+    attemptId: "123e4567-e89b-42d3-a456-426614174000",
+    executionAttempt: 1,
+    snapshotRef: "ngen1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    snapshotSha256: "a".repeat(64),
+    commandId: "fixture.verify",
+    commandDefinitionDigest: "b".repeat(64),
+    imageRef: "registry.cloudflare.com/account/ngen@sha256:" + "c".repeat(64),
+    imageDigest: "c".repeat(64),
+    networkPolicy: "deny",
+    credentialsPolicy: "deny",
+    startedAt: 10,
+    finishedAt: 20,
+    containerDestroyed: true,
+    exitCode: 0,
+    timedOut: false,
+    stdoutSha256: "d".repeat(64),
+    stderrSha256: "e".repeat(64),
+    receiptSha256: "f".repeat(64),
+  };
+  const artifacts = [];
+  const result = await verifyWork({
+    workId: "evidence-work",
+    commandIds: ["fixture.verify"],
+    targetDigest: "9".repeat(64),
+    gate: {
+      async runAllowlisted() {
+        return {
+          commandId: "fixture.verify", exitCode: 0, signal: null, timedOut: false,
+          spawnError: null, stdout: "tests passed", stderr: "", outputTruncated: false,
+          executionMode: "sandbox-provider",
+          providerIdentity: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "c".repeat(64) },
+          providerReceipt: receipt,
+        };
+      },
+    },
+    store: {
+      async putArtifact(content) {
+        const bytes = Buffer.isBuffer(content) ? Buffer.from(content) : Buffer.from(String(content));
+        artifacts.push(bytes);
+        return { ref: "artifact:" + artifacts.length, digest: createHash("sha256").update(bytes).digest("hex") };
+      },
+    },
+  });
+  assert.equal(result.verdict, "PASS");
+  assert.equal(result.observations[0].providerReceipt.receiptSha256, receipt.receiptSha256);
+  const outputArtifact = artifacts[0].toString("utf8");
+  assert.match(outputArtifact, /providerReceipt:/);
+  assert.match(outputArtifact, /ngen\.container-receipt\.v1/);
+  const verdictArtifact = JSON.parse(artifacts.at(-1).toString("utf8"));
+  assert.equal(verdictArtifact.observations[0].providerReceipt.receiptSha256, receipt.receiptSha256);
+});

@@ -24,6 +24,7 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       `timedOut: ${result.timedOut}`,
       `executionMode: ${result.executionMode ?? "unknown"}`,
       `providerIdentity: ${result.providerIdentity ? JSON.stringify(result.providerIdentity) : "none"}`,
+      `providerReceipt: ${result.providerReceipt ? JSON.stringify(result.providerReceipt) : "none"}`,
       `trustedHostReason: ${result.trustedHostReason ?? "none"}`,
       `stdout:\n${result.stdout}`,
       `stderr:\n${result.stderr}`,
@@ -39,6 +40,7 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       outputTruncated: result.outputTruncated,
       executionMode: result.executionMode ?? "unknown",
       providerIdentity: result.providerIdentity ?? null,
+      providerReceipt: result.providerReceipt ?? null,
       trustedHostReason: result.trustedHostReason ?? null,
       evidenceRef: evidence,
     });
