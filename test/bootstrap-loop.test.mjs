@@ -6,6 +6,7 @@ import test from "node:test";
 import { createExecutionGate } from "../kernel/gate.mjs";
 import { createBootstrapLoop } from "../kernel/loop.mjs";
 import { createEventStore } from "../kernel/store.mjs";
+import { createExecutionProvenance } from "../kernel/provenance.mjs";
 
 async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-bootstrap-"));
@@ -73,6 +74,12 @@ test("bootstrap loop applies a scoped patch and returns an evidence-backed PASS"
   assert.match(verdict.toString("utf8"), /"verdict": "PASS"/);
   const events = await env.store.readEvents("pass-1");
   assert.ok(events.some((event) => event.type === "work.completed"));
+  const accepted = events.find((event) => event.type === "work.accepted");
+  const completed = events.find((event) => event.type === "work.completed");
+  assert.equal(accepted.payload.executionProvenanceDigest, result.executionProvenanceDigest);
+  assert.equal(completed.payload.executionProvenanceDigest, result.executionProvenanceDigest);
+  assert.equal(accepted.payload.executionProvenance.runtimeObserved.nodeVersion, process.version);
+  assert.equal(accepted.payload.executionProvenance.evidenceClass, "runtime-observed-plus-host-reported");
   assert.ok(events.some((event) => event.type === "operation.settled"));
 });
 
@@ -381,4 +388,15 @@ test("reconciliation rejects settlements that precede their operation intent", a
   const result = await env.loop.reconcile({ ...work("reconcile-order-1"), allowedPaths: ["src"] });
   assert.equal(result.status, "INCONCLUSIVE");
   assert.match(result.reason, /appears before its durable intent/i);
+});
+
+
+test("execution provenance validates host-reported digests and labels their trust boundary", () => {
+  const lockfileSha256 = "a".repeat(64);
+  const provenance = createExecutionProvenance({ hostReported: { lockfileSha256 } });
+  assert.equal(provenance.manifest.hostReported.lockfileSha256, lockfileSha256);
+  assert.match(provenance.digest, /^[a-f0-9]{64}$/);
+  assert.match(provenance.manifest.limitations[0], /does not independently attest/i);
+  assert.throws(() => createExecutionProvenance({ hostReported: { lockfileSha256: "not-a-digest" } }), /SHA-256 digest/i);
+  assert.throws(() => createExecutionProvenance({ hostReported: { secret: "do-not-accept" } }), /unsupported/i);
 });
