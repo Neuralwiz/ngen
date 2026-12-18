@@ -275,7 +275,6 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         ...raw,
         executionMode: "sandbox-provider",
         providerIdentity,
-        providerAssertion: raw.providerAssertion ?? null,
       };
     }
 
