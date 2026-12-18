@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -341,5 +341,38 @@ test("Cloudflare container provider receipt is preserved only after full reconci
   assert.equal(result.providerReceipt.containerDestroyed, true);
   assert.equal(result.providerReceipt.workId, "work-cloudflare-receipt-ok");
   assert.equal(result.attemptId, staged.attemptId);
+  gate.endWork();
+});
+
+
+test("remote snapshot includes protected verifier files without granting the agent write access", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-readonly-verifier-"));
+  await mkdir(path.join(root, "src"), { recursive: true });
+  await mkdir(path.join(root, "test"), { recursive: true });
+  await writeFile(path.join(root, "src", "candidate.mjs"), "export const candidate = true;\n");
+  await writeFile(path.join(root, "test", "acceptance.test.mjs"), "assert.equal(true, true);\n");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let captured;
+  const gate = createExecutionGate({
+    workspaceRoot: root,
+    allowedPaths: ["src"],
+    protectedPaths: ["test"],
+    snapshotReadOnlyPaths: ["test"],
+    commands: { "test.command": { executable: process.execPath, args: ["-e", "process.exit(0)"] } },
+    workspaceSnapshotStore: createSnapshotStore((snapshot) => { captured = snapshot; }),
+    executionProvider: { identity, capabilities, async execute() { return observation; } },
+  });
+  await gate.beginWork({ workId: "work-readonly-verifier", allowedPaths: ["src"], commandIds: ["test.command"] });
+  await gate.runAllowlisted("test.command");
+  assert.deepEqual(captured.manifest.entries.map((entry) => entry.path), [
+    "src/candidate.mjs",
+    "test/acceptance.test.mjs",
+  ]);
+  assert.deepEqual(captured.readOnlyPaths, ["test"]);
+  await assert.rejects(() => gate.patchCas({
+    path: "test/acceptance.test.mjs",
+    expectedSha256: "a".repeat(64),
+    content: "tampered",
+  }), /outside the Work grant|protected from agent writes/i);
   gate.endWork();
 });
