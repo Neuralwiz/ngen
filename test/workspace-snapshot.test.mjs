@@ -204,8 +204,8 @@ test("snapshot includes sealed read-only paths while protecting them from mutati
   }), /must also be protected/i);
   await assert.rejects(() => createWorkspaceSnapshot({
     workspaceRoot: root,
-    allowedPaths: ["src"],
+    allowedPaths: ["test"],
     protectedPaths: ["test"],
-    readOnlyPaths: ["test/acceptance.test.mjs"],
+    readOnlyPaths: ["test"],
   }), /overlap/i);
 });
