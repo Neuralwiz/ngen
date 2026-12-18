@@ -105,7 +105,12 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         !Number.isSafeInteger(requestedDuration) || requestedDuration <= 0) {
       throw new TypeError("Work budgets must be positive safe integers");
     }
+    const fencingLease = fencingAdapter ? await fencingAdapter.acquire({ workspaceRoot: root, allowedPaths: [...scopes] }) : null;
+    if (fencingAdapter && (!fencingLease || !Number.isSafeInteger(fencingLease.token) || fencingLease.token <= 0)) {
+      throw new Error("Fencing adapter returned an invalid monotonic token");
+    }
     active = {
+      fencingToken: fencingLease?.token ?? null,
       scopes,
       commandIds: new Set(commandIds),
       startedAt: Date.now(),
@@ -179,6 +184,17 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     }
     const next = Buffer.isBuffer(content) ? content : Buffer.from(content);
     if (next.byteLength > maximumPatchBytes) throw new Error("Patch exceeds the configured size limit");
+    if (fencingAdapter) {
+      const grant = requireActive();
+      const result = await fencingAdapter.commitPatchCas({
+        workspaceRoot: root, relativePath: normalized, expectedSha256, content: next, fencingToken: grant.fencingToken,
+      });
+      if (!result || typeof result.applied !== "boolean" || (result.applied && !/^[a-f0-9]{64}$/.test(result.sha256 ?? ""))) {
+        throw new Error("Fencing adapter returned an invalid atomic commit result");
+      }
+      return { ...result, previousSha256: result.previousSha256 ?? currentDigest, byteLength: result.applied ? next.byteLength : 0, fencingToken: grant.fencingToken };
+    }
+    if (requireFencing) throw new Error("Fenced write is unavailable");
     const temporary = path.join(path.dirname(resolved.candidate), `.${path.basename(resolved.candidate)}.${randomUUID()}.tmp`);
     const handle = await open(temporary, "wx", resolved.stat.mode & 0o777);
     try {
