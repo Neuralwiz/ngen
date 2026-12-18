@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -208,4 +209,162 @@ test("PHANTOM requires a post-verification target observation before completion 
   });
   assert.equal(result.verdict, "INCONCLUSIVE");
   assert.equal(result.finding, "UNKNOWN");
+});
+
+
+const sha256Text = (value) => createHash("sha256").update(value).digest("hex");
+function makeContainerReceipt({ workId, attemptId, commandId, snapshotRef, snapshotSha256, imageDigest, stdout = "ok" }) {
+  const receipt = {
+    protocolVersion: "ngen.container-receipt.v1",
+    workId,
+    attemptId,
+    executionAttempt: 1,
+    snapshotRef,
+    snapshotSha256,
+    commandId,
+    commandDefinitionDigest: "1".repeat(64),
+    imageRef: "registry.cloudflare.com/account/ngen@sha256:" + imageDigest,
+    imageDigest,
+    networkPolicy: "deny",
+    credentialsPolicy: "deny",
+    startedAt: 10,
+    finishedAt: 20,
+    containerDestroyed: true,
+    exitCode: 0,
+    timedOut: false,
+    stdoutSha256: sha256Text(stdout),
+    stderrSha256: sha256Text(""),
+  };
+  receipt.receiptSha256 = sha256Text(JSON.stringify(receipt));
+  return receipt;
+}
+
+async function appendProviderVerifiedCompletion(store, workId, digest, { omitVerifierReceipt = false, tamperVerifierReceipt = false, sameProvider = false } = {}) {
+  const executionProvider = { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "a".repeat(64) };
+  const verificationProvider = { id: sameProvider ? executionProvider.id : "cloudflare.verification-container", version: "1.0.0", runtimeDigest: "b".repeat(64) };
+  const snapshotDigest = "c".repeat(64);
+  const executionAttemptId = "123e4567-e89b-42d3-a456-426614174000";
+  const verificationAttemptId = "123e4567-e89b-42d3-a456-426614174001";
+  const executionSnapshotRef = "ngen1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const verificationSnapshotRef = "ngen1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const executionCommand = "ngen.node-tests";
+  const verificationCommand = "ngen.node-tests";
+  const commandDigest = "1".repeat(64);
+  const executionReceipt = makeContainerReceipt({
+    workId, attemptId: executionAttemptId, commandId: executionCommand,
+    snapshotRef: executionSnapshotRef, snapshotSha256: snapshotDigest, imageDigest: executionProvider.runtimeDigest,
+    stdout: "execution-ok",
+  });
+  let verificationReceipt = makeContainerReceipt({
+    workId, attemptId: verificationAttemptId, commandId: verificationCommand,
+    snapshotRef: verificationSnapshotRef, snapshotSha256: snapshotDigest, imageDigest: verificationProvider.runtimeDigest,
+    stdout: "verification-ok",
+  });
+  if (tamperVerifierReceipt) verificationReceipt.imageDigest = "c".repeat(64);
+  await store.appendEvent({
+    workId, type: "work.accepted",
+    payload: {
+      executionCommandIds: [executionCommand],
+      verificationCommandIds: [verificationCommand],
+      executionProvider: { mode: "sandbox-provider", provider: executionProvider },
+      verificationProvider: { mode: "independent-sandbox-provider", provider: verificationProvider },
+      snapshotReadOnlyPaths: ["test"],
+    },
+  });
+  const key = "provider-completion-" + workId;
+  await store.appendEvent({
+    workId, type: "operation.started",
+    payload: { idempotencyKey: key, capability: "exec.run_allowlisted", commandId: executionCommand, proposedSha256: digest },
+  });
+  await store.appendEvent({
+    workId, type: "operation.settled",
+    payload: {
+      idempotencyKey: key, capability: "exec.run_allowlisted", commandId: executionCommand,
+      outcome: "completed", exitCode: 0, timedOut: false, outputTruncated: false,
+      providerIdentity: executionProvider, providerReceipt: executionReceipt,
+      attemptId: executionAttemptId, executionAttempt: 1, commandDefinitionDigest: commandDigest,
+      workspaceSnapshotRef: executionSnapshotRef, workspaceSnapshotSha256: snapshotDigest,
+      snapshotReadBackVerified: true,
+    },
+  });
+  const patchKey = "patch-" + workId;
+  await store.appendEvent({
+    workId, type: "operation.started",
+    payload: { idempotencyKey: patchKey, capability: "fs.patch_cas", proposedSha256: digest },
+  });
+  await store.appendEvent({
+    workId, type: "operation.settled",
+    payload: { idempotencyKey: patchKey, outcome: "applied", resultSha256: digest },
+  });
+  await store.appendEvent({
+    workId, type: "verification.command_observed",
+    payload: {
+      commandId: verificationCommand, exitCode: 0, timedOut: false, outputTruncated: false,
+      executionMode: "sandbox-provider", providerIdentity: verificationProvider,
+      ...(omitVerifierReceipt ? {} : { providerReceipt: verificationReceipt }),
+      attemptId: verificationAttemptId, executionAttempt: 1, commandDefinitionDigest: commandDigest,
+      workspaceSnapshotRef: verificationSnapshotRef, workspaceSnapshotSha256: snapshotDigest,
+      workspaceTargetPath: "src/target.mjs", workspaceTargetSha256: digest,
+      targetPath: "src/target.mjs", targetDigest: digest,
+      snapshotReadBackVerified: true,
+    },
+  });
+  await store.appendEvent({
+    workId, type: "verification.completed",
+    payload: {
+      idempotencyKey: patchKey, verdict: "PASS", targetDigest: digest,
+      evidenceRefs: [{ algorithm: "sha256", digest: "f".repeat(64), byteLength: 16 }],
+    },
+  });
+  await store.appendEvent({
+    workId, type: "target.observed",
+    payload: { idempotencyKey: patchKey, path: "src/target.mjs", sha256: digest },
+  });
+  await store.appendEvent({
+    workId, type: "work.completed",
+    payload: { idempotencyKey: patchKey, status: "verified", targetDigest: digest },
+  });
+}
+
+test("PHANTOM reconciles separate execution and verifier container receipts without exposing raw receipts", async (t) => {
+  const store = await makeStore(t);
+  const digest = "a".repeat(64);
+  await appendProviderVerifiedCompletion(store, "work-container-proof", digest);
+  const events = await store.readEvents();
+  const projection = reconstructWorkTimeline({ events, workId: "work-container-proof" });
+  assert.equal(projection.summary.providerReceiptCount, 2);
+  assert.equal(projection.summary.providerReceiptAnomalies, 0);
+  assert.equal(projection.summary.snapshotReadBackAttestedCount, 2);
+  const verifierEvent = projection.timeline.find((event) => event.type === "verification.command_observed");
+  assert.ok(verifierEvent.payload.providerReceiptDigest);
+  assert.equal(verifierEvent.payload.containerDestroyed, true);
+  assert.equal(verifierEvent.payload.snapshotReadBackVerified, true);
+  assert.equal("providerReceipt" in verifierEvent.payload, false);
+  const challenge = challengeCompletion({ events, workId: "work-container-proof", observedTargetDigest: digest });
+  assert.equal(challenge.verdict, "INCONCLUSIVE");
+  assert.equal(challenge.finding, "CONSISTENT_WITH_OBSERVATION");
+});
+
+test("PHANTOM rejects missing or tampered Cloudflare verifier receipts", async (t) => {
+  for (const [workId, options] of [
+    ["work-missing-verifier-receipt", { omitVerifierReceipt: true }],
+    ["work-tampered-verifier-receipt", { tamperVerifierReceipt: true }],
+  ]) {
+    const store = await makeStore(t);
+    const digest = "b".repeat(64);
+    await appendProviderVerifiedCompletion(store, workId, digest, options);
+    const challenge = challengeCompletion({ events: await store.readEvents(), workId, observedTargetDigest: digest });
+    assert.equal(challenge.verdict, "FAIL");
+    assert.equal(challenge.finding, "DIVERGENCE");
+  }
+});
+
+
+test("PHANTOM rejects an execution provider reused as the verifier identity", async (t) => {
+  const store = await makeStore(t);
+  const digest = "d".repeat(64);
+  await appendProviderVerifiedCompletion(store, "work-same-provider", digest, { sameProvider: true });
+  const challenge = challengeCompletion({ events: await store.readEvents(), workId: "work-same-provider", observedTargetDigest: digest });
+  assert.equal(challenge.verdict, "FAIL");
+  assert.equal(challenge.finding, "DIVERGENCE");
 });

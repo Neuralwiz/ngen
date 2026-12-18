@@ -63,6 +63,18 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   if ((executionProvider !== null || verificationProvider !== null) && trustedHostExecution !== null) throw new Error("Choose exactly one execution boundary: sandbox provider or explicit trusted-host mode (not both)");
   const providerIdentity = executionProvider === null ? null : assertSandboxProvider(executionProvider);
   const verificationProviderIdentity = verificationProvider === null ? null : assertSandboxProvider(verificationProvider);
+  if (providerIdentity?.id === "cloudflare.verification-container") {
+    throw new Error("Cloudflare verification container cannot be configured as the execution provider");
+  }
+  if (verificationProviderIdentity?.id === "cloudflare.do-container") {
+    throw new Error("Cloudflare execution container cannot be configured as the independent verifier");
+  }
+  if (providerIdentity?.id.startsWith("cloudflare.") && providerIdentity.id !== "cloudflare.do-container") {
+    throw new Error("Unknown Cloudflare execution provider identity");
+  }
+  if (verificationProviderIdentity?.id.startsWith("cloudflare.") && verificationProviderIdentity.id !== "cloudflare.verification-container") {
+    throw new Error("Unknown Cloudflare verification provider identity");
+  }
   if (providerIdentity && verificationProviderIdentity && providerIdentity.id === verificationProviderIdentity.id) {
     throw new Error("Independent verification requires a distinct provider identity");
   }
@@ -291,14 +303,14 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     return runAllowlistedWithProvider(commandId, executionProvider, providerIdentity, "execution");
   }
 
-  async function runVerificationAllowlisted(commandId) {
+  async function runVerificationAllowlisted(commandId, options = {}) {
     if (!verificationProvider && !trustedHostExecution?.enabled) {
       throw new Error("Independent verification provider is not configured; execution provider fallback is forbidden");
     }
-    return runAllowlistedWithProvider(commandId, verificationProvider, verificationProviderIdentity, "verification");
+    return runAllowlistedWithProvider(commandId, verificationProvider, verificationProviderIdentity, "verification", options);
   }
 
-  async function runAllowlistedWithProvider(commandId, selectedProvider, selectedIdentity, role) {
+  async function runAllowlistedWithProvider(commandId, selectedProvider, selectedIdentity, role, options = {}) {
     const grant = requireActive();
     const roleCommandIds = role === "verification" ? grant.verificationCommandIds : grant.executionCommandIds;
     if (!roleCommandIds.has(commandId)) throw new Error(`Command is outside the Work ${role} grant: ${commandId}`);
@@ -334,6 +346,19 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       }
       const attemptId = randomUUID();
       const executionAttempt = ++grant.executionAttempts;
+      let workspaceTargetPath = null;
+      let workspaceTargetSha256 = null;
+      if (role === "verification" && options.targetPath !== undefined) {
+        workspaceTargetPath = normalizeRelativePath(options.targetPath);
+        if (!/^[a-f0-9]{64}$/.test(options.expectedTargetDigest ?? "")) {
+          throw new TypeError("Verification target binding requires an expected SHA-256 digest");
+        }
+        const targetEntry = snapshot.manifest.entries.find((entry) => entry.path === workspaceTargetPath);
+        if (!targetEntry || targetEntry.sha256 !== options.expectedTargetDigest) {
+          throw new Error("Verification snapshot target does not match the authorized target digest");
+        }
+        workspaceTargetSha256 = targetEntry.sha256;
+      }
       const staged = await workspaceSnapshotStore.put(snapshot, {
         workId: grant.workId,
         attemptId,
@@ -420,6 +445,8 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         workspaceSnapshotRef: staged.snapshotRef,
         workspaceSnapshotSha256: snapshot.snapshotSha256,
         snapshotReadBackVerified: staged.readBackVerified,
+        workspaceTargetPath,
+        workspaceTargetSha256,
         commandDefinitionDigest,
         ...(raw.receipt ? { providerReceipt: raw.receipt } : {}),
       };
