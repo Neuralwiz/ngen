@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { assertSandboxProvider, sandboxProviderSummary } from "./sandbox-provider.mjs";
 import { spawn } from "node:child_process";
 import { lstat, open, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
@@ -51,13 +52,18 @@ async function resolveWorkspaceFile(root, relativePath, { mustExist = true } = {
   return { normalized, candidate };
 }
 
-export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false }) {
+export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, trustedHostExecution = null }) {
   if (!Array.isArray(allowedPaths) || allowedPaths.length === 0) throw new TypeError("Trusted root path grants are required");
   if (typeof requireFencing !== "boolean") throw new TypeError("requireFencing must be boolean");
   if (fencingAdapter !== null && (!fencingAdapter || typeof fencingAdapter.acquire !== "function" || typeof fencingAdapter.commitPatchCas !== "function")) {
     throw new TypeError("Fencing adapter must implement acquire and atomic commitPatchCas");
   }
   if (requireFencing && !fencingAdapter) throw new Error("Fencing is required but no atomic host fencing adapter is configured");
+  if (executionProvider !== null && trustedHostExecution !== null) throw new Error("Choose exactly one execution boundary: sandbox provider or explicit trusted-host mode");
+  const providerIdentity = executionProvider === null ? null : assertSandboxProvider(executionProvider);
+  if (trustedHostExecution !== null && (!trustedHostExecution || trustedHostExecution.enabled !== true || typeof trustedHostExecution.reason !== "string" || trustedHostExecution.reason.trim().length < 12)) {
+    throw new TypeError("Trusted-host execution requires enabled: true and a meaningful operator reason");
+  }
   const rootInput = path.resolve(workspaceRoot);
   const rootAllowedPaths = allowedPaths.map(normalizeRelativePath);
   const protectedPathScopes = protectedPaths.map(normalizeRelativePath);
@@ -123,7 +129,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         maxOperations: Math.min(requestedOperations, maximumOperations),
         operations: 0,
       };
-      return Object.freeze({ workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds], fencing: fencingLease ? { mode: "host-atomic", token: fencingLease.token } : { mode: "unfenced-process-local" } });
+      return Object.freeze({ workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds], execution: executionProvider ? { mode: "sandbox-provider", provider: sandboxProviderSummary(executionProvider) } : trustedHostExecution ? { mode: "explicit-trusted-host", reason: trustedHostExecution.reason } : { mode: "deny-unconfigured" }, fencing: fencingLease ? { mode: "host-atomic", token: fencingLease.token } : { mode: "unfenced-process-local" } });
     } finally {
       acquiring = false;
     }
@@ -233,10 +239,47 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     }
     consumeOperation();
     const remaining = Math.max(1, grant.deadlineAt - Date.now());
-    // Keep a small portion of the Work deadline available for local compensation after verification.
     const compensationReserveMs = Math.min(1_000, Math.floor(remaining / 4));
     const timeoutMs = Math.min(definition.timeoutMs ?? 30_000, Math.max(1, remaining - compensationReserveMs));
     const maxOutputBytes = definition.maxOutputBytes ?? 64 * 1024;
+
+    if (executionProvider) {
+      // The provider is the only permitted route for untrusted repository code.
+      // Its declared capabilities are a configuration contract, not independent attestation.
+      const raw = await executionProvider.execute(Object.freeze({
+        commandId,
+        executable: definition.executable,
+        args: [...definition.args],
+        workspaceRoot: rootInput,
+        workingDirectory: rootInput,
+        env: Object.freeze({ CI: "1", ...(definition.env ?? {}) }),
+        timeoutMs,
+        maxOutputBytes,
+        networkPolicy: "deny",
+        credentialsPolicy: "deny",
+      }));
+      if (!raw || !Number.isSafeInteger(raw.exitCode) && raw.exitCode !== null ||
+          !(raw.signal === null || typeof raw.signal === "string") ||
+          typeof raw.timedOut !== "boolean" ||
+          !(raw.spawnError === null || typeof raw.spawnError === "string") ||
+          typeof raw.stdout !== "string" || typeof raw.stderr !== "string" ||
+          typeof raw.outputTruncated !== "boolean") {
+        throw new Error("Sandbox provider returned an invalid execution observation");
+      }
+      return {
+        commandId,
+        ...raw,
+        executionMode: "sandbox-provider",
+        providerIdentity,
+        providerAssertion: raw.providerAssertion ?? null,
+      };
+    }
+
+    // Local child-process execution is deliberately opt-in for trusted fixtures only.
+    // There is no implicit fallback when the sandbox provider is absent.
+    if (!trustedHostExecution?.enabled) {
+      throw new Error("Execution denied: no sandbox provider is configured; untrusted repository code cannot run on the host");
+    }
     return new Promise((resolve) => {
       const child = spawn(definition.executable, definition.args, {
         cwd: rootInput,
@@ -265,13 +308,13 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        resolve({ commandId, exitCode: null, signal: null, timedOut: false, spawnError: error.message, stdout: stdout.toString("utf8"), stderr: stderr.toString("utf8"), outputTruncated });
+        resolve({ commandId, exitCode: null, signal: null, timedOut: false, spawnError: error.message, stdout: stdout.toString("utf8"), stderr: stderr.toString("utf8"), outputTruncated, executionMode: "explicit-trusted-host", trustedHostReason: trustedHostExecution.reason });
       });
       child.once("close", (exitCode, signal) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        resolve({ commandId, exitCode, signal, timedOut, spawnError: null, stdout: stdout.toString("utf8"), stderr: stderr.toString("utf8"), outputTruncated });
+        resolve({ commandId, exitCode, signal, timedOut, spawnError: null, stdout: stdout.toString("utf8"), stderr: stderr.toString("utf8"), outputTruncated, executionMode: "explicit-trusted-host", trustedHostReason: trustedHostExecution.reason });
       });
     });
   }
