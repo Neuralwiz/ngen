@@ -47,4 +47,3 @@ The demo copies a known-buggy calculator into a temporary workspace, lets a dete
 - [Build constitution](docs/governance/BUILD_CONSTITUTION.md)
 - [Project status](PROJECT_STATUS.md)
 - [Roadmap](docs/roadmap/ROADMAP.md)
-- [NyaNinja component inventory](docs/research/CAPABILITY_INVENTORY.md)
