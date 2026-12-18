@@ -447,7 +447,7 @@ test("PHANTOM reconciles a prepared GitHub candidate to the pinned source and ve
   assert.equal(projection.summary.candidatePreparedCount, 1);
   assert.equal(projection.summary.coverage, "INSTRUMENTED_JOURNAL_WITH_GITHUB_CANDIDATE");
   const challenge = challengeCompletion({ events, workId: "work-github-candidate", observedTargetDigest: targetDigest });
-  assert.equal(challenge.verdict, "INCONCLUSIVE");
+  assert.equal(challenge.verdict, "INCONCLUSIVE", JSON.stringify(challenge));
   assert.equal(challenge.finding, "CONSISTENT_WITH_OBSERVATION");
 });
 
