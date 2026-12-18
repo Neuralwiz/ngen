@@ -33,6 +33,7 @@ function safePayload(event) {
     "operation.started": ["idempotencyKey", "capability", "proposedSha256"],
     "operation.settled": ["idempotencyKey", "outcome", "resultSha256"],
     "operation.rolled_back": ["idempotencyKey", "restoredSha256"],
+    "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
     "work.completed": ["idempotencyKey", "status", "targetDigest"],
   };
@@ -230,12 +231,30 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     });
   }
 
-  if (observedTargetDigest === undefined || observedTargetDigest === null) {
+  const targetObservations = prior.filter((event) =>
+    event.type === "target.observed" &&
+    event.payload?.idempotencyKey === operationKey
+  );
+  const targetObservation = targetObservations.length === 1 ? targetObservations[0] : null;
+  if (!targetObservation ||
+      prior.indexOf(targetObservation) < prior.indexOf(verification) ||
+      targetObservation.payload?.sha256 !== targetDigest) {
     return Object.freeze({
       verdict: "INCONCLUSIVE",
       finding: "UNKNOWN",
-      reason: "Historical journal evidence is internally consistent, but no current-state observation was supplied.",
+      reason: "No unique post-verification observation confirms the target digest at completion time.",
       targetDigest,
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  if (observedTargetDigest === undefined || observedTargetDigest === null) {
+    return Object.freeze({
+      verdict: "INCONCLUSIVE",
+      finding: "CONSISTENT_AT_COMPLETION",
+      reason: "The runtime observed the verified target immediately before completion. No fresh observation was supplied, so later drift remains unknown.",
+      targetDigest,
+      observedAtCompletionDigest: targetObservation.payload.sha256,
       projectionDigest: projection.projectionDigest,
     });
   }
@@ -265,7 +284,7 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     // PHANTOM is not the verifier and must never issue PASS itself.
     verdict: "INCONCLUSIVE",
     finding: "CONSISTENT_WITH_OBSERVATION",
-    reason: "Journal evidence and the supplied current-state digest are consistent. The independent verifier remains the only authority that can issue PASS.",
+    reason: "The post-verification completion observation and the supplied current-state digest match the verified target. The independent verifier remains the only authority that can issue PASS.",
     targetDigest,
     observedTargetDigest,
     projectionDigest: projection.projectionDigest,
