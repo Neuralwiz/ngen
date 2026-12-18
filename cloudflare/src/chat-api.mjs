@@ -135,34 +135,42 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
   const activityFrame = (title, detail, state = "done") => encoder.encode(
     `data: ${JSON.stringify({ type: "ngen.activity", title, detail, state })}\n\n`,
   );
+  let reader;
+  let ended = false;
   const stream = new ReadableStream({
-    async start(controller) {
-      const reader = upstream.body.getReader();
+    start(controller) {
+      reader = upstream.body.getReader();
+      controller.enqueue(activityFrame(
+        "Model stream connected",
+        "The Worker received the xAI response headers. Response chunks are now forwarded to the chat.",
+        "done",
+      ));
+    },
+    async pull(controller) {
+      if (ended) return;
       try {
-        controller.enqueue(activityFrame(
-          "Model stream connected",
-          "The Worker received the xAI response headers. Response chunks are now forwarded to the chat.",
-          "done",
-        ));
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          controller.enqueue(value);
+        const { done, value } = await reader.read();
+        if (done) {
+          ended = true;
+          controller.enqueue(activityFrame(
+            "Model stream completed",
+            "The upstream response ended. This confirms a chat response only; no Work was executed.",
+            "done",
+          ));
+          controller.close();
+          reader.releaseLock();
+          return;
         }
-        controller.enqueue(activityFrame(
-          "Model stream completed",
-          "The upstream response ended. This confirms a chat response only; no Work was executed.",
-          "done",
-        ));
-        controller.close();
+        controller.enqueue(value);
       } catch (error) {
+        ended = true;
         controller.error(error);
-      } finally {
-        reader.releaseLock();
+        try { reader.releaseLock(); } catch { /* stream is already closed */ }
       }
     },
     async cancel(reason) {
-      try { await upstream.body.cancel(reason); } catch { /* upstream cancellation is best-effort */ }
+      ended = true;
+      try { await reader?.cancel(reason); } catch { /* upstream cancellation is best-effort */ }
     },
   });
   return new Response(stream,{
