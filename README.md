@@ -8,6 +8,8 @@ The first executable component is the minimal Bootstrap Core under `kernel/`. It
 
 `INTAKE → OBSERVE → DECIDE → GATE_EXECUTE → VERIFY → COMMIT_OR_ROLLBACK`
 
+Command execution is fail-closed by default: a sandbox provider is required, or an operator must explicitly enable trusted-host execution for a synthetic fixture with a documented reason. The current demo uses the latter; it is not a sandbox and must not run untrusted repositories.
+
 It supports:
 - structured planner decisions rather than free-form execution instructions;
 - a scoped filesystem read and SHA-256 compare-before-write patch;
