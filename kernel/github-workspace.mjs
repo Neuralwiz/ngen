@@ -102,7 +102,9 @@ async function mapLimit(items, concurrency, callback) {
       results[index] = await callback(items[index], index);
     }
   });
-  await Promise.all(workers);
+  const outcomes = await Promise.allSettled(workers);
+  const failure = outcomes.find((outcome) => outcome.status === "rejected");
+  if (failure) throw failure.reason;
   return results;
 }
 
