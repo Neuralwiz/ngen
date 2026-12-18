@@ -746,7 +746,6 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
       projectionDigest: projection.projectionDigest,
     });
   }
-  const acceptance = prior.find((event) => event.type === "work.accepted");
   const acceptedSource = acceptance?.payload?.sourceProvenance ?? null;
   const completedSource = completion.payload?.sourceProvenance ?? null;
   if ((completedSource?.kind === "github" && acceptedSource?.kind !== "github") ||
