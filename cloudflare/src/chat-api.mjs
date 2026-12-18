@@ -133,7 +133,7 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
   if(!upstream.body) return json({error:"model_response_empty"},502);
   const encoder = new TextEncoder();
   const activityFrame = (title, detail, state = "done") => encoder.encode(
-    `data: ${JSON.stringify({ type: "ngen.activity", title, detail, state })}\\n\\n`,
+    `data: ${JSON.stringify({ type: "ngen.activity", title, detail, state })}\n\n`,
   );
   const stream = new ReadableStream({
     async start(controller) {
