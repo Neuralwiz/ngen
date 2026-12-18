@@ -449,3 +449,36 @@ test("fenced patch writes pass the current monotonic token to the atomic adapter
   assert.equal(stale.applied, false);
   assert.equal(await readFile(path.join(root, "src", "value.mjs"), "utf8"), "after");
 });
+
+
+test("concurrent beginWork calls cannot race while the fencing adapter acquires a lease", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-fence-race-"));
+  await mkdir(path.join(root, "src"), { recursive: true });
+  let releaseAcquire;
+  let acquireCalls = 0;
+  const adapter = {
+    acquire() {
+      acquireCalls += 1;
+      return new Promise((resolve) => { releaseAcquire = () => resolve({ token: 1 }); });
+    },
+    async commitPatchCas() { throw new Error("not used"); },
+  };
+  const gate = createExecutionGate({
+    workspaceRoot: root,
+    allowedPaths: ["src"],
+    fencingAdapter: adapter,
+    requireFencing: true,
+  });
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const first = gate.beginWork({ allowedPaths: ["src"], commandIds: [] });
+  await assert.rejects(
+    () => gate.beginWork({ allowedPaths: ["src"], commandIds: [] }),
+    /active or acquiring Work/i,
+  );
+  assert.equal(acquireCalls, 1);
+  releaseAcquire();
+  const grant = await first;
+  assert.equal(grant.fencing.token, 1);
+  gate.endWork();
+});
