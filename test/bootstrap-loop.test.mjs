@@ -877,3 +877,91 @@ test("execution gate stops future work and cancels the exact active provider att
   await assert.rejects(() => running, /attempt was stopped/i);
   gate.endWork();
 });
+
+
+test("gate pauses Red and mutations for verification, then resumes only after authenticated rejection", async (t) => {
+  const env = await fixture(t);
+  const capabilities = Object.fromEntries(REQUIRED_SANDBOX_CAPABILITIES.map((name) => [name, true]));
+  const resultFor = async (input) => ({
+    commandId: input.commandId,
+    exitCode: 0,
+    signal: null,
+    timedOut: false,
+    spawnError: null,
+    stdout: "verified",
+    stderr: "",
+    outputTruncated: false,
+  });
+  const executionProvider = {
+    identity: { id: "test.execution", version: "1.0.0", runtimeDigest: "e".repeat(64) },
+    capabilities,
+    execute: resultFor,
+  };
+  const verificationProvider = {
+    identity: { id: "test.verification", version: "1.0.0", runtimeDigest: "f".repeat(64) },
+    capabilities,
+    execute: resultFor,
+  };
+  const gate = createExecutionGate({
+    workspaceRoot: env.workspace,
+    allowedPaths: ["src"],
+    commands: {
+      "exec.test": { executable: "node", args: ["--test"], timeoutMs: 10_000, maxOutputBytes: 8_192 },
+      "verify.test": { executable: "node", args: ["--test"], timeoutMs: 10_000, maxOutputBytes: 8_192 },
+    },
+    executionProvider,
+    verificationProvider,
+    workspaceSnapshotStore: {
+      async put(snapshot) {
+        return { snapshotRef: "snapshot:" + snapshot.snapshotSha256, snapshotSha256: snapshot.snapshotSha256, readBackVerified: true };
+      },
+    },
+    limits: { maxOperations: 8, maxDurationMs: 30_000 },
+  });
+  await gate.beginWork({
+    workId: "work-pause-verifier",
+    allowedPaths: ["src"],
+    executionCommandIds: ["exec.test"],
+    verificationCommandIds: ["verify.test"],
+  });
+  const paused = await gate.cancelActiveAttempt({ reason: "Red claim requires independent verification", mode: "pause_for_verification" });
+  assert.equal(paused.workPaused, true);
+  await assert.rejects(() => gate.read("src/value.mjs"), /paused for independent verification/i);
+  await assert.rejects(() => gate.runAllowlisted("exec.test"), /paused for independent verification/i);
+  const verification = await gate.runVerificationAllowlisted("verify.test");
+  assert.equal(verification.exitCode, 0);
+
+  const claim = {
+    claimId: "claim-pause-1",
+    workId: "work-pause-verifier",
+    experimentId: "experiment-pause-1",
+    targetDigest: "a".repeat(64),
+    scopeDigest: "b".repeat(64),
+    redRunId: "red-run-1",
+    redProducerId: "red-agent-1",
+    redTrustDomain: "red-container-domain",
+    evidenceDigest: "c".repeat(64),
+  };
+  const adjudication = {
+    status: "false_positive",
+    ...claim,
+    verifierRunId: "verify-run-1",
+    verifierId: "verifier-1",
+    verifierTrustDomain: "verifier-container-domain",
+  };
+  const decision = await decideAdversarialStop({
+    workId: claim.workId, experimentId: claim.experimentId,
+    targetDigest: claim.targetDigest, scopeDigest: claim.scopeDigest,
+    round: 1, maxRounds: 4, probesUsed: 1, maxProbes: 10,
+    budgetRemaining: 5, repeatedFailureCount: 0, maxRepeatedFailures: 3,
+    emergencyStop: false, scopeViolation: false, isolationFailure: false,
+    claim, adjudication,
+  }, {
+    verifyAdjudicationReceipt: async () => ({ status: "passed", receiptDigest: "d".repeat(64) }),
+  });
+  assert.equal(gate.resumeAfterAdversarialAdjudication({ decision }), true);
+  assert.equal((await gate.read("src/value.mjs")).toString("utf8"), "before");
+  const nextRed = await gate.runAllowlisted("exec.test");
+  assert.equal(nextRed.exitCode, 0);
+  gate.endWork();
+});
