@@ -98,7 +98,7 @@ export default {
           control: "edge-bootstrap-online",
           execution: "not-configured",
           verification: "local-prototype",
-          evidence: env.NGEN_SNAPSHOTS ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
+          evidence: env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
         },
         safety: {
           untrustedRepositoryExecution: "blocked",
