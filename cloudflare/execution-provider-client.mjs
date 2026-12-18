@@ -97,5 +97,37 @@ export async function createCloudflareExecutionProvider({
       }
       return result;
     },
+    async cancel(input) {
+      if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(input?.workId ?? "") ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input?.attemptId ?? "") ||
+          !Number.isSafeInteger(input?.executionAttempt) || input.executionAttempt < 1 ||
+          typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 256) {
+        throw new TypeError("Cloudflare cancellation requires a fenced Work/attempt identity and bounded reason");
+      }
+      const payload = {
+        protocolVersion: "ngen.execution.cancel.v1",
+        workId: input.workId,
+        attemptId: input.attemptId,
+        executionAttempt: input.executionAttempt,
+        reason: input.reason,
+      };
+      const response = await fetchImpl(new URL(route + "/cancel", base), {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        redirect: "error",
+        signal: AbortSignal.timeout(Math.min(timeoutMs, 15_000)),
+      });
+      const result = await readJsonBounded(response, 16 * 1024);
+      if (!response.ok) {
+        throw new Error(`Cloudflare cancellation returned HTTP ${response.status}: ${result?.error ?? "unknown_error"}`);
+      }
+      if (result.workId !== input.workId || result.attemptId !== input.attemptId ||
+          result.executionAttempt !== input.executionAttempt || result.containerDestroyed !== true ||
+          !["cancelled", "cancelled_before_start", "already_cancelled", "stopped_outcome_unknown"].includes(result.status)) {
+        throw new Error("Cloudflare cancellation response does not confirm the requested fenced attempt was stopped");
+      }
+      return result;
+    },
   });
 }
