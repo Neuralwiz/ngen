@@ -164,9 +164,7 @@ export async function decideAdversarialStop(input, { verifyAdjudicationReceipt }
       validateAdjudication(input.adjudication, input.claim);
       if (typeof verifyAdjudicationReceipt === "function") {
         const verified = await verifyAdjudicationReceipt(input.adjudication, input.claim);
-        if (verified === true) {
-          adjudicationValid = true;
-        } else if (verified?.status === "passed" && HASH.test(verified.receiptDigest ?? "")) {
+        if (verified?.status === "passed" && HASH.test(verified.receiptDigest ?? "")) {
           adjudicationValid = true;
           verifierReceiptDigest = verified.receiptDigest;
         }
@@ -191,13 +189,18 @@ export async function decideAdversarialStop(input, { verifyAdjudicationReceipt }
         adjudicationReceiptDigest: verifierReceiptDigest ?? input.adjudication.evidenceDigest,
       });
     }
-    if (input.budgetRemaining > 0 && input.probesUsed < input.maxProbes && input.round < input.maxRounds) {
-      return continueDecision(input, input.adjudication.status === "false_positive"
-        ? "Independent verifier rejected the claim as a false positive"
-        : "Independent verifier did not reproduce the claim", {
-        adjudicationReceiptDigest: verifierReceiptDigest ?? input.adjudication.evidenceDigest,
-      });
+    if (input.budgetRemaining <= 0) return stop(input, "stop_experiment_budget_exhausted", "Adversarial experiment budget exhausted", { requireOwner: true });
+    if (input.probesUsed >= input.maxProbes || input.round >= input.maxRounds) {
+      return stop(input, "stop_experiment_round_limit", "Adversarial round or probe limit reached", { requireOwner: true });
     }
+    if (input.repeatedFailureCount >= input.maxRepeatedFailures) {
+      return stop(input, "stop_experiment_stagnation", "Repeated failure fingerprint reached the no-progress limit", { requireOwner: true });
+    }
+    return continueDecision(input, input.adjudication.status === "false_positive"
+      ? "Independent verifier rejected the claim as a false positive"
+      : "Independent verifier did not reproduce the claim", {
+      adjudicationReceiptDigest: verifierReceiptDigest,
+    });
   }
 
   if (input.budgetRemaining <= 0) return stop(input, "stop_experiment_budget_exhausted", "Adversarial experiment budget exhausted", { requireOwner: true });
