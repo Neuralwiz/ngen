@@ -157,3 +157,12 @@ test("snapshot refuses a symlink as the selected scope", async (t) => {
     /symlink/i,
   );
 });
+
+test("snapshot canonical encoding matches the cross-runtime golden vector", async (t) => {
+  const root = await fixture(t);
+  await mkdir(path.join(root, "src"), { recursive: true });
+  await writeFile(path.join(root, "src", "hello.txt"), "hello");
+  const snapshot = await createWorkspaceSnapshot({ workspaceRoot: root, allowedPaths: ["src"] });
+  assert.equal(snapshot.snapshotSha256, "e4e45dad5560960babee3a36ad9aded818897e3087528861d84843a5a6dc8401");
+  assert.equal(snapshot.manifest.entries[0].sha256, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+});
