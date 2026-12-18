@@ -1,6 +1,9 @@
 import { verifyWorkspaceSnapshot } from "../kernel/workspace-snapshot.mjs";
 
-const MAX_RESPONSE_BYTES = 16_384;
+const MAX_ERROR_RESPONSE_BYTES = 16_384;
+const MAX_MANIFEST_RESPONSE_BYTES = 2_097_152;
+const MAX_BLOB_RESPONSE_BYTES = 1_048_576;
+const encoder = new TextEncoder();
 
 function assertWorkId(value) {
   if (typeof value !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value)) {
@@ -14,6 +17,48 @@ function assertAttemptId(value) {
     throw new TypeError("A UUID execution attempt ID is required for snapshot staging");
   }
   return value;
+}
+
+function assertSnapshotRef(value) {
+  if (typeof value !== "string" || !/^ngen1_[a-f0-9]{32}$/.test(value)) {
+    throw new TypeError("A valid committed snapshot reference is required");
+  }
+  return value;
+}
+
+function canonicalManifestBytes(manifest) {
+  return Buffer.from(JSON.stringify({
+    schema: manifest.schema,
+    entries: manifest.entries.map((entry) => ({
+      path: entry.path,
+      byteLength: entry.byteLength,
+      sha256: entry.sha256,
+      executable: entry.executable,
+      blobRef: entry.blobRef,
+    })),
+  }), "utf8");
+}
+
+async function readBoundedResponse(response, maxBytes) {
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error("Snapshot store response exceeded its limit");
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
 }
 
 export function createR2WorkspaceSnapshotStore({
@@ -30,7 +75,13 @@ export function createR2WorkspaceSnapshotStore({
     throw new TypeError("Snapshot store requires an HTTPS origin, a high-entropy token and bounded fetch settings");
   }
 
-  async function request(path, { method = "GET", headers = {}, body } = {}) {
+  async function request(path, {
+    method = "GET",
+    headers = {},
+    body,
+    responseType = "json",
+    maxResponseBytes = MAX_ERROR_RESPONSE_BYTES,
+  } = {}) {
     const response = await fetchImpl(new URL(path, base), {
       method,
       headers: { authorization: `Bearer ${token}`, ...headers },
@@ -38,14 +89,71 @@ export function createR2WorkspaceSnapshotStore({
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_RESPONSE_BYTES) throw new Error("Snapshot store response exceeded its limit");
-    let payload = null;
-    if (response.headers.get("content-type")?.includes("application/json")) {
-      try { payload = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new Error("Snapshot store returned malformed JSON"); }
+    const bytes = await readBoundedResponse(
+      response,
+      response.ok ? maxResponseBytes : MAX_ERROR_RESPONSE_BYTES,
+    );
+    if (!response.ok) {
+      let payload = null;
+      if (response.headers.get("content-type")?.includes("application/json")) {
+        try { payload = JSON.parse(bytes.toString("utf8")); } catch { /* retain generic error */ }
+      }
+      throw new Error(`Snapshot store rejected the request (HTTP ${response.status}): ${payload?.error ?? "unknown_error"}`);
     }
-    if (!response.ok) throw new Error(`Snapshot store rejected the request (HTTP ${response.status}): ${payload?.error ?? "unknown_error"}`);
-    return payload;
+    if (responseType === "bytes") return bytes;
+    if (!response.headers.get("content-type")?.includes("application/json")) {
+      throw new Error("Snapshot store returned a non-JSON response where JSON was required");
+    }
+    try { return JSON.parse(bytes.toString("utf8")); }
+    catch { throw new Error("Snapshot store returned malformed JSON"); }
+  }
+
+  async function get(snapshotRefInput, context = {}) {
+    const snapshotRef = assertSnapshotRef(snapshotRefInput);
+    const workId = assertWorkId(context.workId);
+    const attemptId = assertAttemptId(context.attemptId);
+    const scopeHeaders = {
+      "x-ngen-work-id": workId,
+      "x-ngen-attempt-id": attemptId,
+    };
+
+    const manifest = await request(
+      `/internal/v1/snapshots/${snapshotRef}/manifest`,
+      { headers: scopeHeaders, maxResponseBytes: MAX_MANIFEST_RESPONSE_BYTES },
+    );
+    if (!manifest || manifest.schema !== "ngen.workspace-snapshot.v1" ||
+        !Array.isArray(manifest.entries) || manifest.entries.length > 3_000 ||
+        typeof manifest.snapshotId !== "string" || !/^sha256:[a-f0-9]{64}$/.test(manifest.snapshotId)) {
+      throw new Error("Snapshot store returned an invalid manifest envelope");
+    }
+
+    const digests = [...new Set(manifest.entries.map((entry) => entry?.sha256))];
+    if (digests.some((digest) => typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest))) {
+      throw new Error("Snapshot manifest contains an invalid blob digest");
+    }
+
+    const blobs = new Map();
+    for (const digest of digests) {
+      const bytes = await request(
+        `/internal/v1/snapshots/${snapshotRef}/blobs/${digest}`,
+        {
+          headers: scopeHeaders,
+          responseType: "bytes",
+          maxResponseBytes: MAX_BLOB_RESPONSE_BYTES,
+        },
+      );
+      blobs.set(`sha256:${digest}`, bytes);
+    }
+
+    const manifestBytes = canonicalManifestBytes(manifest);
+    const snapshotSha256 = manifest.snapshotId.slice("sha256:".length);
+    const totalBytes = manifest.entries.reduce((sum, entry) => sum + entry.byteLength, 0);
+    const snapshot = { manifest, manifestBytes, snapshotSha256, blobs, totalBytes };
+    const integrity = verifyWorkspaceSnapshot(snapshot, { limits: snapshotLimits });
+    if (!integrity.valid || integrity.snapshotSha256 !== snapshotSha256) {
+      throw new Error("Reconstructed R2 snapshot failed manifest, blob or digest verification");
+    }
+    return snapshot;
   }
 
   return Object.freeze({
@@ -87,8 +195,7 @@ export function createR2WorkspaceSnapshotStore({
           headers: {
             "content-type": "application/octet-stream",
             "x-ngen-byte-length": String(bytes.byteLength),
-            "x-ngen-work-id": workId,
-            "x-ngen-attempt-id": attemptId,
+            ...scopeHeadersFor(workId, attemptId),
           },
           body: bytes,
         });
@@ -96,16 +203,34 @@ export function createR2WorkspaceSnapshotStore({
 
       const committed = await request(`/internal/v1/snapshots/${reservation.snapshotRef}/commit`, {
         method: "POST",
-        headers: {
-          "x-ngen-work-id": workId,
-          "x-ngen-attempt-id": attemptId,
-        },
+        headers: scopeHeadersFor(workId, attemptId),
       });
       if (committed?.committed !== true || committed.snapshotRef !== reservation.snapshotRef ||
           committed.snapshotSha256 !== snapshot.snapshotSha256) {
         throw new Error("Snapshot store did not confirm the exact staged snapshot");
       }
-      return { snapshotRef: committed.snapshotRef, snapshotSha256: committed.snapshotSha256 };
+
+      // A successful upload response is not enough: reconstruct every byte from
+      // the committed reference and verify the full manifest/blob set before
+      // handing the reference to the execution provider.
+      const reconstructed = await get(reservation.snapshotRef, { workId, attemptId });
+      if (reconstructed.snapshotSha256 !== snapshot.snapshotSha256 ||
+          reconstructed.totalBytes !== snapshot.totalBytes) {
+        throw new Error("R2 read-back did not reconstruct the exact uploaded snapshot");
+      }
+      return {
+        snapshotRef: reservation.snapshotRef,
+        snapshotSha256: reconstructed.snapshotSha256,
+        readBackVerified: true,
+      };
     },
+    get,
   });
+}
+
+function scopeHeadersFor(workId, attemptId) {
+  return {
+    "x-ngen-work-id": workId,
+    "x-ngen-attempt-id": attemptId,
+  };
 }
