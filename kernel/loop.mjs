@@ -1,0 +1,286 @@
+import { createHash } from "node:crypto";
+import { canonicalJson } from "./store.mjs";
+import { verifyWork } from "./verify.mjs";
+
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+const STATES = Object.freeze(["INTAKE", "OBSERVE", "DECIDE", "GATE_EXECUTE", "VERIFY", "COMMIT_OR_ROLLBACK"]);
+
+function assertOnlyKeys(value, allowed, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError(`${label} must be an object`);
+  const unexpected = Object.keys(value).filter((key) => !allowed.includes(key));
+  if (unexpected.length) throw new TypeError(`${label} contains unsupported fields: ${unexpected.join(", ")}`);
+}
+
+function assertWork(work) {
+  if (!work || typeof work.id !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(work.id)) {
+    throw new TypeError("Work requires a stable, safe id");
+  }
+  if (typeof work.goal !== "string" || !work.goal.trim() || work.goal.length > 2_000) throw new TypeError("Work goal must be 1–2,000 characters");
+  if (!Array.isArray(work.allowedPaths) || work.allowedPaths.length === 0 || work.allowedPaths.length > 32) throw new TypeError("Work must declare 1–32 allowed paths");
+  if (!Array.isArray(work.observePaths) || work.observePaths.length === 0 || work.observePaths.length > 32) {
+    throw new TypeError("Work must declare 1–32 exact files to observe");
+  }
+  if (!Array.isArray(work.verificationCommandIds) || work.verificationCommandIds.length === 0 || work.verificationCommandIds.length > 16) {
+    throw new TypeError("Verification commands must be locked before DECIDE");
+  }
+}
+
+
+export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576 }) {
+  if (!store || !gate) throw new TypeError("A durable store and trusted execution gate are required");
+  for (const [name, value] of Object.entries({ maxAttempts, maxDecisions, maxObservedBytes })) {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
+  }
+
+  async function transition(workId, state, payload = {}) {
+    return store.appendEvent({ workId, type: "work.transition", payload: { state, ...payload } });
+  }
+
+  async function run(work, decide) {
+    assertWork(work);
+    if (typeof decide !== "function") throw new TypeError("A structured decision adapter is required");
+    const previousEvents = await store.readEvents(work.id);
+    if (previousEvents.some((event) => event.type === "work.completed")) {
+      return { status: "COMPLETED", verdict: "PASS", recovered: true, events: previousEvents };
+    }
+    if (previousEvents.length > 0) {
+      return {
+        status: "INCONCLUSIVE",
+        verdict: "INCONCLUSIVE",
+        reason: "This Work ID already has journal history but no completed receipt. Explicit recovery is required; no operation was replayed.",
+        events: previousEvents,
+      };
+    }
+
+    const verificationCommandIds = [...work.verificationCommandIds];
+    for (const commandId of verificationCommandIds) {
+      if (!gate.hasCommand(commandId)) throw new Error(`Verification command is not trusted: ${commandId}`);
+    }
+
+    const grant = await gate.beginWork({
+      allowedPaths: work.allowedPaths,
+      commandIds: verificationCommandIds,
+      budget: work.budget ?? {},
+    });
+    let attempts = 0;
+    let decisions = 0;
+    let lastFailureSignature = null;
+    let repeatedFailureCount = 0;
+    let lastResult;
+
+    try {
+      await store.appendEvent({
+          workId: work.id,
+          type: "work.accepted",
+          payload: {
+            goal: work.goal,
+            allowedPaths: grant.allowedPaths,
+            verificationCommandIds,
+            budget: work.budget ?? {},
+            verificationLockedAtIntake: true,
+          },
+        });
+      await transition(work.id, "INTAKE", { goal: work.goal });
+
+      while (decisions < maxDecisions && attempts < maxAttempts) {
+        await transition(work.id, "OBSERVE", { attempt: attempts + 1 });
+        const observed = [];
+        let observedBytes = 0;
+        let previewBudget = 16 * 1024;
+        for (const relativePath of work.observePaths) {
+          const file = await gate.read(relativePath);
+          observedBytes += file.byteLength;
+          if (observedBytes > maxObservedBytes) throw new Error("Observed input exceeds the Work context budget");
+          const artifactRef = await store.putArtifact(file.bytes, { mediaType: "application/octet-stream" });
+          const previewBytes = Math.min(8 * 1024, previewBudget, file.byteLength);
+          previewBudget -= previewBytes;
+          observed.push({
+            path: file.path,
+            sha256: file.sha256,
+            byteLength: file.byteLength,
+            artifactRef,
+            preview: file.bytes.subarray(0, previewBytes).toString("utf8"),
+            previewTruncated: file.byteLength > previewBytes,
+          });
+        }
+        await store.appendEvent({
+          workId: work.id,
+          type: "observation.recorded",
+          payload: {
+            attempt: attempts + 1,
+            observedFiles: observed.map(({ preview: _preview, previewTruncated: _truncated, ...metadata }) => metadata),
+          },
+        });
+        const stateSummary = {
+          workId: work.id,
+          goal: work.goal,
+          attempt: attempts + 1,
+          observedFiles: observed,
+          previousVerdict: lastResult?.verdict ?? null,
+        };
+
+        await transition(work.id, "DECIDE", { decisionNumber: decisions + 1 });
+        const decision = await decide({
+          stateSummary,
+          recentEvidence: lastResult?.evidenceRefs ?? [],
+          allowedCapabilities: ["fs.patch_cas"],
+        });
+        decisions += 1;
+
+        if (!decision || !["PLAN_UPDATE", "PROPOSE_OP", "ASK_OWNER"].includes(decision.type)) {
+          throw new TypeError("Decision must be PLAN_UPDATE, PROPOSE_OP or ASK_OWNER");
+        }
+        if (decision.type === "PLAN_UPDATE") {
+          assertOnlyKeys(decision, ["type", "summary"], "PLAN_UPDATE");
+          if (decision.summary !== undefined && typeof decision.summary !== "string") throw new TypeError("PLAN_UPDATE summary must be text");
+          await store.appendEvent({ workId: work.id, type: "plan.updated", payload: { summary: String(decision.summary ?? "").slice(0, 1000) } });
+          continue;
+        }
+        if (decision.type === "ASK_OWNER") {
+          assertOnlyKeys(decision, ["type", "reason"], "ASK_OWNER");
+          if (decision.reason !== undefined && typeof decision.reason !== "string") throw new TypeError("ASK_OWNER reason must be text");
+          await store.appendEvent({ workId: work.id, type: "work.waiting_owner", payload: { reason: String(decision.reason ?? "Owner input required").slice(0, 1000) } });
+          return { status: "WAITING_OWNER", verdict: "INCONCLUSIVE", reason: decision.reason ?? "Owner input required" };
+        }
+
+        assertOnlyKeys(decision, ["type", "operation"], "PROPOSE_OP");
+        const operation = decision.operation;
+        assertOnlyKeys(operation, ["capability", "path", "expectedSha256", "content"], "PROPOSE_OP.operation");
+        if (!operation || operation.capability !== "fs.patch_cas" ||
+            typeof operation.path !== "string" || typeof operation.content !== "string" ||
+            !/^[a-f0-9]{64}$/.test(operation.expectedSha256 ?? "")) {
+          throw new TypeError("Only a complete fs.patch_cas proposal is accepted by this bootstrap slice");
+        }
+        const observedFile = observed.find((file) => file.path === operation.path);
+        if (!observedFile || observedFile.sha256 !== operation.expectedSha256) {
+          await store.appendEvent({ workId: work.id, type: "operation.rejected", payload: { reason: "Proposal does not match the observed base digest", path: operation.path } });
+          lastResult = { verdict: "FAIL", evidenceRefs: [] };
+          attempts += 1;
+          continue;
+        }
+
+        const before = await gate.read(operation.path);
+        const beforeRef = await store.putArtifact(before.bytes, { mediaType: "application/octet-stream" });
+        const proposedBytes = Buffer.from(operation.content);
+        const proposedRef = await store.putArtifact(proposedBytes, { mediaType: "text/plain; charset=utf-8" });
+        // Check that the patch, every locked verifier, and a read+CAS rollback fit before writing intent.
+        try {
+          gate.ensureCapacity(3 + verificationCommandIds.length);
+        } catch (error) {
+          const reason = String(error.message ?? error).slice(0, 1000);
+          await store.appendEvent({ workId: work.id, type: "work.stopped", payload: { status: "WAITING_OWNER", reason, beforeEffect: true } });
+          return { status: "WAITING_OWNER", verdict: "INCONCLUSIVE", reason };
+        }
+        const idempotencyKey = sha256(canonicalJson({
+          workId: work.id,
+          attempt: attempts + 1,
+          path: operation.path,
+          expectedSha256: operation.expectedSha256,
+          proposedSha256: proposedRef.digest,
+        }));
+
+        await transition(work.id, "GATE_EXECUTE", { capability: operation.capability, path: operation.path });
+        await store.appendEvent({
+          workId: work.id,
+          type: "operation.started",
+          payload: { idempotencyKey, capability: operation.capability, path: operation.path, expectedSha256: operation.expectedSha256, proposedSha256: proposedRef.digest, beforeArtifact: beforeRef },
+        });
+
+        const applied = await gate.patchCas({
+          path: operation.path,
+          expectedSha256: operation.expectedSha256,
+          content: proposedBytes,
+        });
+        if (!applied.applied) {
+          await store.appendEvent({ workId: work.id, type: "operation.settled", payload: { idempotencyKey, outcome: "conflict", currentSha256: applied.currentSha256 } });
+          lastResult = { verdict: "FAIL", evidenceRefs: [] };
+          attempts += 1;
+          continue;
+        }
+        await store.appendEvent({ workId: work.id, type: "operation.settled", payload: { idempotencyKey, outcome: "applied", resultSha256: applied.sha256, proposedArtifact: proposedRef } });
+
+        await transition(work.id, "VERIFY", { targetDigest: applied.sha256 });
+        try {
+          lastResult = await verifyWork({
+            gate,
+            store,
+            workId: work.id,
+            commandIds: verificationCommandIds,
+            targetDigest: applied.sha256,
+          });
+        } catch (error) {
+          lastResult = {
+            verdict: "INCONCLUSIVE",
+            reason: "Verifier or evidence storage failed",
+            observations: [{ outcome: "not_run", error: String(error.message ?? error) }],
+            evidenceRefs: [],
+          };
+        }
+        await store.appendEvent({
+          workId: work.id,
+          type: "verification.completed",
+          payload: { verdict: lastResult.verdict, targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs },
+        });
+
+        await transition(work.id, "COMMIT_OR_ROLLBACK", { verdict: lastResult.verdict });
+        if (lastResult.verdict === "PASS") {
+          await store.appendEvent({
+            workId: work.id,
+            type: "work.completed",
+            payload: { status: "verified", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, delivery: "isolated-workspace-only; no git commit or external write" },
+          });
+          return { status: "COMPLETED", verdict: "PASS", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, attempts: attempts + 1 };
+        }
+
+        const signature = sha256(canonicalJson({
+          verdict: lastResult.verdict,
+          observations: lastResult.observations?.map((item) => ({ commandId: item.commandId, exitCode: item.exitCode, timedOut: item.timedOut })) ?? [],
+        }));
+        repeatedFailureCount = signature === lastFailureSignature ? repeatedFailureCount + 1 : 1;
+        lastFailureSignature = signature;
+
+        const verificationWasInconclusive = lastResult.verdict === "INCONCLUSIVE";
+        let rollback;
+        try {
+          const current = await gate.read(operation.path);
+          if (current.sha256 !== applied.sha256) {
+            await store.appendEvent({ workId: work.id, type: "rollback.blocked", payload: { reason: "Workspace changed after patch; refusing to overwrite newer content", expectedSha256: applied.sha256, currentSha256: current.sha256 } });
+            return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "Rollback CAS failed; newer workspace content was preserved", evidenceRefs: lastResult.evidenceRefs };
+          }
+          const original = await store.getArtifact(beforeRef);
+          rollback = await gate.patchCas({ path: operation.path, expectedSha256: applied.sha256, content: original });
+          if (!rollback.applied) {
+            return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "Rollback CAS failed", evidenceRefs: lastResult.evidenceRefs };
+          }
+        } catch (error) {
+          await store.appendEvent({ workId: work.id, type: "rollback.blocked", payload: { reason: String(error.message ?? error).slice(0, 1000) } });
+          return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "Rollback could not be proven; workspace requires owner inspection", evidenceRefs: lastResult.evidenceRefs };
+        }
+        await store.appendEvent({
+          workId: work.id,
+          type: "operation.rolled_back",
+          payload: { idempotencyKey, restoredSha256: rollback.sha256, failureSignature: signature, verificationVerdict: lastResult.verdict },
+        });
+        attempts += 1;
+
+        if (verificationWasInconclusive) {
+          await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason: "Verification was inconclusive; patch was rolled back", evidenceRefs: lastResult.evidenceRefs } });
+          return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", evidenceRefs: lastResult.evidenceRefs, attempts };
+        }
+
+        if (repeatedFailureCount >= 3) {
+          await store.appendEvent({ workId: work.id, type: "work.escalated", payload: { reason: "Three equivalent verification failures; strategy change or owner review required", failureSignature: signature } });
+          return { status: "WAITING_OWNER", verdict: "FAIL", reason: "Repeated equivalent verification failure; owner review required", evidenceRefs: lastResult.evidenceRefs, attempts };
+        }
+      }
+
+      const status = lastResult?.verdict === "FAIL" ? "FAILED" : "WAITING_OWNER";
+      await store.appendEvent({ workId: work.id, type: "work.stopped", payload: { status, reason: "Bounded decision or attempt budget exhausted" } });
+      return { status, verdict: lastResult?.verdict ?? "INCONCLUSIVE", evidenceRefs: lastResult?.evidenceRefs ?? [], attempts, decisions };
+    } finally {
+      gate.endWork();
+    }
+  }
+
+  return Object.freeze({ run, states: STATES });
+}

@@ -1,0 +1,260 @@
+import { createHash, randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { lstat, open, readFile, realpath, rename, rm } from "node:fs/promises";
+import path from "node:path";
+
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+
+function normalizeRelativePath(value) {
+  if (typeof value !== "string" || !value || value.includes("\0") || path.isAbsolute(value)) {
+    throw new TypeError("A non-empty relative path is required");
+  }
+  const normalized = path.posix.normalize(value.replaceAll("\\", "/")).replace(/\/+$/, "");
+  if (normalized === "." || normalized === ".." || normalized.startsWith("../")) {
+    throw new Error("Path escapes the granted workspace");
+  }
+  return normalized;
+}
+
+function isWithin(parent, candidate) {
+  return candidate === parent || candidate.startsWith(parent + path.sep);
+}
+
+function scopeAllows(scopes, relativePath) {
+  return scopes.some((scope) => relativePath === scope || relativePath.startsWith(scope.endsWith("/") ? scope : scope + "/"));
+}
+
+async function resolveWorkspaceFile(root, relativePath, { mustExist = true } = {}) {
+  const normalized = normalizeRelativePath(relativePath);
+  const candidate = path.resolve(root, normalized);
+  if (!isWithin(root, candidate)) throw new Error("Path escapes the granted workspace");
+  if (mustExist) {
+    const actual = await realpath(candidate);
+    if (!isWithin(root, actual)) throw new Error("Symlink target escapes the granted workspace");
+    const stat = await lstat(candidate);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error("Only regular, non-symlink files are supported");
+    return { normalized, candidate, stat };
+  }
+  let parent = path.dirname(candidate);
+  while (true) {
+    try {
+      const actualParent = await realpath(parent);
+      if (!isWithin(root, actualParent)) throw new Error("Parent symlink escapes the granted workspace");
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      const next = path.dirname(parent);
+      if (next === parent) throw error;
+      parent = next;
+    }
+  }
+  return { normalized, candidate };
+}
+
+export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {} }) {
+  if (!Array.isArray(allowedPaths) || allowedPaths.length === 0) throw new TypeError("Trusted root path grants are required");
+  const rootInput = path.resolve(workspaceRoot);
+  const rootAllowedPaths = allowedPaths.map(normalizeRelativePath);
+  const protectedPathScopes = protectedPaths.map(normalizeRelativePath);
+  const commandRegistry = new Map();
+  for (const [commandId, definition] of Object.entries(commands)) {
+    if (!definition || typeof definition.executable !== "string" || !Array.isArray(definition.args) ||
+        !definition.args.every((argument) => typeof argument === "string") ||
+        (definition.env && Object.values(definition.env).some((value) => typeof value !== "string")) ||
+        (definition.timeoutMs !== undefined && (!Number.isSafeInteger(definition.timeoutMs) || definition.timeoutMs <= 0)) ||
+        (definition.maxOutputBytes !== undefined && (!Number.isSafeInteger(definition.maxOutputBytes) || definition.maxOutputBytes <= 0))) {
+      throw new TypeError(`Invalid trusted command definition: ${commandId}`);
+    }
+    commandRegistry.set(commandId, Object.freeze({
+      ...definition,
+      args: Object.freeze([...definition.args]),
+      env: Object.freeze({ ...(definition.env ?? {}) }),
+    }));
+  }
+  const maximumOperations = limits.maxOperations ?? 20;
+  const maximumDurationMs = limits.maxDurationMs ?? 120_000;
+  const maximumFileBytes = limits.maxFileBytes ?? 256 * 1024;
+  const maximumPatchBytes = limits.maxPatchBytes ?? 256 * 1024;
+  for (const [name, value] of Object.entries({ maximumOperations, maximumDurationMs, maximumFileBytes, maximumPatchBytes })) {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
+  }
+  let active = null;
+
+  async function beginWork({ allowedPaths: requestedPaths, commandIds = [], budget = {} }) {
+    if (active) throw new Error("Gate already has an active Work");
+    if (!Array.isArray(requestedPaths) || requestedPaths.length === 0) throw new TypeError("Work path grants are required");
+    if (!Array.isArray(commandIds)) throw new TypeError("Work command grants must be an array");
+    const scopes = requestedPaths.map(normalizeRelativePath);
+    for (const scope of scopes) {
+      if (!rootAllowedPaths.some((rootScope) => scope === rootScope || scope.startsWith(rootScope + "/"))) {
+        throw new Error(`Requested path scope exceeds gate grant: ${scope}`);
+      }
+    }
+    for (const commandId of commandIds) {
+      if (!commandRegistry.has(commandId)) throw new Error(`Command is not allowlisted: ${commandId}`);
+    }
+    const root = await realpath(rootInput);
+    const requestedOperations = budget.maxOperations ?? maximumOperations;
+    const requestedDuration = budget.maxDurationMs ?? maximumDurationMs;
+    if (!Number.isSafeInteger(requestedOperations) || requestedOperations <= 0 ||
+        !Number.isSafeInteger(requestedDuration) || requestedDuration <= 0) {
+      throw new TypeError("Work budgets must be positive safe integers");
+    }
+    active = {
+      scopes,
+      commandIds: new Set(commandIds),
+      startedAt: Date.now(),
+      deadlineAt: Date.now() + Math.min(requestedDuration, maximumDurationMs),
+      maxOperations: Math.min(requestedOperations, maximumOperations),
+      operations: 0,
+    };
+    return Object.freeze({ workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds] });
+  }
+
+  function requireActive() {
+    if (!active) throw new Error("No active Work grant");
+    if (Date.now() > active.deadlineAt) throw new Error("Work time budget exceeded");
+    return active;
+  }
+
+  function consumeOperation() {
+    const grant = requireActive();
+    if (grant.operations >= grant.maxOperations) throw new Error("Work operation budget exceeded");
+    grant.operations += 1;
+  }
+
+  function assertPathGranted(relativePath) {
+    const normalized = normalizeRelativePath(relativePath);
+    const segments = normalized.split("/");
+    const sensitive = segments.some((segment) =>
+      segment === ".git" || segment === ".ssh" || segment === ".aws" ||
+      segment === "secrets" || segment === ".env" || segment.startsWith(".env.") ||
+      /(^|[-_.])(credential|credentials|secret|token)([-_.]|$)/i.test(segment) ||
+      /\\.(pem|key|p12|pfx)$/i.test(segment)
+    );
+    if (sensitive) throw new Error("Sensitive paths are denied by the default read/write policy");
+    if (!scopeAllows(requireActive().scopes, normalized)) throw new Error(`Path is outside the Work grant: ${normalized}`);
+    return normalized;
+  }
+
+  function ensureCapacity(operationCount) {
+    const grant = requireActive();
+    if (!Number.isSafeInteger(operationCount) || operationCount < 0) throw new TypeError("Capacity reservation must be a non-negative integer");
+    if (grant.operations + operationCount > grant.maxOperations) {
+      throw new Error("Insufficient operation budget for execution and safe compensation");
+    }
+    if (grant.deadlineAt - Date.now() < 250) throw new Error("Insufficient time budget for safe execution and compensation");
+  }
+
+  async function read(relativePath) {
+    const normalized = assertPathGranted(relativePath);
+    consumeOperation();
+    const root = await realpath(rootInput);
+    const resolved = await resolveWorkspaceFile(root, normalized);
+    if (resolved.stat.size > maximumFileBytes) throw new Error("File exceeds the configured read limit");
+    const bytes = await readFile(resolved.candidate);
+    if (bytes.byteLength > maximumFileBytes) throw new Error("File grew beyond the configured read limit");
+    return { path: normalized, bytes, sha256: digest(bytes), byteLength: bytes.byteLength };
+  }
+
+  async function patchCas({ path: relativePath, expectedSha256, content }) {
+    const normalized = assertPathGranted(relativePath);
+    if (scopeAllows(protectedPathScopes, normalized)) throw new Error(`Path is protected from agent writes: ${normalized}`);
+    if (!/^[a-f0-9]{64}$/.test(expectedSha256 ?? "")) throw new TypeError("Expected SHA-256 is required");
+    if (!(typeof content === "string" || Buffer.isBuffer(content))) throw new TypeError("Patch content must be text or bytes");
+    consumeOperation();
+    const root = await realpath(rootInput);
+    const resolved = await resolveWorkspaceFile(root, normalized);
+    if (resolved.stat.size > maximumFileBytes) throw new Error("File exceeds the configured patch base limit");
+    const current = await readFile(resolved.candidate);
+    if (current.byteLength > maximumFileBytes) throw new Error("File grew beyond the configured patch base limit");
+    const currentDigest = digest(current);
+    if (currentDigest !== expectedSha256) {
+      return { applied: false, conflict: true, currentSha256: currentDigest };
+    }
+    const next = Buffer.isBuffer(content) ? content : Buffer.from(content);
+    if (next.byteLength > maximumPatchBytes) throw new Error("Patch exceeds the configured size limit");
+    const temporary = path.join(path.dirname(resolved.candidate), `.${path.basename(resolved.candidate)}.${randomUUID()}.tmp`);
+    const handle = await open(temporary, "wx", resolved.stat.mode & 0o777);
+    try {
+      await handle.writeFile(next);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    try {
+      const latest = await readFile(resolved.candidate);
+      if (digest(latest) !== expectedSha256) {
+        await rm(temporary, { force: true });
+        return { applied: false, conflict: true, currentSha256: digest(latest) };
+      }
+      await rename(temporary, resolved.candidate);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
+    return { applied: true, previousSha256: currentDigest, sha256: digest(next), byteLength: next.byteLength };
+  }
+
+  async function runAllowlisted(commandId) {
+    const grant = requireActive();
+    if (!grant.commandIds.has(commandId)) throw new Error(`Command is outside the Work grant: ${commandId}`);
+    const definition = commandRegistry.get(commandId);
+    if (!definition || typeof definition.executable !== "string" || !Array.isArray(definition.args)) {
+      throw new Error(`Invalid trusted command definition: ${commandId}`);
+    }
+    consumeOperation();
+    const remaining = Math.max(1, grant.deadlineAt - Date.now());
+    // Keep a small portion of the Work deadline available for local compensation after verification.
+    const compensationReserveMs = Math.min(1_000, Math.floor(remaining / 4));
+    const timeoutMs = Math.min(definition.timeoutMs ?? 30_000, Math.max(1, remaining - compensationReserveMs));
+    const maxOutputBytes = definition.maxOutputBytes ?? 64 * 1024;
+    return new Promise((resolve) => {
+      const child = spawn(definition.executable, definition.args, {
+        cwd: rootInput,
+        shell: false,
+        windowsHide: true,
+        env: { PATH: process.env.PATH ?? "", CI: "1", ...(definition.env ?? {}) },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = Buffer.alloc(0);
+      let stderr = Buffer.alloc(0);
+      let outputTruncated = false;
+      let timedOut = false;
+      let settled = false;
+      const append = (current, chunk) => {
+        const available = Math.max(0, maxOutputBytes - current.byteLength);
+        if (chunk.byteLength > available) outputTruncated = true;
+        return Buffer.concat([current, chunk.subarray(0, available)]);
+      };
+      child.stdout.on("data", (chunk) => { stdout = append(stdout, chunk); });
+      child.stderr.on("data", (chunk) => { stderr = append(stderr, chunk); });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGKILL");
+      }, timeoutMs);
+      child.once("error", (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ commandId, exitCode: null, signal: null, timedOut: false, spawnError: error.message, stdout: stdout.toString("utf8"), stderr: stderr.toString("utf8"), outputTruncated });
+      });
+      child.once("close", (exitCode, signal) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ commandId, exitCode, signal, timedOut, spawnError: null, stdout: stdout.toString("utf8"), stderr: stderr.toString("utf8"), outputTruncated });
+      });
+    });
+  }
+
+  function endWork() {
+    active = null;
+  }
+
+  function hasCommand(commandId) {
+    return commandRegistry.has(commandId);
+  }
+
+  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, ensureCapacity, endWork, hasCommand });
+}

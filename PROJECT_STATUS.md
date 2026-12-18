@@ -1,23 +1,24 @@
 # Project status
 
 **Updated:** 2026-12-18  
-**Stage:** Preservation, archaeology and minimum architecture refinement  
-**Implementation:** Intentionally not started.
+**Stage:** Bootstrap Core spike + preservation, archaeology and G2 refinement  
+**Implementation:** Local prototype started; no production runtime or deployment.
 
 ## Verified baseline
 - New independent repository; no legacy code imported.
-- No application runtime, secrets, database, external integrations or production deployment configured.
-- Existing projects remain independent reference systems.
-- Platform choices remain provisional until their ADRs are accepted.
-- Architecture now defines the minimum invariant contracts and a proposed isolated Engineering vertical slice; this is design work, not an implemented or tested runtime.
+- NGEN now has a local, single-process Bootstrap Core prototype; it is not a production runtime or secure sandbox.
+- No secrets, database, external integrations or production deployment are configured.
+- Existing projects remain independent reference systems; no NyaNinja source was copied.
+- Platform choices remain provisional; Node ESM is selected only for this local prototype.
+- The prototype is a learning spike and does not mean G2 or G3 has been accepted.
 
 ## Immediate sequence
-1. Preserve and verify reference repositories and critical data.
-2. Continue source-level archaeology of NyaNinja, Ninja, Planka and selected projects.
-3. Complete the canonical capability inventory with evidence and confidence.
-4. Choose a small deterministic repository fixture and known defect for the first vertical slice.
-5. Resolve only the architecture decisions required for that slice.
-6. Review and accept G0/G1 and G2 before kernel implementation.
+1. Complete G0 preservation and verify restore paths and legacy isolation.
+2. Finish G1 archaeology beyond the NyaNinja first-pass source trace.
+3. Use the bootstrap spike and its test evidence to resolve the exact G2 contracts, threat boundary and recovery ADRs.
+4. Keep execution confined to the synthetic trusted fixture; do not run arbitrary repositories or user code without an OS-level sandbox.
+5. Harden interrupted-operation reconciliation, journal concurrency and independent replay.
+6. Review and accept G0/G1 and G2 before promoting or expanding the kernel.
 
 ## New architecture commitments under G2 review
 - Minimal invariant contracts: Work, Event, ArtifactRef, CapabilityContract and VerifyVerdict.
@@ -35,7 +36,7 @@
 | G0 Preservation | Backup inventory, restore checks, isolation map | Not started |
 | G1 Archaeology | Repository maps, component/capability inventory | In progress — preliminary only |
 | G2 Minimum architecture | Minimum contracts, threat model, slice acceptance tests, required ADRs | In progress — design refined, not approved |
-| G3 Kernel | Tested vertical slice, durable recovery, policy boundary and proof replay | Not started |
+| G3 Kernel | Tested vertical slice, durable recovery, policy boundary and proof replay | Prototype spike exists; G3 not accepted |
 | G4 Intelligence | Bounded model-driven planning and adaptation | Not started |
 | G5 Capabilities | Contract-compliant useful capabilities | Not started |
 | G6 Reality | Benchmark, security, cost and recovery results | Not started |
@@ -71,5 +72,30 @@ A second-pass source-and-test inspection has begun on the NyaNinja core. It iden
 - NyaNinja production and source branches remain untouched.
 - No source code has been copied into NGEN.
 - This is source/test inspection, not a fresh execution of the legacy test suite.
-- A focused audit branch is open for review: `research/nyaninja-core-audit-2026-12-18`.
+- The focused audit was merged into NGEN main through [PR #6](https://github.com/Neuralwiz/ngen/pull/6); NyaNinja itself was not changed.
 - G0 remains not accepted; G1 remains in progress; G2 remains provisional. Implementation must not bypass preservation, provenance and the required architecture gate.
+
+
+## Bootstrap Core implementation started (2026-12-18)
+
+A first local, single-process Bootstrap Core prototype now exists on branch `bootstrap/minimal-engineering-loop-2026-12-18`.
+
+- Four kernel modules: Work loop, execution gate, event/artifact store and independent verifier.
+- Structured decisions: `PLAN_UPDATE`, `PROPOSE_OP`, `ASK_OWNER`.
+- First supported write is scoped `fs.patch_cas`; verification commands are fixed by trusted intake configuration.
+- Hash-chained JSONL events and SHA-256 content-addressed artifacts.
+- PASS / FAIL / INCONCLUSIVE evidence, rollback after failed/inconclusive verification, and fail-closed quarantine of interrupted Work.
+- Disposable fixture tests and GitHub Actions test workflow added.
+
+**This is a prototype, not an accepted production kernel.** It does not provide OS-level sandboxing, cross-process journal atomicity, automatic interrupted-operation reconciliation, or external Git commit/merge. Tests must pass in CI and limitations must be reviewed before G3 can be considered.
+
+
+## Bootstrap spike evidence (2026-12-18)
+
+- Research PR #6 was merged to main: [NyaNinja core component audit](https://github.com/Neuralwiz/ngen/pull/6).
+- Bootstrap implementation is isolated in draft PR #7: [Minimal evidence-first Engineering loop](https://github.com/Neuralwiz/ngen/pull/7).
+- Four kernel modules now implement the bounded Work loop, trusted gate, hash-chained journal/artifact store and independent verifier.
+- A synthetic buggy-calculator fixture demonstrates a complete patch → fixed regression command → PASS receipt cycle in a disposable copy.
+- Tests cover successful patching, FAIL rollback, INCONCLUSIVE timeout rollback, owner handoff, stale digest rejection, restart quarantine, protected paths, sensitive-path denial, strict decision schema, artifact/journal integrity and concurrent append ordering.
+- CI passed 17/17 tests plus the end-to-end bootstrap demo (run [#50389434490](https://github.com/Neuralwiz/ngen/actions/runs/50389434490)); the branch was subsequently consolidated without changing the tested runtime behavior.
+- This remains a prototype spike. It has no OS/network sandbox, no cross-process/multi-instance journal transaction and no automatic recovery of ambiguous interrupted operations. It must not be used to execute arbitrary external code.

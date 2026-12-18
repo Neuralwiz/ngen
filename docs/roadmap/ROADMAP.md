@@ -15,6 +15,9 @@ Approve the minimum invariant contracts: Work, Event, ArtifactRef, CapabilityCon
 **G2 exit:** critical safety, data-integrity and recovery decisions for the first slice are resolved; contracts and acceptance tests are reviewable; no competing runtime or authority model exists.
 
 ## Phase 3 — Kernel through a vertical slice
+
+A narrowly scoped pre-G2 prototype spike may be used to test assumptions with synthetic, trusted fixtures. Such a spike is not G3 implementation acceptance and must not execute arbitrary external code. The durable kernel build and any expansion beyond the spike remain gated on G2 approval.
+
 Build only the kernel surface required by the isolated Engineering slice: durable Work/Step transitions; Event Journal and materialized state; capability invocation and policy; scoped/attenuated grants; bounded execution; leases/fencing/idempotency; content-addressed artifacts/evidence; deterministic verification and replay; recovery and failure-injection tests.
 First slice: repo.snapshot → build.run → probe.run → patch.propose/apply (isolated CAS workspace) → verify.replay → deliver. No production deployment or external repository mutation.
 **G3 exit:** the complete slice survives restart; stale workers are fenced; duplicate/ambiguous effects are reconciled; child authority cannot exceed parent authority; verifier is independent; deterministic proof replay requires no LLM; PASS/FAIL/INCONCLUSIVE are tested.
@@ -35,4 +38,4 @@ Held-out benchmarks, independent verification, adversarial tests, recovery/fault
 Generate improvement hypotheses from evidence, test isolated candidates against fixed baselines and held-out tasks, run security/compatibility/regression checks, require authorized promotion and preserve rollback. Verified successes and failures may become privacy-reviewed, secret-scrubbed fixtures.
 **G7 exit:** improvement cannot self-authorize, self-promote or weaken policy; no critical policy regression is accepted in exchange for aggregate score gains.
 
-Testing, observability, security and cost measurement begin in Phase 3, not at the end. Platform choices remain provisional until the first-slice workload provides evidence.
+Testing, observability, security and cost measurement begin in Phase 3, not at the end. The current Bootstrap Core prototype is exploratory evidence only; it does not satisfy G2 or G3 by itself. Platform choices remain provisional until the first-slice workload provides evidence.

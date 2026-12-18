@@ -1,0 +1,15 @@
+{
+  "name": "ngen",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "NGEN — evidence-first intelligent work runtime",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "test:bootstrap": "node --test test/bootstrap-loop.test.mjs test/bootstrap-fixture.test.mjs",
+    "demo:bootstrap": "node examples/run-bootstrap-fixture.mjs"
+  }
+}

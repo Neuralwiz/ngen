@@ -1,0 +1,24 @@
+name: NGEN tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  node-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22.16.0"
+      - name: Run tests
+        run: npm test
+      - name: Run end-to-end bootstrap demo
+        run: npm run demo:bootstrap

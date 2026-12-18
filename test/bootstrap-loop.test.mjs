@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createExecutionGate } from "../kernel/gate.mjs";
+import { createBootstrapLoop } from "../kernel/loop.mjs";
+import { createEventStore } from "../kernel/store.mjs";
+
+async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000 } = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-bootstrap-"));
+  const workspace = path.join(root, "workspace");
+  const state = path.join(root, "state");
+  await mkdir(path.join(workspace, "src"), { recursive: true });
+  await writeFile(path.join(workspace, "src", "value.mjs"), "export const value = 1;\n");
+  const verifier = `
+    import assert from "node:assert/strict";
+    import { readFile } from "node:fs/promises";
+    const source = await readFile("src/value.mjs", "utf8");
+    assert.match(source, /export const value = ${expectedValue}\\s*;/);
+  `;
+  const store = createEventStore(state);
+  const gate = createExecutionGate({
+    workspaceRoot: workspace,
+    allowedPaths: ["src"],
+    protectedPaths: ["src/locked.mjs"],
+    commands: {
+      "fixture.verify": {
+        executable: process.execPath,
+        args: ["--input-type=module", "-e", verifier],
+        timeoutMs: verifierTimeoutMs,
+        maxOutputBytes: 8_192,
+      },
+    },
+    limits: { maxOperations: 12, maxDurationMs: 30_000 },
+  });
+  const loop = createBootstrapLoop({ store, gate, maxAttempts, maxDecisions: 4 });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return { root, workspace, state, store, gate, loop };
+}
+
+function work(id) {
+  return {
+    id,
+    goal: "Change the fixture value and prove it with the locked verifier",
+    allowedPaths: ["src"],
+    observePaths: ["src/value.mjs"],
+    verificationCommandIds: ["fixture.verify"],
+    budget: { maxOperations: 12, maxDurationMs: 30_000 },
+  };
+}
+
+function patchDecision(content = "export const value = 2;\n") {
+  return async ({ stateSummary }) => ({
+    type: "PROPOSE_OP",
+    operation: {
+      capability: "fs.patch_cas",
+      path: "src/value.mjs",
+      expectedSha256: stateSummary.observedFiles[0].sha256,
+      content,
+    },
+  });
+}
+
+test("bootstrap loop applies a scoped patch and returns an evidence-backed PASS", async (t) => {
+  const env = await fixture(t);
+  const result = await env.loop.run(work("pass-1"), patchDecision());
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(result.verdict, "PASS");
+  assert.equal((await readFile(path.join(env.workspace, "src/value.mjs"), "utf8")), "export const value = 2;\n");
+  assert.ok(result.evidenceRefs.length >= 2);
+  const verdict = await env.store.getArtifact(result.evidenceRefs.at(-1));
+  assert.match(verdict.toString("utf8"), /"verdict": "PASS"/);
+  const events = await env.store.readEvents("pass-1");
+  assert.ok(events.some((event) => event.type === "work.completed"));
+  assert.ok(events.some((event) => event.type === "operation.settled"));
+});
+
+test("a failed independent verifier causes CAS rollback and a FAIL receipt", async (t) => {
+  const env = await fixture(t, { expectedValue: 3 });
+  const result = await env.loop.run(work("rollback-1"), patchDecision());
+  assert.equal(result.status, "FAILED");
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+  const events = await env.store.readEvents("rollback-1");
+  assert.ok(events.some((event) => event.type === "operation.rolled_back"));
+  assert.ok(events.some((event) => event.type === "verification.completed" && event.payload.verdict === "FAIL"));
+});
+
+test("ASK_OWNER pauses without changing the workspace", async (t) => {
+  const env = await fixture(t);
+  const result = await env.loop.run(work("owner-1"), async () => ({ type: "ASK_OWNER", reason: "Need permission" }));
+  assert.equal(result.status, "WAITING_OWNER");
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+});
+
+test("a proposal with a stale base digest is rejected before mutation", async (t) => {
+  const env = await fixture(t);
+  const result = await env.loop.run(work("stale-1"), async () => ({
+    type: "PROPOSE_OP",
+    operation: {
+      capability: "fs.patch_cas",
+      path: "src/value.mjs",
+      expectedSha256: "0".repeat(64),
+      content: "export const value = 2;\n",
+    },
+  }));
+  assert.equal(result.status, "FAILED");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+  assert.ok((await env.store.readEvents("stale-1")).some((event) => event.type === "operation.rejected"));
+});
+
+test("an interrupted non-terminal Work is quarantined and never replayed implicitly", async (t) => {
+  const env = await fixture(t);
+  await env.store.appendEvent({ workId: "interrupted-1", type: "work.accepted", payload: { goal: "interrupted" } });
+  await env.store.appendEvent({ workId: "interrupted-1", type: "operation.started", payload: { idempotencyKey: "unknown-op" } });
+  const result = await env.loop.run(work("interrupted-1"), patchDecision());
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.match(result.reason, /recovery/i);
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+});
+
+test("a completed Work returns its durable receipt rather than executing again", async (t) => {
+  const env = await fixture(t);
+  const first = await env.loop.run(work("repeat-1"), patchDecision());
+  const second = await env.loop.run(work("repeat-1"), async () => {
+    throw new Error("planner must not be called for completed Work");
+  });
+  assert.equal(first.status, "COMPLETED");
+  assert.equal(second.status, "COMPLETED");
+  assert.equal(second.recovered, true);
+});
+
+test("path traversal and ungranted command execution fail closed", async (t) => {
+  const env = await fixture(t);
+  await assert.rejects(() => env.gate.beginWork({
+    allowedPaths: ["../outside"],
+    commandIds: ["fixture.verify"],
+  }));
+  await env.gate.beginWork({ allowedPaths: ["src"], commandIds: [] });
+  await assert.rejects(() => env.gate.read("../outside"));
+  await assert.rejects(() => env.gate.runAllowlisted("not-registered"));
+  env.gate.endWork();
+});
+
+test("operation budget is checked before a patch so rollback cannot be starved", async (t) => {
+  const env = await fixture(t);
+  await env.gate.beginWork({ allowedPaths: ["src"], commandIds: ["fixture.verify"], budget: { maxOperations: 3 } });
+  await env.gate.read("src/value.mjs");
+  assert.throws(() => env.gate.ensureCapacity(4), /insufficient operation budget/i);
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+  env.gate.endWork();
+});
+
+test("the Work loop pauses before mutation when it cannot reserve rollback capacity", async (t) => {
+  const env = await fixture(t);
+  const constrained = {
+    ...work("budget-guard-1"),
+    budget: { maxOperations: 5, maxDurationMs: 30_000 },
+  };
+  const result = await env.loop.run(constrained, patchDecision());
+  assert.equal(result.status, "WAITING_OWNER");
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+  const events = await env.store.readEvents("budget-guard-1");
+  assert.ok(events.some((event) => event.type === "work.stopped" && event.payload.beforeEffect === true));
+  assert.equal(events.some((event) => event.type === "operation.started"), false);
+});
+
+test("protected kernel/verifier paths cannot be patched through a broader Work grant", async (t) => {
+  const env = await fixture(t);
+  const lockedPath = path.join(env.workspace, "src", "locked.mjs");
+  await writeFile(lockedPath, "export const immutable = true;\n");
+  await env.gate.beginWork({ allowedPaths: ["src"], commandIds: ["fixture.verify"] });
+  const locked = await env.gate.read("src/locked.mjs");
+  await assert.rejects(() => env.gate.patchCas({
+    path: "src/locked.mjs",
+    expectedSha256: locked.sha256,
+    content: "export const immutable = false;\n",
+  }), /protected/i);
+  env.gate.endWork();
+});
+
+test("an inconclusive verifier rolls back the patch before returning", async (t) => {
+  const env = await fixture(t, { verifierTimeoutMs: 1 });
+  const result = await env.loop.run(work("timeout-1"), patchDecision());
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+  assert.ok((await env.store.readEvents("timeout-1")).some((event) => event.type === "operation.rolled_back"));
+});
+
+test("model decisions cannot smuggle shell commands or extra operation fields", async (t) => {
+  const env = await fixture(t);
+  await assert.rejects(() => env.loop.run(work("schema-1"), async ({ stateSummary }) => ({
+    type: "PROPOSE_OP",
+    operation: {
+      capability: "fs.patch_cas",
+      path: "src/value.mjs",
+      expectedSha256: stateSummary.observedFiles[0].sha256,
+      content: "export const value = 2;\n",
+      command: "rm -rf .",
+    },
+  })), /unsupported fields/i);
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+});
+
+test("default sensitive-path policy denies environment and credential files", async (t) => {
+  const env = await fixture(t);
+  await writeFile(path.join(env.workspace, ".env"), "TOKEN=do-not-read\n");
+  const sensitiveGate = createExecutionGate({
+    workspaceRoot: env.workspace,
+    allowedPaths: [".env"],
+    commands: {},
+  });
+  await sensitiveGate.beginWork({ allowedPaths: [".env"], commandIds: [] });
+  await assert.rejects(() => sensitiveGate.read(".env"), /sensitive paths/i);
+  sensitiveGate.endWork();
+});
+
+test("concurrent appends through one store instance keep a valid monotonic hash chain", async (t) => {
+  const env = await fixture(t);
+  await Promise.all(Array.from({ length: 24 }, (_, index) =>
+    env.store.appendEvent({ workId: "concurrent-1", type: "test.concurrent", payload: { index } })
+  ));
+  const events = await env.store.readEvents("concurrent-1");
+  assert.equal(events.length, 24);
+  assert.deepEqual(events.map((event) => event.payload.index), Array.from({ length: 24 }, (_, index) => index));
+  assert.deepEqual(events.map((event) => event.sequence), Array.from({ length: 24 }, (_, index) => index + 1));
+  const reopened = createEventStore(env.state);
+  assert.equal((await reopened.readEvents("concurrent-1")).length, 24);
+});
+
+test("content-addressed artifacts reject modified bytes on read", async (t) => {
+  const env = await fixture(t);
+  const reference = await env.store.putArtifact("immutable evidence", { mediaType: "text/plain" });
+  await writeFile(path.join(env.state, "artifacts", reference.digest), "tampered evidence");
+  await assert.rejects(() => env.store.getArtifact(reference), /digest mismatch/i);
+});
+
+test("journal tampering is detected during hydration", async (t) => {
+  const env = await fixture(t);
+  await env.store.appendEvent({ workId: "tamper-1", type: "work.accepted", payload: { goal: "test", optional: undefined } });
+  const journal = path.join(env.state, "events.jsonl");
+  const raw = await readFile(journal, "utf8");
+  await writeFile(journal, raw.replace('"goal":"test"', '"goal":"tampered"'));
+  const corrupted = createEventStore(env.state);
+  await assert.rejects(() => corrupted.initialize(), /hash mismatch/i);
+});
