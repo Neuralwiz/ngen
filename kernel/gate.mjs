@@ -246,6 +246,10 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     if (executionProvider) {
       // The provider is the only permitted route for untrusted repository code.
       // Its declared capabilities are a configuration contract, not independent attestation.
+      const currentIdentity = assertSandboxProvider(executionProvider);
+      if (currentIdentity.id !== providerIdentity.id || currentIdentity.version !== providerIdentity.version || currentIdentity.runtimeDigest !== providerIdentity.runtimeDigest) {
+        throw new Error("Sandbox provider identity changed after gate initialization");
+      }
       const raw = await executionProvider.execute(Object.freeze({
         commandId,
         executable: definition.executable,
