@@ -4,6 +4,7 @@ import {
   decideAdversarialStop,
   assertAdversarialStopDecision,
   assertAdversarialExperimentMayContinue,
+  enforceAdversarialStopDecision,
 } from "../kernel/adversarial-policy.mjs";
 
 const digest = (char) => char.repeat(64);
@@ -166,4 +167,62 @@ test("a non-reproduction cannot override the repeated-failure stop limit", async
   const decision = await decideAdversarialStop(input, { verifyAdjudicationReceipt: trustedVerifier });
   assert.equal(decision.action, "stop_experiment_stagnation");
   assert.equal(decision.stopExperiment, true);
+});
+
+
+test("verified stop decision revokes the active gate and confirms provider teardown", async () => {
+  const input = base();
+  input.claim = claim();
+  input.adjudication = adjudication();
+  const decision = await decideAdversarialStop(input, { verifyAdjudicationReceipt: trustedVerifier });
+  let calls = 0;
+  const enforced = await enforceAdversarialStopDecision(decision, {
+    async cancelActiveAttempt({ reason }) {
+      calls += 1;
+      assert.match(reason, /independent verifier reproduced/i);
+      return { status: "cancelled", containerDestroyed: true, workStopped: true };
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(enforced.status, "stopped");
+  assert.equal(enforced.stopApplied, true);
+  assert.equal(enforced.processStopped, true);
+});
+
+test("stop enforcement never reports success when provider teardown is unconfirmed", async () => {
+  const input = base();
+  input.claim = claim();
+  const decision = await decideAdversarialStop(input);
+  const enforced = await enforceAdversarialStopDecision(decision, {
+    async cancelActiveAttempt() {
+      return { status: "cancellation_unconfirmed", containerDestroyed: false, workStopped: true };
+    },
+  });
+  assert.equal(enforced.status, "inconclusive");
+  assert.equal(enforced.stopApplied, true);
+  assert.equal(enforced.processStopped, false);
+});
+
+test("a stopped process with an unknown prior outcome is not promoted to a clean cancellation", async () => {
+  const input = base();
+  input.claim = claim();
+  const decision = await decideAdversarialStop(input);
+  const enforced = await enforceAdversarialStopDecision(decision, {
+    async cancelActiveAttempt() {
+      return { status: "stopped_outcome_unknown", containerDestroyed: true, workStopped: true };
+    },
+  });
+  assert.equal(enforced.status, "stopped_outcome_unknown");
+  assert.equal(enforced.processStopped, true);
+  assert.equal(enforced.outcomeUnknown, true);
+});
+
+test("a continuation decision does not invoke provider cancellation", async () => {
+  const decision = await decideAdversarialStop(base());
+  let calls = 0;
+  const enforced = await enforceAdversarialStopDecision(decision, {
+    async cancelActiveAttempt() { calls += 1; },
+  });
+  assert.equal(enforced.status, "continue");
+  assert.equal(calls, 0);
 });
