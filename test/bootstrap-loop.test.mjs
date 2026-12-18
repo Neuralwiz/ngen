@@ -961,7 +961,7 @@ test("gate pauses Red and mutations for verification, then resumes only after au
     verifyAdjudicationReceipt: async () => ({ status: "passed", receiptDigest: "d".repeat(64) }),
   });
   assert.equal(gate.resumeAfterAdversarialAdjudication({ decision }), true);
-  assert.equal((await gate.read("src/value.mjs")).toString("utf8"), "before");
+  assert.equal((await gate.read("src/value.mjs")).bytes.toString("utf8"), "export const value = 1;\n");
   const nextRed = await gate.runAllowlisted("exec.test");
   assert.equal(nextRed.exitCode, 0);
   gate.endWork();
