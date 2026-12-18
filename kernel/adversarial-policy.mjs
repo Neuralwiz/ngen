@@ -273,7 +273,7 @@ export async function enforceAdversarialStopDecision(decision, gate, { store } =
   if (!decision.stopExperiment && !decision.stopWork) {
     const resumed = decision.adjudicationReceiptDigest &&
       typeof gate?.resumeAfterAdversarialAdjudication === "function"
-      ? gate.resumeAfterAdversarialAdjudication({ decision })
+      ? await gate.resumeAfterAdversarialAdjudication({ decision })
       : false;
     let journaled = false;
     if (resumed) {
