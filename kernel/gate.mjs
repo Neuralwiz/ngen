@@ -270,6 +270,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
           typeof raw.timedOut !== "boolean" ||
           !(raw.spawnError === null || typeof raw.spawnError === "string") ||
           typeof raw.stdout !== "string" || typeof raw.stderr !== "string" ||
+          Buffer.byteLength(raw.stdout, "utf8") + Buffer.byteLength(raw.stderr, "utf8") > maxOutputBytes ||
           typeof raw.outputTruncated !== "boolean") {
         throw new Error("Sandbox provider returned an invalid execution observation");
       }
