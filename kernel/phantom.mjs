@@ -88,7 +88,7 @@ function safePayload(event) {
     "operation.started": ["idempotencyKey", "capability", "commandId", "proposedSha256"],
     "operation.settled": ["idempotencyKey", "outcome", "resultSha256", "commandId", "workspaceSnapshotSha256"],
     "verification.command_observed": ["commandId", "workspaceSnapshotSha256", "targetPath", "targetDigest", "workspaceTargetSha256"],
-    "github.candidate_prepared": ["candidateDigest", "baseCommitSha", "treeSha", "sourceDigest", "verificationTargetPath", "verificationSnapshotSha256"],
+    "github.candidate_prepared": ["candidateDigest", "sourceRef", "baseCommitSha", "treeSha", "sourceDigest", "verificationTargetPath", "verificationSnapshotSha256"],
     "operation.rolled_back": ["idempotencyKey", "restoredSha256"],
     "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
@@ -304,7 +304,8 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     for (const event of candidateEvents) {
       const payload = event.payload ?? {};
       const artifactRef = payload.artifactRef;
-      if (!/^[a-f0-9]{64}$/.test(payload.candidateDigest ?? "") ||
+      if (payload.sourceRef !== acceptedSource.ref ||
+          !/^[a-f0-9]{64}$/.test(payload.candidateDigest ?? "") ||
           !/^[a-f0-9]{40}$/.test(payload.baseCommitSha ?? "") ||
           !/^[a-f0-9]{40}$/.test(payload.treeSha ?? "") ||
           !/^[a-f0-9]{64}$/.test(payload.sourceDigest ?? "") ||

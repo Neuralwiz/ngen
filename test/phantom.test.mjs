@@ -426,6 +426,7 @@ async function appendGitHubCandidateCompletion(store, workId, { mismatchCandidat
     workId, type: "github.candidate_prepared",
     payload: {
       candidateDigest: "8".repeat(64),
+      sourceRef: sourceProvenance.ref,
       baseCommitSha: mismatchCandidate ? "9".repeat(40) : sourceProvenance.commitSha,
       treeSha: sourceProvenance.treeSha, sourceDigest: sourceProvenance.sourceDigest,
       changeCount: 1, changedBytes: 20,

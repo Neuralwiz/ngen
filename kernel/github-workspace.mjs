@@ -333,7 +333,7 @@ export function createGitHubWorkspaceAdapter({
       schemaVersion: "ngen.github-candidate.v1",
       source: Object.freeze({
         kind: "github",
-        owner: workspace.owner, repo: workspace.repo, baseCommitSha: workspace.commitSha,
+        owner: workspace.owner, repo: workspace.repo, ref: workspace.ref, baseCommitSha: workspace.commitSha,
         treeSha: workspace.treeSha, sourceDigest: workspace.sourceDigest,
       }),
       changeCount: immutableChanges.length,
@@ -411,7 +411,7 @@ export function createGitHubWorkspaceAdapter({
     const candidateSource = candidate.source;
     const sameSource = (source) => source?.kind === "github" && candidateSource?.kind === "github" &&
       source.owner === candidateSource?.owner && source.repo === candidateSource?.repo &&
-      source.commitSha === candidateSource?.baseCommitSha &&
+      source.ref === candidateSource?.ref && source.commitSha === candidateSource?.baseCommitSha &&
       source.treeSha === candidateSource?.treeSha && source.sourceDigest === candidateSource?.sourceDigest;
     if (!sameSource(acceptedSource) || !sameSource(completedSource)) {
       throw new Error("Candidate base commit does not match the Work's accepted and completed GitHub source");
@@ -450,6 +450,7 @@ export function createGitHubWorkspaceAdapter({
       type: "github.candidate_prepared",
       payload: {
         candidateDigest,
+        sourceRef: candidateSource.ref,
         baseCommitSha: candidateSource.baseCommitSha,
         treeSha: candidateSource.treeSha,
         sourceDigest: candidateSource.sourceDigest,
