@@ -256,23 +256,59 @@ export function assertAdversarialExperimentMayContinue(decision) {
  * The gate stops accepting operations before it calls the provider's idempotent
  * cancellation endpoint. A failed teardown remains INCONCLUSIVE.
  */
-export async function enforceAdversarialStopDecision(decision, gate) {
+export async function enforceAdversarialStopDecision(decision, gate, { store } = {}) {
   assertAdversarialStopDecision(decision);
+  const appendOnce = async (type, payload) => {
+    if (!store || typeof store.readEvents !== "function" || typeof store.appendEvent !== "function") return false;
+    const events = await store.readEvents(decision.workId);
+    const matches = events.filter((event) =>
+      event.type === type && event.payload?.decisionDigest === decision.decisionDigest
+    );
+    if (matches.length > 1) return false;
+    if (matches.length === 1) return true;
+    await store.appendEvent({ workId: decision.workId, type, payload });
+    return true;
+  };
+
   if (!decision.stopExperiment && !decision.stopWork) {
     const resumed = decision.adjudicationReceiptDigest &&
       typeof gate?.resumeAfterAdversarialAdjudication === "function"
       ? gate.resumeAfterAdversarialAdjudication({ decision })
       : false;
+    let journaled = false;
+    if (resumed) {
+      try {
+        journaled = await appendOnce("adversarial.resume_authorized", {
+          decisionDigest: decision.decisionDigest,
+          claimId: decision.claimId,
+          adjudicationReceiptDigest: decision.adjudicationReceiptDigest,
+        });
+      } catch { journaled = false; }
+    }
     return Object.freeze({
       status: resumed ? "resumed_after_independent_adjudication" : "continue",
       stopApplied: false,
       processStopped: false,
       decisionDigest: decision.decisionDigest,
+      journaled,
     });
   }
   if (!gate || typeof gate.cancelActiveAttempt !== "function") {
     throw new Error("Adversarial stop cannot be enforced: execution gate cancellation is unavailable");
   }
+
+  let requestJournaled = false;
+  try {
+    requestJournaled = await appendOnce("adversarial.stop_requested", {
+      decisionDigest: decision.decisionDigest,
+      action: decision.action,
+      claimId: decision.claimId,
+      targetDigest: decision.targetDigest,
+      scopeDigest: decision.scopeDigest,
+      reason: decision.reason,
+    });
+  } catch { requestJournaled = false; }
+
   const pauseForVerifier = decision.action === "pause_for_independent_verification";
   const cancellation = await gate.cancelActiveAttempt({
     reason: decision.reason,
@@ -280,14 +316,26 @@ export async function enforceAdversarialStopDecision(decision, gate) {
   });
   const processStopped = cancellation?.containerDestroyed === true;
   const outcomeUnknown = cancellation?.status === "stopped_outcome_unknown";
+  const status = !processStopped ? "inconclusive" :
+    pauseForVerifier ? "paused_for_independent_verification" :
+    outcomeUnknown ? "stopped_outcome_unknown" : "stopped";
+  let resultJournaled = false;
+  try {
+    resultJournaled = await appendOnce("adversarial.stop_enforced", {
+      decisionDigest: decision.decisionDigest,
+      status,
+      cancellationStatus: cancellation?.status ?? "unknown",
+      containerDestroyed: processStopped,
+      outcomeUnknown,
+    });
+  } catch { resultJournaled = false; }
   return Object.freeze({
-    status: !processStopped ? "inconclusive" :
-      pauseForVerifier ? "paused_for_independent_verification" :
-      outcomeUnknown ? "stopped_outcome_unknown" : "stopped",
+    status,
     stopApplied: cancellation?.workStopped === true || cancellation?.workPaused === true,
     processStopped,
     outcomeUnknown,
     decisionDigest: decision.decisionDigest,
     cancellation,
+    journaled: requestJournaled && resultJournaled,
   });
 }
