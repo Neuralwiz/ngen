@@ -35,20 +35,22 @@ The first proof does not import arbitrary workspace mutations from the sandbox. 
 
 ## Snapshot format (version 1)
 
-The logical manifest contains:
+The logical manifest envelope contains:
 
 - `schema: "ngen.workspace-snapshot.v1"`
-- `snapshotId`: opaque identifier, not an authorization credential
-- `entries`: lexicographically sorted records containing:
+- `snapshotId`: the derived value `sha256:<manifest digest>`; it is an identity, not an authorization credential
+- `entries`:
+
+The canonical bytes hashed for identity contain only the schema and ordered entries. The derived `snapshotId` is carried in the envelope but is not recursively included in those bytes. This avoids circular identity and ensures identical content produces the same snapshot digest. lexicographically sorted records containing:
   - normalized relative POSIX path;
   - byte length;
   - SHA-256 of exact file bytes;
   - normalized executable bit (no arbitrary owner/group permissions);
-  - opaque blob reference.
+  - content-addressed blob reference (`sha256:<file digest>`).
 
 The canonical manifest encoding and digest algorithm must be specified in code and covered by cross-runtime test vectors before two implementations are allowed to produce or verify snapshots. JSON object insertion order, locale sorting, platform path separators and implicit Unicode normalization must not affect identity. Version 1 should reject non-canonical or ambiguous paths rather than silently rewrite them.
 
-The snapshot digest is SHA-256 over the canonical manifest bytes. Every blob is separately checked against its declared length and SHA-256 before materialization. A manifest is not trusted merely because its own digest is valid: path policy, entry count, byte budgets and duplicate-path checks are still enforced.
+The snapshot digest is SHA-256 over the canonical manifest bytes (schema plus ordered entries, excluding the derived envelope fields). Every blob is separately checked against its declared length and SHA-256 before materialization. A manifest is not trusted merely because its own digest is valid: path policy, entry count, byte budgets and duplicate-path checks are still enforced.
 
 ## Version 1 file policy
 
