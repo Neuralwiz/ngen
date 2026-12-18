@@ -45,7 +45,20 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
     if (typeof decide !== "function") throw new TypeError("A structured decision adapter is required");
     const previousEvents = await store.readEvents(work.id);
     if (previousEvents.some((event) => event.type === "work.completed")) {
-      return { status: "COMPLETED", verdict: "PASS", recovered: true, events: previousEvents };
+      // A historical completion receipt is not proof that the workspace still
+      // matches it. Reconcile current bytes and artifacts before reporting PASS.
+      const reconciled = await reconcileWork({ store, gate, work });
+      if (reconciled.status === "COMPLETED" && reconciled.verdict === "PASS") {
+        return { ...reconciled, recovered: true };
+      }
+      return {
+        status: "INCONCLUSIVE",
+        verdict: "INCONCLUSIVE",
+        recovered: true,
+        reason: reconciled.reason ?? "Historical completion could not be reconciled with current workspace state.",
+        reconciliation: reconciled,
+        events: previousEvents,
+      };
     }
     if (previousEvents.length > 0) {
       return {
