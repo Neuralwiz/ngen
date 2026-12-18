@@ -173,3 +173,16 @@ A separate Worker shell now exists in `cloudflare/src/index.mjs`, with Wrangler 
 - Node tests cover the endpoints and security headers.
 
 This is a deployable edge bootstrap shell only. It is not the NGEN runtime and does not connect to the local Node kernel. Cloudflare Worker/domain deployment and any resource creation are separate, explicit operations.
+
+
+## R2 snapshot staging protocol (2026-12-18)
+
+- Added `cloudflare/src/snapshot-store.mjs`: authenticated, bounded reservation/upload/commit/read protocol backed by an R2 binding.
+- Added `cloudflare/snapshot-store-client.mjs`: Node adapter implementing the existing `workspaceSnapshotStore.put(snapshot, context)` contract.
+- Staging verifies canonical manifest digest, path policy, entry/file/total/manifest limits, every uploaded blob digest and byte length, and complete blob presence before publishing a committed reference.
+- R2 object writes are create-only using conditional writes; an existing content-addressed blob is byte-compared before reuse.
+- Work ID and attempt UUID are bound to the reservation and required for upload, commit and read operations.
+- Execution gate now supplies stable Work ID and per-command attempt ID to the snapshot store and provider request.
+- Worker API is not enabled in the live deployment. The Wrangler config declares a separate `ngen-snapshots` bucket, but the bucket and `NGEN_SNAPSHOT_INGEST_TOKEN` secret are not provisioned. No Cloudflare resource was created by this PR.
+- Logical reference expiry is enforced; physical object retention and garbage collection are still outstanding.
+- The Node kernel is still not connected to a production remote provider. Untrusted repository execution remains blocked.
