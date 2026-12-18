@@ -55,7 +55,7 @@ function providerReceiptIsValid(event) {
   return sha256(JSON.stringify(unsignedReceipt)) === receiptSha256;
 }
 
-function addProviderSummary(safe, source) {
+function addProviderSummary(safe, source, event) {
   const identity = source.providerIdentity;
   if (identity && typeof identity === "object") {
     if (typeof identity.id === "string") safe.providerId = identity.id;
@@ -112,7 +112,7 @@ function safePayload(event) {
     if (Number.isSafeInteger(source.exitCode) || source.exitCode === null) safe.exitCode = source.exitCode;
     if (typeof source.timedOut === "boolean") safe.timedOut = source.timedOut;
     if (typeof source.outputTruncated === "boolean") safe.outputTruncated = source.outputTruncated;
-    addProviderSummary(safe, source);
+    addProviderSummary(safe, source, event);
   }
   if (event.type === "verification.completed" || event.type === "work.completed") {
     safe.evidenceRefCount = Array.isArray(source.evidenceRefs) ? source.evidenceRefs.length : 0;
