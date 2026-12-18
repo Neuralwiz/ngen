@@ -10,7 +10,7 @@ const requestBase = {
   snapshotSha256: "b".repeat(64), env: { CI: "1" }, timeoutMs: 5_000, maxOutputBytes: 1024,
   networkPolicy: "deny", credentialsPolicy: "deny",
 };
-const registry = { "fixture.test": { executable: "node", args: ["--test"], maxTimeoutMs: 10_000, maxOutputBytes: 1024 } };
+const registry = { "fixture.test": { executable: "node", args: ["--test"], timeoutMs: 10_000, maxOutputBytes: 1024 } };
 const commandDefinitionDigest = hash(JSON.stringify({ executable: "node", args: ["--test"], timeoutMs: 5_000, maxOutputBytes: 1024 }));
 const request = { ...requestBase, commandDefinitionDigest };
 function readable(text) { return new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(text)); c.close(); } }); }
