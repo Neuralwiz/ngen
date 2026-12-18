@@ -61,3 +61,15 @@ Reference repository metadata is recorded in [REFERENCE_REPOSITORIES.md](docs/re
 - Recorded bounded preliminary findings in docs/research/PRELIMINARY_FINDINGS.md.
 - Key finding: the three projects have different Node/tooling baselines and overlapping proof, browser, evaluation and agent-related concerns. NGEN must not copy one project's package manifest or infer architecture from dependencies.
 - Source-level archaeology remains open; no implementation has been accepted for reuse.
+
+
+## NyaNinja core archaeology update (2026-12-18)
+
+A second-pass source-and-test inspection has begun on the NyaNinja core. It identified strong candidates around the RunJournal, durable hydration, capability metadata, task planning, lease/fencing, checkpoints and independent verification. Their dispositions and exact source/test references are recorded in `docs/research/NYANINJA_SOURCE_TRACE.md` and the canonical `docs/research/CAPABILITY_INVENTORY.md`.
+
+- NyaNinja main inspected at `36bbbb3ed4bcd6e3993b4502fc5fb31d478a7d7e`.
+- NyaNinja production and source branches remain untouched.
+- No source code has been copied into NGEN.
+- This is source/test inspection, not a fresh execution of the legacy test suite.
+- A focused audit branch is open for review: `research/nyaninja-core-audit-2026-12-18`.
+- G0 remains not accepted; G1 remains in progress; G2 remains provisional. Implementation must not bypass preservation, provenance and the required architecture gate.
