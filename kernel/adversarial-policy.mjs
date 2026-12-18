@@ -125,12 +125,20 @@ function validateAdjudication(adjudication, claim) {
  * in options. A SHA-256 digest or a model-supplied status is not authentication.
  */
 export async function decideAdversarialStop(input, { verifyAdjudicationReceipt } = {}) {
-  if (!exactKeys(input, [
+  const requiredInputKeys = [
     "workId", "experimentId", "targetDigest", "scopeDigest", "round", "maxRounds",
     "probesUsed", "maxProbes", "budgetRemaining", "repeatedFailureCount",
     "maxRepeatedFailures", "emergencyStop", "scopeViolation", "isolationFailure",
     "claim", "adjudication",
-  ])) throw new TypeError("Adversarial stop input schema is invalid");
+  ];
+  if (!exactKeys(input, requiredInputKeys) &&
+      !exactKeys(input, [...requiredInputKeys, "stopReason"])) {
+    throw new TypeError("Adversarial stop input schema is invalid");
+  }
+  if (input.stopReason !== undefined &&
+      (typeof input.stopReason !== "string" || !input.stopReason.trim() || input.stopReason.length > 256)) {
+    throw new TypeError("Adversarial stop reason must be a non-empty bounded string");
+  }
   assertId(input.workId, "workId");
   assertId(input.experimentId, "experimentId");
   assertDigest(input.targetDigest, "targetDigest");
