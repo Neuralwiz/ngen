@@ -119,7 +119,7 @@ export function createGitHubWorkspaceAdapter({
   apiBaseUrl = "https://api.github.com/",
   limits = {},
 } = {}) {
-  if (typeof token !== "string" || token.trim().length === 0 || token.length > 4_096 || /[\r\n]/.test(token)) {
+  if (typeof token !== "string" || token.trim().length === 0 || token !== token.trim() || token.length > 4_096 || /[\r\n]/.test(token)) {
     throw new TypeError("A bounded GitHub API token is required");
   }
   if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
