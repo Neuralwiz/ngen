@@ -51,6 +51,21 @@ export async function appendVerifiedCompletion(store, workId, digest, key = `att
 
   await store.appendEvent({
     workId,
+    type: "work.accepted",
+    payload: {
+      goal: "synthetic verifier provenance fixture",
+      executionProvider: {
+        mode: "independent-sandbox-provider",
+        provider: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "8".repeat(64) },
+      },
+      verificationProvider: {
+        mode: "independent-sandbox-provider",
+        provider: providerIdentity,
+      },
+    },
+  });
+  await store.appendEvent({
+    workId,
     type: "operation.started",
     payload: { idempotencyKey: key, capability: "fs.patch_cas", proposedSha256: digest },
   });
