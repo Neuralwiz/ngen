@@ -7,7 +7,7 @@ import { createExecutionGate } from "../kernel/gate.mjs";
 import { createBootstrapLoop } from "../kernel/loop.mjs";
 import { createEventStore } from "../kernel/store.mjs";
 
-async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000 } = {}) {
+async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000, maxOperations = 12 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-bootstrap-"));
   const workspace = path.join(root, "workspace");
   const state = path.join(root, "state");
@@ -32,7 +32,7 @@ async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutM
         maxOutputBytes: 8_192,
       },
     },
-    limits: { maxOperations: 12, maxDurationMs: 30_000 },
+    limits: { maxOperations, maxDurationMs: 30_000 },
   });
   const loop = createBootstrapLoop({ store, gate, maxAttempts, maxDecisions: 4 });
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -247,4 +247,25 @@ test("journal tampering is detected during hydration", async (t) => {
   await writeFile(journal, raw.replace('"goal":"test"', '"goal":"tampered"'));
   const corrupted = createEventStore(env.state);
   await assert.rejects(() => corrupted.initialize(), /hash mismatch/i);
+});
+
+test("an A-B-A failed patch sequence is fingerprinted and escalated as a cycle", async (t) => {
+  const env = await fixture(t, { maxAttempts: 3, maxOperations: 24 });
+  const candidates = {
+    1: "export const value = 3;\n",
+    2: "export const value = 4;\n",
+    3: "export const value = 3;\n",
+  };
+  const result = await env.loop.run({ ...work("cycle-aba-1"), budget: { maxOperations: 24, maxDurationMs: 30_000 } }, async ({ stateSummary }) => {
+    const decision = patchDecision(candidates[stateSummary.attempt]);
+    return decision({ stateSummary });
+  });
+  assert.equal(result.status, "WAITING_OWNER");
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+  const events = await env.store.readEvents("cycle-aba-1");
+  const fingerprints = events.filter((event) => event.type === "verification.fingerprint");
+  assert.equal(fingerprints.length, 3);
+  assert.equal(fingerprints[0].payload.state_fingerprint, fingerprints[2].payload.state_fingerprint);
+  assert.ok(events.some((event) => event.type === "cycle_detected"));
 });

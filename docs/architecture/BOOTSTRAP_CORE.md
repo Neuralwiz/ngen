@@ -37,6 +37,12 @@ When the target is NGEN itself, the running kernel and the writable target must 
 
 The current gate's default deny rules block common secret locations and credential-like filenames. This is a conservative path heuristic, not secret scanning; do not grant files containing credentials to the observation layer.
 
+## Failure fingerprints and cycle detection
+
+Each failed candidate records a deterministic `state_fingerprint` over the observed base digest, proposed patch digest and normalized failing verifier-command set. The loop retains fingerprints for the current Work and detects non-adjacent recurrence (for example A → B → A). A detected cycle is recorded as `cycle_detected`, the candidate is rolled back using the existing compare-and-swap guard, and the Work is escalated rather than blindly retrying.
+
+The current verifier reports command-level failures, not structured individual test identifiers; therefore the fingerprint field is deliberately named `failing_check_set`. Test-level fingerprints can be added when verifier adapters emit a stable structured test report.
+
 ## Decision contract
 
 The gate counts workspace reads, patches and verifier commands against the Work operation budget. Before recording an operation intent, the loop checks that the patch, all locked verifier commands and a read+CAS rollback fit within the remaining budget. The decision adapter receives only a compact state summary, evidence references and allowed capability names. The current slice accepts a single `fs.patch_cas` operation. The verifier is selected at intake and cannot be changed by the decision adapter.
