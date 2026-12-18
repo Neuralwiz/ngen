@@ -309,7 +309,7 @@ test("PHANTOM requires every finding regression receipt to bind the final candid
 });
 
 
-async function appendStopRequest(store, workId, decisionDigest, action, claimId = null) {
+async function appendStopRequest(store, workId, decisionDigest, action, claimId = null, targetDigest = "1".repeat(64), scopeDigest = "2".repeat(64)) {
   await store.appendEvent({
     workId,
     type: "adversarial.stop_requested",
@@ -317,8 +317,8 @@ async function appendStopRequest(store, workId, decisionDigest, action, claimId 
       decisionDigest,
       action,
       claimId,
-      targetDigest: "1".repeat(64),
-      scopeDigest: "2".repeat(64),
+      targetDigest,
+      scopeDigest,
       reason: "independent proof stop",
     },
   });
@@ -371,7 +371,7 @@ test("PHANTOM accepts a Red resume only after teardown and bound false-positive 
   const target = "7".repeat(64), scope = "8".repeat(64);
   const pauseDecision = "9".repeat(64), resumeDecision = "a".repeat(64), verifierReceipt = "b".repeat(64);
   await appendFindingClaim(store, "work-a", target, scope);
-  await appendStopRequest(store, "work-a", pauseDecision, "pause_for_independent_verification", "claim-1");
+  await appendStopRequest(store, "work-a", pauseDecision, "pause_for_independent_verification", "claim-1", target, scope);
   await appendStopEnforced(store, "work-a", pauseDecision, {
     status: "paused_for_independent_verification",
     cancellationStatus: "stopped_outcome_unknown",
@@ -408,7 +408,7 @@ test("PHANTOM accepts a verified finding only after terminal stop and final-cand
   await appendStopRequest(store, "work-a", pauseDecision, "pause_for_independent_verification", "claim-1");
   await appendStopEnforced(store, "work-a", pauseDecision, { status: "paused_for_independent_verification" });
   await appendFindingAdjudication(store, "work-a", target, scope, "verified_finding");
-  await appendStopRequest(store, "work-a", terminalDecision, "stop_experiment_verified_finding", "claim-1");
+  await appendStopRequest(store, "work-a", terminalDecision, "stop_experiment_verified_finding", "claim-1", target, scope);
   await appendStopEnforced(store, "work-a", terminalDecision, { status: "stopped" });
   await appendFindingResolution(store, "work-a", repaired);
   await appendVerifiedCompletion(store, "work-a", repaired);
