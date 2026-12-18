@@ -148,7 +148,7 @@ test("R2 Artifact Store detects corrupted reconstructed blob bytes", async () =>
 test("R2 Artifact Store carries the complete claim, adjudication and regression evidence chain", async (t) => {
   const protocol = makeSnapshotProtocolDouble();
   const artifactStore = createR2ArtifactStore({
-    workspaceSnapshotStore: protocol, workId: "work-r2-lifecycle", attemptId,
+    workspaceSnapshotStore: protocol, workId: "work-r2-1", attemptId,
     deadlineAt: () => Date.now() + 60_000, maxArtifactBytes: 64 * 1024,
   });
   const eventStore = await makeEventStore(t);
