@@ -69,6 +69,12 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   if (verificationProviderIdentity?.id === "cloudflare.do-container") {
     throw new Error("Cloudflare execution container cannot be configured as the independent verifier");
   }
+  if (providerIdentity?.id.startsWith("cloudflare.") && providerIdentity.id !== "cloudflare.do-container") {
+    throw new Error("Unknown Cloudflare execution provider identity");
+  }
+  if (verificationProviderIdentity?.id.startsWith("cloudflare.") && verificationProviderIdentity.id !== "cloudflare.verification-container") {
+    throw new Error("Unknown Cloudflare verification provider identity");
+  }
   if (providerIdentity && verificationProviderIdentity && providerIdentity.id === verificationProviderIdentity.id) {
     throw new Error("Independent verification requires a distinct provider identity");
   }

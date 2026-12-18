@@ -251,7 +251,9 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   const verificationObservations = prior.filter((event) => event.type === "verification.command_observed");
   if (verificationProvider?.mode === "independent-sandbox-provider") {
     if (!verificationProviderId || verificationProviderId === "cloudflare.do-container" ||
+        verificationProviderId.startsWith("cloudflare.") && verificationProviderId !== "cloudflare.verification-container" ||
         executionProviderId === "cloudflare.verification-container" ||
+        executionProviderId?.startsWith("cloudflare.") && executionProviderId !== "cloudflare.do-container" ||
         verificationObservations.length === 0 ||
         executionProviderId && executionProviderId === verificationProviderId) {
       return Object.freeze({

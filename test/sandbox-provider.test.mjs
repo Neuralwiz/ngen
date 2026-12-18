@@ -505,3 +505,23 @@ test("Cloudflare execution and verifier roles cannot be swapped at gate construc
     workspaceSnapshotStore: createSnapshotStore(),
   }), /verification container cannot be configured as the execution provider/i);
 });
+
+
+test("Cloudflare gate roles reject unknown provider identities", async (t) => {
+  await assert.rejects(() => gateFixture(t, {
+    executionProvider: {
+      identity: { id: "cloudflare.unknown", version: "1.0.0", runtimeDigest: "a".repeat(64) },
+      capabilities,
+      async execute() { return observation; },
+    },
+    workspaceSnapshotStore: createSnapshotStore(),
+  }), /unknown Cloudflare execution provider identity/i);
+  await assert.rejects(() => gateFixture(t, {
+    verificationProvider: {
+      identity: { id: "cloudflare.unknown", version: "1.0.0", runtimeDigest: "b".repeat(64) },
+      capabilities,
+      async execute() { return observation; },
+    },
+    workspaceSnapshotStore: createSnapshotStore(),
+  }), /unknown Cloudflare verification provider identity/i);
+});
