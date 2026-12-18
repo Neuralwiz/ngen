@@ -198,7 +198,7 @@ The implementation chain from PR #7 through PR #30 has been reviewed as one depe
 |---|---|---|
 | Bootstrap Core | Bounded local Work loop, scoped patching, journal, artifacts, rollback and verifier verdicts | Cross-process production durability and real repository repair |
 | Snapshot | Deterministic local snapshot and path/size validation | Quiescent source guarantee under concurrent writers |
-| R2 | Authenticated reserve/upload/commit/read protocol; content-addressed blobs; client `put()` performs committed read-back and full reconstruction | Live Cloudflare R2 run; retention/garbage collection; generic evidence artifact store |
+| R2 | Authenticated reserve/upload/commit/read protocol; content-addressed blobs; generic R2 Artifact Store adapter over the same snapshot protocol; composite Event/Artifact Store; full read-back | Live Cloudflare R2 run; retention/garbage collection and orphan cleanup |
 | Execution provider | Cloudflare DO Container adapter, digest-pinned image check, network deny, bounded output and teardown attempt | Live Container run, real egress test, cancellation/race tests and operational limits |
 | Verification | Separate DO class, command registry and image build definition; execution fallback removed | Independent evaluator provenance/trust root and live isolation proof |
 | PHANTOM | Read-only journal reconstruction, hash-chain validation, Red finding lifecycle and unresolved-finding completion gate | Trusted live observation source and remote artifact availability checks; PHANTOM is not a verifier |
