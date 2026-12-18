@@ -71,10 +71,43 @@ a{color:#9fc2ff;text-decoration:none}a:hover{text-decoration:underline}
   });
 }
 
+
+async function forwardCancellation(request, env, role) {
+  if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
+  const binding = role === "verification" ? env.NGEN_VERIFICATION : env.NGEN_EXECUTION;
+  if (!binding) return json({ error: `${role}_provider_not_configured` }, 503);
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > 8_192) return json({ error: "request_too_large" }, 413);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > 8_192) return json({ error: "request_too_large" }, 413);
+  let payload;
+  try {
+    payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (payload?.protocolVersion !== "ngen.execution.cancel.v1" ||
+        typeof payload.workId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(payload.workId) ||
+        typeof payload.attemptId !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.attemptId)) {
+      throw new Error("invalid_cancel_identity");
+    }
+  } catch { return json({ error: "invalid_cancel_request" }, 400); }
+  const id = binding.idFromName(`${payload.workId}:${payload.attemptId}`);
+  return binding.get(id).fetch(new Request("https://ngen.internal/cancel", {
+    method: "POST",
+    headers: request.headers,
+    body: bytes,
+  }));
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
+    if (url.pathname === "/internal/v1/executions/cancel" && request.method === "POST") {
+      return forwardCancellation(request, env, "execution");
+    }
+    if (url.pathname === "/internal/v1/verifications/cancel" && request.method === "POST") {
+      return forwardCancellation(request, env, "verification");
+    }
     if (url.pathname === "/internal/v1/executions/runtime" && request.method === "GET") {
       if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
       if (!env.NGEN_EXECUTION) return json({ error: "execution_provider_not_configured" }, 503);
