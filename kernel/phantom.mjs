@@ -88,7 +88,10 @@ function safePayload(event) {
     "operation.rolled_back": ["idempotencyKey", "restoredSha256"],
     "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
-    "verification.command_observed": ["idempotencyKey", "commandId", "executionMode", "attemptId", "commandDefinitionDigest", "workspaceSnapshotRef", "workspaceSnapshotSha256", "evidenceRefDigest"],
+    "verification.command_observed": [
+    "idempotencyKey", "commandId", "executionMode", "trustedHostReason", "attemptId",
+    "commandDefinitionDigest", "workspaceSnapshotRef", "workspaceSnapshotSha256", "evidenceRefDigest",
+  ],
     "work.completed": ["idempotencyKey", "status", "targetDigest", "verificationSnapshotSha256", "verificationTargetPath", "verificationTargetSha256"],
     "github.candidate_prepared": ["candidateDigest", "sourceRef", "baseCommitSha", "treeSha", "sourceDigest", "verificationTargetPath", "verificationTargetSha256", "verificationSnapshotSha256"],
     "red.finding_claimed": ["claimId", "receiptDigest", "claimDigest", "targetDigest", "scopeDigest", "redRunId", "redProducerId", "redTrustDomain"],
@@ -135,6 +138,9 @@ function safePayload(event) {
   }
   if (event.type === "verification.completed" || event.type === "work.completed") {
     safe.evidenceRefCount = Array.isArray(source.evidenceRefs) ? source.evidenceRefs.length : 0;
+  }
+  if (event.type === "work.completed" && Array.isArray(source.verificationCommandIds)) {
+    safe.verificationCommandIds = source.verificationCommandIds.slice(0, 32).filter((id) => typeof id === "string");
   }
   if (event.type === "adversarial.stop_enforced") {
     safe.containerDestroyed = source.containerDestroyed === true;
