@@ -366,6 +366,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         workspaceSnapshotSha256: snapshot.snapshotSha256,
         snapshotReadBackVerified: staged.readBackVerified,
         commandDefinitionDigest,
+        ...(raw.receipt ? { providerReceipt: raw.receipt } : {}),
       };
     }
 

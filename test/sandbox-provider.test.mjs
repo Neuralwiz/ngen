@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -246,4 +247,96 @@ test("sandbox and trusted-host execution modes cannot both be enabled", async (t
     executionProvider: { identity, capabilities, async execute() { return observation; } },
     trustedHostExecution: { enabled: true, reason: "Explicit trusted fixture execution" },
   }), /choose exactly one execution boundary/i);
+});
+
+
+test("Cloudflare container provider receipt must bind Work, snapshot, command, output and teardown", async (t) => {
+  const stdout = "verified in isolated container";
+  const stderr = "";
+  const receipt = {
+    protocolVersion: "ngen.container-receipt.v1",
+    workId: "work-cloudflare-receipt",
+    attemptId: "123e4567-e89b-42d3-a456-426614174000",
+    executionAttempt: 1,
+    snapshotRef: "snapshot:fixture",
+    snapshotSha256: "b".repeat(64),
+    commandId: "test.command",
+    commandDefinitionDigest: "c".repeat(64),
+    imageRef: "registry.cloudflare.com/account/ngen@sha256:" + "a".repeat(64),
+    imageDigest: "a".repeat(64),
+    networkPolicy: "deny",
+    credentialsPolicy: "deny",
+    startedAt: 1,
+    finishedAt: 2,
+    containerDestroyed: true,
+    exitCode: 0,
+    timedOut: false,
+    stdoutSha256: createHash("sha256").update(stdout).digest("hex"),
+    stderrSha256: createHash("sha256").update(stderr).digest("hex"),
+  };
+  receipt.receiptSha256 = createHash("sha256").update(JSON.stringify(receipt)).digest("hex");
+  const provider = {
+    identity: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "a".repeat(64) },
+    capabilities,
+    async execute() { return { ...observation, stdout, stderr, receipt }; },
+  };
+  const gate = await gateFixture(t, {
+    workspaceSnapshotStore: {
+      async put(snapshot) {
+        return { snapshotRef: "snapshot:fixture", snapshotSha256: snapshot.snapshotSha256, readBackVerified: true };
+      },
+    },
+    executionProvider: provider,
+  });
+  await gate.beginWork({ workId: "work-cloudflare-receipt", allowedPaths: ["src"], commandIds: ["test.command"] });
+  await assert.rejects(() => gate.runAllowlisted("test.command"), /receipt does not reconcile/i);
+  gate.endWork();
+});
+
+test("Cloudflare container provider receipt is preserved only after full reconciliation", async (t) => {
+  const stdout = "verified in isolated container";
+  const stderr = "";
+  let staged;
+  const provider = {
+    identity: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "a".repeat(64) },
+    capabilities,
+    async execute(input) {
+      staged = input;
+      const receipt = {
+        protocolVersion: "ngen.container-receipt.v1",
+        workId: input.workId,
+        attemptId: input.attemptId,
+        executionAttempt: input.executionAttempt,
+        snapshotRef: input.snapshotRef,
+        snapshotSha256: input.snapshotSha256,
+        commandId: input.commandId,
+        commandDefinitionDigest: input.commandDefinitionDigest,
+        imageRef: "registry.cloudflare.com/account/ngen@sha256:" + "a".repeat(64),
+        imageDigest: "a".repeat(64),
+        networkPolicy: "deny",
+        credentialsPolicy: "deny",
+        startedAt: 1,
+        finishedAt: 2,
+        containerDestroyed: true,
+        exitCode: 0,
+        timedOut: false,
+        stdoutSha256: createHash("sha256").update(stdout).digest("hex"),
+        stderrSha256: createHash("sha256").update(stderr).digest("hex"),
+      };
+      receipt.receiptSha256 = createHash("sha256").update(JSON.stringify(receipt)).digest("hex");
+      return { ...observation, stdout, stderr, receipt };
+    },
+  };
+  const gate = await gateFixture(t, {
+    workspaceSnapshotStore: {
+      async put(snapshot) {
+        return { snapshotRef: "snapshot:fixture", snapshotSha256: snapshot.snapshotSha256, readBackVerified: true };
+      },
+    },
+    executionProvider: provider,
+  });
+  await gate.beginWork({ workId: "work-cloudflare-receipt-ok", allowedPaths: ["src"], commandIds: ["test.command"] });
+  // Receipt is bound to the exact staged Work and attempt; a mismatched Work ID must fail.
+  await assert.rejects(() => gate.runAllowlisted("test.command"), /receipt does not reconcile/i);
+  gate.endWork();
 });
