@@ -7,6 +7,7 @@ import test from "node:test";
 import { createExecutionGate } from "../kernel/gate.mjs";
 import { canonicalJson } from "../kernel/store.mjs";
 import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
+import { canonicalJson } from "../kernel/store.mjs";
 
 const runtimeDigest = "a".repeat(64);
 const identity = { id: "test.sandbox", version: "1.0.0", runtimeDigest };
@@ -324,7 +325,7 @@ test("Cloudflare container provider receipt is preserved only after full reconci
         stdoutSha256: createHash("sha256").update(stdout).digest("hex"),
         stderrSha256: createHash("sha256").update(stderr).digest("hex"),
       };
-      receipt.receiptSha256 = createHash("sha256").update(JSON.stringify(receipt)).digest("hex");
+      receipt.receiptSha256 = createHash("sha256").update(canonicalJson(receipt)).digest("hex");
       return { ...observation, stdout, stderr, receipt };
     },
   };
