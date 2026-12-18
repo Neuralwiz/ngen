@@ -138,6 +138,39 @@ test("R2 staging is authenticated, immutable and bound to Work and attempt", asy
   assert.ok(bucket.objects.size >= 4);
 });
 
+test("R2 read-back rejects a committed reference whose metadata no longer matches its contract", async (t) => {
+  const snapshot = await fixture(t);
+  const { bucket, env } = setup();
+  const reservation = await reserve(env, snapshot);
+  const ref = reservation.body.snapshotRef;
+  for (const digest of reservation.body.blobDigests) {
+    const bytes = snapshot.blobs.get(`sha256:${digest}`);
+    const uploaded = await call(env, "PUT", `/internal/v1/snapshots/${ref}/blobs/${digest}`, {
+      body: new Uint8Array(bytes),
+      headers: {
+        "x-ngen-byte-length": String(bytes.byteLength),
+        "x-ngen-work-id": WORK_ID,
+        "x-ngen-attempt-id": ATTEMPT_ID,
+      },
+    });
+    assert.equal(uploaded.status, 200);
+  }
+  const committed = await call(env, "POST", `/internal/v1/snapshots/${ref}/commit`, {
+    headers: { "x-ngen-work-id": WORK_ID, "x-ngen-attempt-id": ATTEMPT_ID },
+  });
+  assert.equal(committed.status, 200);
+
+  const key = `refs/v1/${ref}.json`;
+  const stored = JSON.parse(new TextDecoder().decode(bucket.objects.get(key).bytes));
+  stored.manifestKey = "manifests/sha256/" + "f".repeat(64) + ".json";
+  bucket.objects.get(key).bytes = new TextEncoder().encode(JSON.stringify(stored));
+
+  const response = await call(env, "GET", `/internal/v1/snapshots/${ref}/manifest`, {
+    headers: { "x-ngen-work-id": WORK_ID, "x-ngen-attempt-id": ATTEMPT_ID },
+  });
+  assert.equal(response.status, 404);
+});
+
 test("R2 staging rejects unauthenticated requests before storage effects", async (t) => {
   const snapshot = await fixture(t);
   const { bucket, env } = setup();
