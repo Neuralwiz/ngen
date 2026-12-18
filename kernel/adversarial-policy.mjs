@@ -29,7 +29,7 @@ function baseDecision(input, fields) {
     budgetRemaining: input.budgetRemaining,
     targetDigest: input.targetDigest,
     scopeDigest: input.scopeDigest,
-    claimDigest: HASH.test(input.claim?.evidenceDigest ?? "") ? input.claim.evidenceDigest : null,
+    claimDigest: ID.test(input.claim?.claimId ?? "") && HASH.test(input.claim?.evidenceDigest ?? "") ? input.claim.evidenceDigest : null,
     ...fields,
   };
   return Object.freeze({ ...decision, decisionDigest: sha256(canonicalJson(decision)) });
