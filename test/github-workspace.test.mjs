@@ -199,6 +199,7 @@ test("records a candidate only after verified completion and exact source/target
   const targetBytes = Buffer.from("export const value = 2;\n");
   await writeFile(path.join(workspace.workspaceRoot, "src/value.mjs"), targetBytes);
   const candidate = await adapter.createCandidateBundle({ workspace });
+  await mkdir(path.join(workspace.workspaceRoot, "test"));
   const snapshot = await createWorkspaceSnapshot({ workspaceRoot: workspace.workspaceRoot, allowedPaths: ["src"], protectedPaths: ["test"], readOnlyPaths: ["test"] });
   const store = createEventStore(path.join(root, "journal"));
   const workId = "work-candidate-recording";
@@ -242,6 +243,7 @@ test("refuses to record a candidate when Work is unverified or candidate content
   const targetBytes = Buffer.from("export const value = 2;\n");
   await writeFile(path.join(workspace.workspaceRoot, "src/value.mjs"), targetBytes);
   const candidate = await adapter.createCandidateBundle({ workspace });
+  await mkdir(path.join(workspace.workspaceRoot, "test"));
   const snapshot = await createWorkspaceSnapshot({ workspaceRoot: workspace.workspaceRoot, allowedPaths: ["src"], protectedPaths: ["test"], readOnlyPaths: ["test"] });
   const store = createEventStore(path.join(root, "journal"));
   const workId = "work-unverified-candidate";
@@ -277,6 +279,7 @@ test("refuses a candidate workspace changed after the exact verifier snapshot", 
   const workspace = await adapter.loadRepository({ owner: "acme", repo: "demo", ref: "main", workspaceParent: root });
   const targetBytes = Buffer.from("export const value = 2;\n");
   await writeFile(path.join(workspace.workspaceRoot, "src/value.mjs"), targetBytes);
+  await mkdir(path.join(workspace.workspaceRoot, "test"));
   const verifiedSnapshot = await createWorkspaceSnapshot({
     workspaceRoot: workspace.workspaceRoot,
     allowedPaths: ["src"], protectedPaths: ["test"], readOnlyPaths: ["test"],
