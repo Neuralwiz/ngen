@@ -159,3 +159,17 @@ The execution gate now requires a `workspaceSnapshotStore.put(snapshot)` adapter
 - bounded timeout/output and deny-by-default network/credential policy.
 
 The sandbox provider no longer receives host `workspaceRoot`, `workingDirectory`, executable or argv. A mismatched store digest blocks provider execution. This is a local interface and test fixture only: no production store, remote transport or Cloudflare adapter exists yet.
+
+
+## Cloudflare edge bootstrap (2026-12-18)
+
+A separate Worker shell now exists in `cloudflare/src/index.mjs`, with Wrangler configuration in `cloudflare/wrangler.jsonc`.
+
+- Worker name: `ngen-control-plane`; intended custom domain: `ngen.cryptchat.chat`.
+- Uses the NyaNinja deployment posture where appropriate: custom domain, no workers.dev or preview URLs, observability with query-string redaction, version metadata and a bounded CPU limit.
+- Does not copy NyaNinja-specific Durable Object migrations/classes, R2 bucket, browser binding, rate limiters, container images or application secrets.
+- Exposes read-only `/`, `/health` and `/api/status`; no command execution, mutation API or secrets.
+- Explicitly reports that execution, remote sandbox and evidence store are not configured. Untrusted repository execution remains blocked.
+- Node tests cover the endpoints and security headers.
+
+This is a deployable edge bootstrap shell only. It is not the NGEN runtime and does not connect to the local Node kernel. Cloudflare Worker/domain deployment and any resource creation are separate, explicit operations.
