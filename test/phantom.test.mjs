@@ -6,6 +6,7 @@ import test from "node:test";
 import { createEventStore } from "../kernel/store.mjs";
 import { challengeCompletion, createPhantomObserver, reconstructWorkTimeline } from "../kernel/phantom.mjs";
 import { decideAdversarialStop } from "../kernel/adversarial-policy.mjs";
+import { appendVerifiedCompletion } from "./verification-evidence-helper.mjs";
 
 async function makeStore(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-phantom-"));
@@ -13,39 +14,6 @@ async function makeStore(t) {
   await store.initialize();
   t.after(() => rm(root, { recursive: true, force: true }));
   return store;
-}
-
-async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${workId}`, verifierVerdict = "PASS") {
-  await store.appendEvent({
-    workId,
-    type: "operation.started",
-    payload: { idempotencyKey: key, capability: "fs.patch_cas", proposedSha256: digest },
-  });
-  await store.appendEvent({
-    workId,
-    type: "operation.settled",
-    payload: { idempotencyKey: key, outcome: "applied", resultSha256: digest },
-  });
-  await store.appendEvent({
-    workId,
-    type: "verification.completed",
-    payload: {
-      idempotencyKey: key,
-      verdict: verifierVerdict,
-      targetDigest: digest,
-      evidenceRefs: [{ algorithm: "sha256", digest: "f".repeat(64), byteLength: 12 }],
-    },
-  });
-  await store.appendEvent({
-    workId,
-    type: "target.observed",
-    payload: { idempotencyKey: key, path: "src/target.mjs", sha256: digest },
-  });
-  await store.appendEvent({
-    workId,
-    type: "work.completed",
-    payload: { idempotencyKey: key, status: "verified", targetDigest: digest },
-  });
 }
 
 test("PHANTOM reconstructs a deterministic timeline from the canonical journal", async (t) => {
