@@ -109,4 +109,14 @@ A dedicated architecture branch now proposes explicit Control, Execution, Verifi
 
 The proposal makes no claim that these boundaries are implemented. The current verifier remains a separate process, not an independently isolated security domain. The local journal is not protected against privileged rewrite, and the current prototype is not suitable for arbitrary untrusted repositories.
 
-The next acceptance sequence is: approve the threat/boundary contracts; implement a fail-closed host sandbox and protected evidence boundary; isolate and pin verification; then prove one real repository repair with a base-failing reproducer, bounded patch, independent checks, digest continuity and reconciled evidence. G2 and G3 remain unaccepted. No production execution, merge or deployment is authorized by this proposal.
+The next acceptance sequence is: approve the threat/boundary contracts; validate Cloudflare Containers as the first execution-host candidate under ADR-002; implement the provider only after account, isolation, network, resource, timeout and teardown gates pass; protect evidence; isolate and pin verification; then prove one real repository repair with a base-failing reproducer, bounded patch, independent checks, digest continuity and reconciled evidence. G2 and G3 remain unaccepted. No production execution, merge or deployment is authorized by this proposal.
+
+
+## Cloudflare execution-host decision proposal (2026-12-18)
+
+- ADR-002 selects Cloudflare Containers controlled by a Worker/Durable Object as the first provider target to validate.
+- The target uses the current Sandbox 1.0 preview / Durable Object container API, isolated behind the NGEN provider contract. No Cloudflare adapter or resource has been provisioned.
+- The decision explicitly requires one fresh microVM per Work, no credentials, network disabled by default, separate verification container, bounded resources and confirmed teardown.
+- Cloudflare Containers require a Workers Paid plan; the Durable Object scheduling policy is public beta. Account access, quotas, pricing and operational behavior remain unverified.
+- Cloudflare's documented trust model treats all processes within one sandbox as mutually visible and capable; the container is the trust boundary, not a Linux user inside it.
+- Untrusted repository execution remains blocked until the acceptance checklist in ADR-002 passes.
