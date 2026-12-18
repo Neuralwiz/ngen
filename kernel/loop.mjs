@@ -246,12 +246,25 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
 
         await transition(work.id, "COMMIT_OR_ROLLBACK", { verdict: lastResult.verdict });
         if (lastResult.verdict === "PASS") {
+          // Re-observe the exact target after verification. A verifier's successful
+          // command is not enough if the workspace changed before completion.
+          const committedObservation = await gate.read(operation.path);
+          await store.appendEvent({
+            workId: work.id,
+            type: "target.observed",
+            payload: { idempotencyKey, path: operation.path, sha256: committedObservation.sha256 },
+          });
+          if (committedObservation.sha256 !== applied.sha256) {
+            const reason = "Target content changed after verification; preserving the newer state and requiring owner reconciliation.";
+            await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason, idempotencyKey } });
+            return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, targetDigest: applied.sha256, observedDigest: committedObservation.sha256, evidenceRefs: lastResult.evidenceRefs };
+          }
           await store.appendEvent({
             workId: work.id,
             type: "work.completed",
-            payload: { idempotencyKey, status: "verified", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, delivery: "isolated-workspace-only; no git commit or external write" },
+            payload: { idempotencyKey, status: "verified", targetDigest: committedObservation.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, delivery: "isolated-workspace-only; no git commit or external write" },
           });
-          return { status: "COMPLETED", verdict: "PASS", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, attempts: attempts + 1 };
+          return { status: "COMPLETED", verdict: "PASS", targetDigest: committedObservation.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, attempts: attempts + 1 };
         }
 
         const signature = sha256(canonicalJson({
