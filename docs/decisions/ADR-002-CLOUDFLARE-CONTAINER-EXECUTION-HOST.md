@@ -15,7 +15,7 @@ A local container runtime would couple the first implementation to a host machin
 
 Use **Cloudflare Containers, controlled by a Worker and a Durable Object**, as the first provider target to validate.
 
-Target the current **Sandbox 1.0 preview / Durable Object container API** for a new implementation, not the legacy Sandbox SDK 0.x. Keep all Cloudflare-specific code behind a provider adapter; the NGEN kernel must depend only on its provider contract. The 1.0 API and Durable Object scheduling policy are preview/public-beta surfaces and must remain isolated behind that adapter.
+Target **Sandbox SDK 1.0 and the Durable Object container API** for a new implementation, not the legacy Sandbox SDK 0.x. Cloudflare announced Sandbox SDK 1.0 availability on September 30, 2026; the Durable Object container scheduling policy remains public beta. Keep all Cloudflare-specific code behind a provider adapter; the NGEN kernel must depend only on its provider contract. The public-beta scheduling surface must remain isolated behind that adapter.
 
 Cloudflare documents each Container instance as a microVM with its own kernel and network. Sandboxes are available on the Workers Paid plan. A container starts with Internet access disabled unless the application enables it. See:
 - https://developers.cloudflare.com/sandbox/
@@ -95,7 +95,7 @@ The platform's isolation and image identity are host/platform assertions unless 
 ## Acceptance gates before a real adapter is enabled
 
 - [ ] Confirm account plan, Containers access, region/data requirements, quotas and current pricing.
-- [ ] Build a minimal staging Worker + Durable Object using the current 1.0 preview API; no production bindings.
+- [ ] Build a minimal staging Worker + Durable Object using the current 1.0 API; no production bindings.
 - [ ] Prove that a Work receives a fresh sandbox and cannot see another Work's files/processes.
 - [ ] Prove default network denial, including DNS and direct IP egress; test explicit allowlist behavior separately.
 - [ ] Prove no host/Worker secrets or ambient bindings are visible inside the container.
