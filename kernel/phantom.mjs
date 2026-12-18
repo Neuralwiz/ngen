@@ -88,7 +88,7 @@ function safePayload(event) {
     "operation.started": ["idempotencyKey", "capability", "commandId", "proposedSha256"],
     "operation.settled": ["idempotencyKey", "outcome", "resultSha256", "commandId", "workspaceSnapshotSha256"],
     "verification.command_observed": ["commandId", "workspaceSnapshotSha256", "targetPath", "targetDigest", "workspaceTargetSha256"],
-    "github.candidate_prepared": ["candidateDigest", "baseCommitSha", "treeSha", "sourceDigest", "verificationTargetPath"],
+    "github.candidate_prepared": ["candidateDigest", "baseCommitSha", "treeSha", "sourceDigest", "verificationTargetPath", "verificationSnapshotSha256"],
     "operation.rolled_back": ["idempotencyKey", "restoredSha256"],
     "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
@@ -117,6 +117,13 @@ function safePayload(event) {
       safe.sourceTreeSha = sourceProvenance.treeSha;
       safe.sourceDigest = sourceProvenance.sourceDigest;
     }
+  }
+  if (event.type === "work.completed" && source.sourceProvenance?.kind === "github") {
+    safe.sourceCommitSha = source.sourceProvenance.commitSha;
+    safe.sourceDigest = source.sourceProvenance.sourceDigest;
+    safe.verificationSnapshotSha256 = source.verificationSnapshotSha256;
+    safe.verificationTargetPath = source.verificationTargetPath;
+    safe.verificationTargetSha256 = source.verificationTargetSha256;
   }
   if (event.type === "github.candidate_prepared") {
     if (Number.isSafeInteger(source.changeCount)) safe.changeCount = source.changeCount;
@@ -282,6 +289,7 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
       acceptedSource.sourceDigest === completedSource.sourceDigest;
     if (!sourceMatches ||
         completion.payload.verificationTargetSha256 !== completion.payload.targetDigest ||
+        !/^[a-f0-9]{64}$/.test(completion.payload.verificationSnapshotSha256 ?? "") ||
         typeof completion.payload.verificationTargetPath !== "string") {
       return Object.freeze({
         verdict: "FAIL", finding: "DIVERGENCE",
@@ -296,7 +304,8 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
           payload.treeSha !== acceptedSource.treeSha ||
           payload.sourceDigest !== acceptedSource.sourceDigest ||
           payload.verificationTargetPath !== completion.payload.verificationTargetPath ||
-          payload.verificationTargetSha256 !== completion.payload.verificationTargetSha256) {
+          payload.verificationTargetSha256 !== completion.payload.verificationTargetSha256 ||
+          payload.verificationSnapshotSha256 !== completion.payload.verificationSnapshotSha256) {
         return Object.freeze({
           verdict: "FAIL", finding: "DIVERGENCE",
           reason: "Prepared GitHub candidate does not match the verified Work source or target bytes.",

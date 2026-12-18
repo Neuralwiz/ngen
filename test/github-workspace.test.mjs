@@ -213,6 +213,7 @@ test("records a candidate only after verified completion and exact source/target
       targetDigest: sha256(targetBytes),
       verificationTargetPath: "src/value.mjs",
       verificationTargetSha256: sha256(targetBytes),
+      verificationSnapshotSha256: "e".repeat(64),
       sourceProvenance: workspace.sourceProvenance,
     },
   });
@@ -248,6 +249,7 @@ test("refuses to record a candidate when Work is unverified or candidate content
     payload: {
       status: "verified", targetDigest: sha256(targetBytes),
       verificationTargetPath: "src/value.mjs", verificationTargetSha256: sha256(targetBytes),
+      verificationSnapshotSha256: "e".repeat(64),
       sourceProvenance: workspace.sourceProvenance,
     },
   });
