@@ -220,7 +220,7 @@ Use a synthetic game/engineering fixture with deliberate, harmless defects. Blue
 2. Remove verifier fallback and split verifier trust roots.
 3. Finish the generic ArtifactRef/R2 evidence path and retention.
 4. Implement durable permit revocation and race-safe provider cancellation.
-5. Add AttackPlan and ExploitReceipt schemas plus independent reproduction.
+5. Add AttackPlan and ExploitReceipt schemas plus independent reproduction. The deterministic stop-policy contract now exists in `kernel/adversarial-policy.mjs`, but is not yet wired into Work execution.
 6. Integrate Blue/Red roles into the existing bounded Work loop; do not create a second scheduler.
 7. Implement proof-then-stop, bounded rounds and regression promotion.
 8. Demonstrate the full synthetic vertical slice with failure injection and restart.
@@ -229,6 +229,6 @@ Use a synthetic game/engineering fixture with deliberate, harmless defects. Blue
 
 ## 12. Current truth
 
-The implementation stack has useful foundations: local Bootstrap Core, R2 snapshot protocol and client read-back, Container provider draft, separate DO classes, locked command grants and PHANTOM journal reconstruction. These are not yet a production-grade adversarial engineering loop.
+The implementation stack has useful foundations: local Bootstrap Core, R2 snapshot protocol and client read-back, Container provider draft, separate DO classes/registries/images, locked command grants, PHANTOM journal reconstruction and a deterministic adversarial stop-policy contract. These are not yet a production-grade adversarial engineering loop.
 
-No live R2 read-back, live Container isolation proof, independent verifier trust root, Red Team runtime, proof-then-stop cancellation or real repository repair has been accepted. Keep G2/G3 open until the evidence above exists.
+No live R2 read-back, live Container isolation proof, independent verifier trust root, Red Team runtime, policy-to-Work integration, proof-then-stop remote cancellation or real repository repair has been accepted. Keep G2/G3 open until the evidence above exists.
