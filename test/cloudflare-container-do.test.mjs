@@ -124,6 +124,7 @@ test("cancel-before-start writes a tombstone that fences a later run request", a
   assert.equal((await cancelled.json()).status, "cancelled_before_start");
   assert.equal(ctx.values.get("execution-attempt").state, "cancelled");
   assert.equal(ctx.values.get("execution-attempt").cancelledBeforeStart, true);
+  assert.equal(ctx.container.destroyCalls, 1);
 
   const run = await instance.fetch(new Request("https://ngen.internal/run", {
     method: "POST",
