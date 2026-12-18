@@ -37,7 +37,23 @@ async function makeStore(t, workId) {
       return Buffer.from(bytes);
     },
   };
-  return createEventArtifactStore({ eventStore, artifactStore });
+  const store = createEventArtifactStore({ eventStore, artifactStore });
+  await store.appendEvent({
+    workId,
+    type: "work.accepted",
+    payload: {
+      goal: "adversarial finding controller test",
+      executionProvider: {
+        mode: "independent-sandbox-provider",
+        provider: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "8".repeat(64) },
+      },
+      verificationProvider: {
+        mode: "independent-sandbox-provider",
+        provider: { id: "cloudflare.verification-container", version: "1.0.0", runtimeDigest: "1".repeat(64) },
+      },
+    },
+  });
+  return store;
 }
 
 async function makeReceipt(store, workId) {
