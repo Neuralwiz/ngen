@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -399,4 +400,51 @@ test("execution provenance validates host-reported digests and labels their trus
   assert.match(provenance.manifest.limitations[0], /does not independently attest/i);
   assert.throws(() => createExecutionProvenance({ hostReported: { lockfileSha256: "not-a-digest" } }), /SHA-256 digest/i);
   assert.throws(() => createExecutionProvenance({ hostReported: { secret: "do-not-accept" } }), /unsupported/i);
+});
+
+
+test("fenced mode refuses to start without an atomic host adapter", () => {
+  assert.throws(() => createExecutionGate({
+    workspaceRoot: "/tmp/ngen-unused",
+    allowedPaths: ["src"],
+    requireFencing: true,
+  }), /no atomic host fencing adapter/i);
+});
+
+test("fenced patch writes pass the current monotonic token to the atomic adapter", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-fenced-"));
+  await mkdir(path.join(root, "src"), { recursive: true });
+  await writeFile(path.join(root, "src", "value.mjs"), "before");
+  let latestToken = 0;
+  const adapter = {
+    async acquire() { latestToken += 1; return { token: latestToken }; },
+    async commitPatchCas({ relativePath, expectedSha256, content, fencingToken }) {
+      if (fencingToken !== latestToken) return { applied: false, conflict: true };
+      const target = path.join(root, relativePath);
+      const current = await readFile(target);
+      const currentSha256 = createHash("sha256").update(current).digest("hex");
+      if (currentSha256 !== expectedSha256) return { applied: false, conflict: true, currentSha256 };
+      await writeFile(target, content);
+      return { applied: true, sha256: createHash("sha256").update(content).digest("hex") };
+    },
+  };
+  const gate = createExecutionGate({ workspaceRoot: root, allowedPaths: ["src"], fencingAdapter: adapter, requireFencing: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const grant = await gate.beginWork({ allowedPaths: ["src"], commandIds: [] });
+  assert.equal(grant.fencing.mode, "host-atomic");
+  assert.equal(grant.fencing.token, 1);
+  const before = await gate.read("src/value.mjs");
+  const result = await gate.patchCas({ path: "src/value.mjs", expectedSha256: before.sha256, content: "after" });
+  assert.equal(result.applied, true);
+  assert.equal(result.fencingToken, 1);
+  assert.equal(await readFile(path.join(root, "src", "value.mjs"), "utf8"), "after");
+  gate.endWork();
+  const stale = await adapter.commitPatchCas({
+    relativePath: "src/value.mjs",
+    expectedSha256: result.sha256,
+    content: Buffer.from("stale"),
+    fencingToken: 1,
+  });
+  assert.equal(stale.applied, false);
+  assert.equal(await readFile(path.join(root, "src", "value.mjs"), "utf8"), "after");
 });
