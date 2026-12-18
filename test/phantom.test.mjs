@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createEventStore } from "../kernel/store.mjs";
+import { challengeCompletion, reconstructWorkTimeline } from "../kernel/phantom.mjs";
+
+async function makeStore(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-phantom-"));
+  const store = createEventStore(root);
+  await store.initialize();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return store;
+}
+
+test("PHANTOM reconstructs a deterministic timeline from the canonical journal", async (t) => {
+  const store = await makeStore(t);
+  await store.appendEvent({ workId: "work-a", type: "work.accepted", payload: { goal: "test" } });
+  await store.appendEvent({ workId: "work-b", type: "work.accepted", payload: { goal: "other" } });
+  await store.appendEvent({ workId: "work-a", type: "work.transition", payload: { state: "OBSERVE" } });
+  const events = await store.readEvents();
+  const first = reconstructWorkTimeline({ events, workId: "work-a" });
+  const second = reconstructWorkTimeline({ events, workId: "work-a" });
+  assert.equal(first.projectionDigest, second.projectionDigest);
+  assert.equal(first.summary.eventCount, 2);
+  assert.equal(first.summary.latestState, "OBSERVE");
+  assert.equal(first.summary.coverage, "INSTRUMENTED_JOURNAL_ONLY");
+});
+
+test("PHANTOM detects tampering in the source journal before projecting", async (t) => {
+  const store = await makeStore(t);
+  await store.appendEvent({ workId: "work-a", type: "work.accepted", payload: { goal: "test" } });
+  const events = await store.readEvents();
+  events[0].payload.goal = "rewritten";
+  assert.throws(() => reconstructWorkTimeline({ events, workId: "work-a" }), /hash mismatch/i);
+});
+
+test("PHANTOM rejects missing completion evidence instead of trusting a completion label", async (t) => {
+  const store = await makeStore(t);
+  await store.appendEvent({ workId: "work-a", type: "work.completed", payload: { status: "verified", targetDigest: "a".repeat(64), evidenceRefs: [] } });
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a", observedTargetDigest: "a".repeat(64) });
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(result.finding, "DIVERGENCE");
+});
+
+test("PHANTOM marks absent current-state observation UNKNOWN, never PASS", async (t) => {
+  const store = await makeStore(t);
+  const digest = "b".repeat(64);
+  await store.appendEvent({ workId: "work-a", type: "operation.settled", payload: { outcome: "applied", resultSha256: digest } });
+  await store.appendEvent({ workId: "work-a", type: "verification.completed", payload: { verdict: "PASS", targetDigest: digest, evidenceRefs: [{ algorithm: "sha256", digest, byteLength: 1 }] } });
+  await store.appendEvent({ workId: "work-a", type: "work.completed", payload: { status: "verified", targetDigest: digest } });
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(result.finding, "UNKNOWN");
+});
+
+test("PHANTOM detects current-state drift against a historical verified digest", async (t) => {
+  const store = await makeStore(t);
+  const digest = "c".repeat(64);
+  await store.appendEvent({ workId: "work-a", type: "operation.settled", payload: { outcome: "applied", resultSha256: digest } });
+  await store.appendEvent({ workId: "work-a", type: "verification.completed", payload: { verdict: "PASS", targetDigest: digest, evidenceRefs: [{ algorithm: "sha256", digest, byteLength: 1 }] } });
+  await store.appendEvent({ workId: "work-a", type: "work.completed", payload: { status: "verified", targetDigest: digest } });
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a", observedTargetDigest: "d".repeat(64) });
+  assert.equal(result.verdict, "FAIL");
+  assert.equal(result.finding, "DIVERGENCE");
+});
+
+test("PHANTOM only returns PASS when historical evidence and current observation agree", async (t) => {
+  const store = await makeStore(t);
+  const digest = "e".repeat(64);
+  await store.appendEvent({ workId: "work-a", type: "operation.settled", payload: { outcome: "applied", resultSha256: digest } });
+  await store.appendEvent({ workId: "work-a", type: "verification.completed", payload: { verdict: "PASS", targetDigest: digest, evidenceRefs: [{ algorithm: "sha256", digest, byteLength: 1 }] } });
+  await store.appendEvent({ workId: "work-a", type: "work.completed", payload: { status: "verified", targetDigest: digest } });
+  const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a", observedTargetDigest: digest });
+  assert.equal(result.verdict, "PASS");
+  assert.equal(result.finding, "CONSISTENT_WITH_OBSERVATION");
+});
