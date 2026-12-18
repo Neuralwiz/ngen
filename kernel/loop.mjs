@@ -425,6 +425,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
               verificationCommandCount: lastResult.observations?.length ?? 0,
               verificationCommandId: lastResult.observations?.at(-1)?.commandId ?? null,
               verificationExecutionMode: lastResult.observations?.at(-1)?.executionMode ?? "unknown",
+              verificationTrustedHostReason: lastResult.observations?.at(-1)?.trustedHostReason ?? null,
               verificationProviderId: lastResult.observations?.at(-1)?.providerIdentity?.id ?? null,
               verificationProviderRuntimeDigest: lastResult.observations?.at(-1)?.providerIdentity?.runtimeDigest ?? null,
               verificationReceiptSha256: lastResult.observations?.at(-1)?.providerReceipt?.receiptSha256 ?? null,
