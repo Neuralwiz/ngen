@@ -259,17 +259,32 @@ export function assertAdversarialExperimentMayContinue(decision) {
 export async function enforceAdversarialStopDecision(decision, gate) {
   assertAdversarialStopDecision(decision);
   if (!decision.stopExperiment && !decision.stopWork) {
-    return Object.freeze({ status: "continue", stopApplied: false, processStopped: false, decisionDigest: decision.decisionDigest });
+    const resumed = decision.adjudicationReceiptDigest &&
+      typeof gate?.resumeAfterAdversarialAdjudication === "function"
+      ? gate.resumeAfterAdversarialAdjudication({ decision })
+      : false;
+    return Object.freeze({
+      status: resumed ? "resumed_after_independent_adjudication" : "continue",
+      stopApplied: false,
+      processStopped: false,
+      decisionDigest: decision.decisionDigest,
+    });
   }
   if (!gate || typeof gate.cancelActiveAttempt !== "function") {
     throw new Error("Adversarial stop cannot be enforced: execution gate cancellation is unavailable");
   }
-  const cancellation = await gate.cancelActiveAttempt({ reason: decision.reason });
+  const pauseForVerifier = decision.action === "pause_for_independent_verification";
+  const cancellation = await gate.cancelActiveAttempt({
+    reason: decision.reason,
+    mode: pauseForVerifier ? "pause_for_verification" : "stop_work",
+  });
   const processStopped = cancellation?.containerDestroyed === true;
   const outcomeUnknown = cancellation?.status === "stopped_outcome_unknown";
   return Object.freeze({
-    status: !processStopped ? "inconclusive" : outcomeUnknown ? "stopped_outcome_unknown" : "stopped",
-    stopApplied: cancellation?.workStopped === true,
+    status: !processStopped ? "inconclusive" :
+      pauseForVerifier ? "paused_for_independent_verification" :
+      outcomeUnknown ? "stopped_outcome_unknown" : "stopped",
+    stopApplied: cancellation?.workStopped === true || cancellation?.workPaused === true,
     processStopped,
     outcomeUnknown,
     decisionDigest: decision.decisionDigest,
