@@ -62,7 +62,8 @@ function continueDecision(input, reason, extra = {}) {
 }
 function stopWork(input, action, reason) {
   return baseDecision(input, {
-    action, reason,
+    action,
+    reason: typeof input.stopReason === "string" && input.stopReason.trim() ? input.stopReason.slice(0, 256) : reason,
     stopExperiment: true,
     stopWork: true,
     revokeRunPermit: true,
