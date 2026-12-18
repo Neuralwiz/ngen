@@ -37,6 +37,11 @@ async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${
   });
   await store.appendEvent({
     workId,
+    type: "target.observed",
+    payload: { idempotencyKey: key, path: "src/target.mjs", sha256: digest },
+  });
+  await store.appendEvent({
+    workId,
     type: "work.completed",
     payload: { idempotencyKey: key, status: "verified", targetDigest: digest },
   });
@@ -164,4 +169,42 @@ test("PHANTOM rejects completion backed by a non-PASS verifier receipt", async (
   });
   assert.equal(result.verdict, "FAIL");
   assert.equal(result.finding, "DIVERGENCE");
+});
+
+test("PHANTOM requires a post-verification target observation before completion is consistent", async (t) => {
+  const store = await makeStore(t);
+  const digest = "7".repeat(64);
+  const key = "attempt-without-observation";
+  await store.appendEvent({
+    workId: "work-a",
+    type: "operation.started",
+    payload: { idempotencyKey: key, proposedSha256: digest },
+  });
+  await store.appendEvent({
+    workId: "work-a",
+    type: "operation.settled",
+    payload: { idempotencyKey: key, outcome: "applied", resultSha256: digest },
+  });
+  await store.appendEvent({
+    workId: "work-a",
+    type: "verification.completed",
+    payload: {
+      idempotencyKey: key,
+      verdict: "PASS",
+      targetDigest: digest,
+      evidenceRefs: [{ algorithm: "sha256", digest: "f".repeat(64), byteLength: 12 }],
+    },
+  });
+  await store.appendEvent({
+    workId: "work-a",
+    type: "work.completed",
+    payload: { idempotencyKey: key, status: "verified", targetDigest: digest },
+  });
+  const result = challengeCompletion({
+    events: await store.readEvents(),
+    workId: "work-a",
+    observedTargetDigest: digest,
+  });
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(result.finding, "UNKNOWN");
 });
