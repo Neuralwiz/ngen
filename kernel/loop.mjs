@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { canonicalJson } from "./store.mjs";
 import { verifyWork } from "./verify.mjs";
+import { reconcileWork } from "./reconcile.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const STATES = Object.freeze(["INTAKE", "OBSERVE", "DECIDE", "GATE_EXECUTE", "VERIFY", "COMMIT_OR_ROLLBACK"]);
@@ -282,5 +283,5 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
     }
   }
 
-  return Object.freeze({ run, states: STATES });
+  return Object.freeze({ run, reconcile: (work) => reconcileWork({ store, gate, work }), states: STATES });
 }
