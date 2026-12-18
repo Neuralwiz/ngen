@@ -36,9 +36,9 @@ function safePayload(event) {
     "target.observed": ["idempotencyKey", "sha256"],
     "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
     "work.completed": ["idempotencyKey", "status", "targetDigest"],
-    "red.finding_claimed": ["claimId", "receiptDigest", "targetDigest", "scopeDigest"],
-    "red.finding_adjudicated": ["claimId", "status", "verifierReceiptDigest", "targetDigest", "scopeDigest"],
-    "red.finding_resolved": ["claimId", "regressionReceiptDigest", "repairedTargetDigest"],
+    "red.finding_claimed": ["claimId", "receiptDigest", "targetDigest", "scopeDigest", "redRunId", "redProducerId", "redTrustDomain"],
+    "red.finding_adjudicated": ["claimId", "status", "verifierReceiptDigest", "targetDigest", "scopeDigest", "verifierRunId", "verifierId", "verifierTrustDomain"],
+    "red.finding_resolved": ["claimId", "regressionReceiptDigest", "repairedTargetDigest", "verifierRunId", "verifierId", "verifierTrustDomain"],
   };
   for (const key of fieldsByType[event.type] ?? []) {
     const value = source[key];
@@ -89,13 +89,16 @@ function analyzeFindingLifecycle(events) {
   let unresolvedFindings = 0;
   let verifiedUnresolvedFindings = 0;
   const validDigest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  const validId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 
   for (const claimEvent of claims) {
     const claim = claimEvent.payload ?? {};
     const claimId = claim.claimId;
     if (typeof claimId !== "string" || !claimId ||
         !validDigest(claim.receiptDigest) || !validDigest(claim.targetDigest) ||
-        !validDigest(claim.scopeDigest) || claimsById.get(claimId)?.length !== 1) {
+        !validDigest(claim.scopeDigest) || !validId(claim.redRunId) ||
+        !validId(claim.redProducerId) || !validId(claim.redTrustDomain) ||
+        claimsById.get(claimId)?.length !== 1) {
       anomalies += 1;
       unresolvedFindings += 1;
       continue;
@@ -118,6 +121,11 @@ function analyzeFindingLifecycle(events) {
     if (adjudicationIndex <= claimIndex ||
         !["verified_finding", "not_reproduced", "false_positive", "inconclusive"].includes(adjudication.status) ||
         !validDigest(adjudication.verifierReceiptDigest) ||
+        !validId(adjudication.verifierRunId) || !validId(adjudication.verifierId) ||
+        !validId(adjudication.verifierTrustDomain) ||
+        adjudication.verifierRunId === claim.redRunId ||
+        adjudication.verifierId === claim.redProducerId ||
+        adjudication.verifierTrustDomain === claim.redTrustDomain ||
         adjudication.targetDigest !== claim.targetDigest ||
         adjudication.scopeDigest !== claim.scopeDigest) {
       anomalies += 1;
@@ -145,7 +153,13 @@ function analyzeFindingLifecycle(events) {
     const resolution = resolutionEvent.payload ?? {};
     if (events.indexOf(resolutionEvent) <= adjudicationIndex ||
         !validDigest(resolution.regressionReceiptDigest) ||
-        !validDigest(resolution.repairedTargetDigest)) {
+        !validDigest(resolution.repairedTargetDigest) ||
+        !validId(resolution.verifierRunId) || !validId(resolution.verifierId) ||
+        !validId(resolution.verifierTrustDomain) ||
+        resolution.verifierRunId === claim.redRunId ||
+        resolution.verifierRunId === adjudication.verifierRunId ||
+        resolution.verifierId === claim.redProducerId ||
+        resolution.verifierTrustDomain === claim.redTrustDomain) {
       anomalies += 1;
       unresolvedFindings += 1;
       verifiedUnresolvedFindings += 1;
