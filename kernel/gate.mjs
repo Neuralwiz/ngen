@@ -175,6 +175,9 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         deadlineAt: Date.now() + Math.min(requestedDuration, maximumDurationMs),
         maxOperations: Math.min(requestedOperations, maximumOperations),
         operations: 0,
+        stopped: false,
+        stopReason: null,
+        lastAttempt: null,
       };
       return Object.freeze({
         workId, workspaceRoot: root, allowedPaths: [...scopes], commandIds: allCommandIds,
@@ -190,6 +193,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   }
   function requireActive() {
     if (!active) throw new Error("No active Work grant");
+    if (active.stopped) throw new Error(`Work attempt has been stopped: ${active.stopReason ?? "adversarial stop"}`);
     if (Date.now() > active.deadlineAt) throw new Error("Work time budget exceeded");
     return active;
   }
@@ -353,7 +357,19 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         timeoutMs,
         maxOutputBytes,
       }), "utf8"));
-      const raw = await selectedProvider.execute(Object.freeze({
+      if (grant.stopped) throw new Error(`Work attempt stopped before provider dispatch: ${grant.stopReason ?? "adversarial stop"}`);
+      const attemptRecord = {
+        workId: grant.workId,
+        attemptId,
+        executionAttempt,
+        role,
+        provider: selectedProvider,
+        status: "running",
+      };
+      grant.lastAttempt = attemptRecord;
+      let raw;
+      try {
+        raw = await selectedProvider.execute(Object.freeze({
         protocolVersion: "ngen.execution.v1",
         workId: grant.workId,
         attemptId,
@@ -368,7 +384,15 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         maxOutputBytes,
         networkPolicy: "deny",
         credentialsPolicy: "deny",
-      }));
+        }));
+      } catch (error) {
+        if (attemptRecord.status === "running") attemptRecord.status = "inconclusive";
+        throw error;
+      }
+      if (grant.stopped || attemptRecord.status !== "running") {
+        throw new Error("Provider returned after this Work attempt was stopped; result is not eligible for success");
+      }
+      attemptRecord.status = "completed";
       if (!raw || !Number.isSafeInteger(raw.exitCode) && raw.exitCode !== null ||
           !(raw.signal === null || typeof raw.signal === "string") ||
           typeof raw.timedOut !== "boolean" ||
@@ -469,6 +493,69 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     });
   }
 
+  async function cancelActiveAttempt({ reason = "adversarial_stop" } = {}) {
+    const grant = active;
+    if (!grant) throw new Error("No active Work grant to stop");
+    if (typeof reason !== "string" || !reason.trim() || reason.length > 256) {
+      throw new TypeError("Cancellation reason must be a non-empty bounded string");
+    }
+    grant.stopped = true;
+    grant.stopReason = reason;
+    const attempt = grant.lastAttempt;
+    if (!attempt || attempt.status === "completed" || attempt.status === "cancelled" ||
+        attempt.status === "cancelled_before_start" || attempt.status === "already_cancelled") {
+      return Object.freeze({
+        status: "no_active_attempt",
+        workId: grant.workId,
+        containerDestroyed: true,
+        workStopped: true,
+      });
+    }
+    if (!attempt.provider || typeof attempt.provider.cancel !== "function") {
+      attempt.status = "cancellation_unavailable";
+      return Object.freeze({
+        status: "cancellation_unavailable",
+        workId: grant.workId,
+        attemptId: attempt.attemptId,
+        executionAttempt: attempt.executionAttempt,
+        containerDestroyed: false,
+        workStopped: true,
+      });
+    }
+    try {
+      const result = await attempt.provider.cancel({
+        workId: attempt.workId,
+        attemptId: attempt.attemptId,
+        executionAttempt: attempt.executionAttempt,
+        reason,
+      });
+      if (!result || result.containerDestroyed !== true) {
+        attempt.status = "inconclusive";
+        return Object.freeze({
+          status: "cancellation_unconfirmed",
+          workId: grant.workId,
+          attemptId: attempt.attemptId,
+          executionAttempt: attempt.executionAttempt,
+          containerDestroyed: false,
+          workStopped: true,
+        });
+      }
+      attempt.status = result.status;
+      return Object.freeze({ ...result, workStopped: true });
+    } catch (error) {
+      attempt.status = "inconclusive";
+      return Object.freeze({
+        status: "cancellation_unconfirmed",
+        workId: grant.workId,
+        attemptId: attempt.attemptId,
+        executionAttempt: attempt.executionAttempt,
+        containerDestroyed: false,
+        workStopped: true,
+        reason: String(error?.message ?? "provider_cancellation_failed").slice(0, 1_000),
+      });
+    }
+  }
+
   function endWork() {
     active = null;
   }
@@ -477,5 +564,5 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     return commandRegistry.has(commandId);
   }
 
-  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, endWork, hasCommand });
+  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, endWork, hasCommand });
 }
