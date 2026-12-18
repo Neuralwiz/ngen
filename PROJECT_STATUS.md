@@ -146,3 +146,16 @@ A first local implementation now exists in `kernel/workspace-snapshot.mjs`, with
 - Detects ordinary file mutation during reads using file identity and metadata checks.
 
 This remains a local snapshotter prototype, not an immutable-source security boundary. It is not yet wired into the execution gate, has no remote blob-transfer service, and does not provide a Cloudflare adapter. The caller must keep the source workspace quiescent while snapshotting. Untrusted repository execution remains blocked.
+
+
+## Provider snapshot-reference handoff (2026-12-18)
+
+The execution gate now requires a `workspaceSnapshotStore.put(snapshot)` adapter when a sandbox provider is configured. It creates and locally verifies a bounded workspace snapshot, stages it through that trusted store, checks that the returned digest exactly matches, and sends the provider only:
+
+- protocol version;
+- trusted command ID and command-definition digest;
+- opaque snapshot reference and SHA-256 snapshot digest;
+- minimal `CI=1` environment;
+- bounded timeout/output and deny-by-default network/credential policy.
+
+The sandbox provider no longer receives host `workspaceRoot`, `workingDirectory`, executable or argv. A mismatched store digest blocks provider execution. This is a local interface and test fixture only: no production store, remote transport or Cloudflare adapter exists yet.
