@@ -85,6 +85,7 @@ test("provider receives no host-configured environment variables", async (t) => 
 
 test("provider executes through its adapter with network and credentials denied by default", async (t) => {
   let request;
+  let stagedContext;
   const provider = {
     identity,
     capabilities,
@@ -93,8 +94,18 @@ test("provider executes through its adapter with network and credentials denied 
       return observation;
     },
   };
-  const gate = await gateFixture(t, { executionProvider: provider, workspaceSnapshotStore: createSnapshotStore() });
-  const grant = await gate.beginWork({ allowedPaths: ["src"], commandIds: ["test.command"] });
+  const gate = await gateFixture(t, {
+    executionProvider: provider,
+    workspaceSnapshotStore: {
+      ...createSnapshotStore(),
+      async put(snapshot, context) {
+        stagedContext = context;
+        return { snapshotRef: `snapshot:${snapshot.snapshotSha256}`, snapshotSha256: snapshot.snapshotSha256 };
+      },
+    },
+  });
+  const grant = await gate.beginWork({ workId: "work-test-123", allowedPaths: ["src"], commandIds: ["test.command"] });
+  assert.equal(grant.workId, "work-test-123");
   assert.equal(grant.execution.mode, "sandbox-provider");
   assert.equal(grant.execution.provider.id, identity.id);
   const result = await gate.runAllowlisted("test.command");
@@ -105,6 +116,12 @@ test("provider executes through its adapter with network and credentials denied 
   assert.equal(Object.hasOwn(request.env, "PATH"), false);
   assert.equal(request.maxOutputBytes, 64 * 1024);
   assert.equal(request.protocolVersion, "ngen.execution.v1");
+  assert.equal(request.workId, "work-test-123");
+  assert.equal(request.attemptId, stagedContext.attemptId);
+  assert.equal(request.executionAttempt, 1);
+  assert.equal(stagedContext.workId, "work-test-123");
+  assert.equal(stagedContext.executionAttempt, 1);
+  assert.match(request.attemptId, /^[0-9a-f-]{36}$/i);
   assert.match(request.snapshotRef, /^snapshot:[a-f0-9]{64}$/);
   assert.match(request.snapshotSha256, /^[a-f0-9]{64}$/);
   assert.match(request.commandDefinitionDigest, /^[a-f0-9]{64}$/);
