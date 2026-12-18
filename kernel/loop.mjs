@@ -23,8 +23,14 @@ function assertWork(work) {
   if (!Array.isArray(work.observePaths) || work.observePaths.length === 0 || work.observePaths.length > 32) {
     throw new TypeError("Work must declare 1–32 exact files to observe");
   }
-  if (!Array.isArray(work.verificationCommandIds) || work.verificationCommandIds.length === 0 || work.verificationCommandIds.length > 16) {
+  if (!Array.isArray(work.verificationCommandIds) || work.verificationCommandIds.length === 0 || work.verificationCommandIds.length > 16 ||
+      !work.verificationCommandIds.every((id) => typeof id === "string")) {
     throw new TypeError("Verification commands must be locked before DECIDE");
+  }
+  if (work.executionCommandIds !== undefined &&
+      (!Array.isArray(work.executionCommandIds) || work.executionCommandIds.length > 16 ||
+       !work.executionCommandIds.every((id) => typeof id === "string"))) {
+    throw new TypeError("Execution command IDs must be a bounded trusted allowlist");
   }
 }
 
@@ -71,15 +77,18 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
       };
     }
 
+    const executionCommandIds = [...(work.executionCommandIds ?? [])];
     const verificationCommandIds = [...work.verificationCommandIds];
-    for (const commandId of verificationCommandIds) {
+    for (const commandId of [...executionCommandIds, ...verificationCommandIds]) {
       if (!gate.hasCommand(commandId)) throw new Error(`Verification command is not trusted: ${commandId}`);
     }
 
     const grant = await gate.beginWork({
       workId: work.id,
       allowedPaths: work.allowedPaths,
-      commandIds: verificationCommandIds,
+      commandIds: [...new Set([...executionCommandIds, ...verificationCommandIds])],
+      executionCommandIds,
+      verificationCommandIds,
       budget: work.budget ?? {},
     });
     let attempts = 0;
@@ -87,6 +96,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
     let lastFailureSignature = null;
     let repeatedFailureCount = 0;
     let lastResult;
+    let lastExecutionResult = null;
 
     try {
       await store.appendEvent({
@@ -95,7 +105,9 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           payload: {
             goal: work.goal,
             allowedPaths: grant.allowedPaths,
+            executionCommandIds,
             verificationCommandIds,
+            snapshotReadOnlyPaths: grant.snapshotReadOnlyPaths ?? [],
             budget: work.budget ?? {},
             verificationLockedAtIntake: true,
             executionProvenance: executionProvenance.manifest,
@@ -139,13 +151,20 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           attempt: attempts + 1,
           observedFiles: observed,
           previousVerdict: lastResult?.verdict ?? null,
+          lastExecutionResult,
         };
 
         await transition(work.id, "DECIDE", { decisionNumber: decisions + 1 });
         const decision = await decide({
           stateSummary,
-          recentEvidence: lastResult?.evidenceRefs ?? [],
-          allowedCapabilities: ["fs.patch_cas"],
+          recentEvidence: [
+            ...(lastResult?.evidenceRefs ?? []),
+            ...(lastExecutionResult?.evidenceRef ? [lastExecutionResult.evidenceRef] : []),
+          ],
+          allowedCapabilities: [
+            "fs.patch_cas",
+            ...(executionCommandIds.length > 0 ? ["exec.run_allowlisted"] : []),
+          ],
         });
         decisions += 1;
 
@@ -167,7 +186,86 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
 
         assertOnlyKeys(decision, ["type", "operation"], "PROPOSE_OP");
         const operation = decision.operation;
-        assertOnlyKeys(operation, ["capability", "path", "expectedSha256", "content"], "PROPOSE_OP.operation");
+        assertOnlyKeys(operation, ["capability", "path", "expectedSha256", "content", "commandId"], "PROPOSE_OP.operation");
+        if (operation?.capability === "exec.run_allowlisted") {
+          assertOnlyKeys(operation, ["capability", "commandId"], "exec.run_allowlisted operation");
+          if (typeof operation.commandId !== "string" || !executionCommandIds.includes(operation.commandId)) {
+            throw new TypeError("Execution command is not in the Work's locked execution allowlist");
+          }
+          try {
+            gate.ensureCapacity(1);
+          } catch (error) {
+            const reason = String(error.message ?? error).slice(0, 1000);
+            await store.appendEvent({ workId: work.id, type: "work.stopped", payload: { status: "WAITING_OWNER", reason, beforeEffect: true } });
+            return { status: "WAITING_OWNER", verdict: "INCONCLUSIVE", reason };
+          }
+          const idempotencyKey = sha256(canonicalJson({
+            workId: work.id,
+            attempt: attempts + 1,
+            capability: operation.capability,
+            commandId: operation.commandId,
+          }));
+          await transition(work.id, "GATE_EXECUTE", { capability: operation.capability, commandId: operation.commandId });
+          await store.appendEvent({
+            workId: work.id,
+            type: "operation.started",
+            payload: { idempotencyKey, capability: operation.capability, commandId: operation.commandId },
+          });
+          try {
+            const result = await gate.runAllowlisted(operation.commandId);
+            const evidence = await store.putArtifact(JSON.stringify({
+              schemaVersion: 1,
+              workId: work.id,
+              commandId: result.commandId,
+              exitCode: result.exitCode,
+              signal: result.signal,
+              timedOut: result.timedOut,
+              spawnError: result.spawnError,
+              outputTruncated: result.outputTruncated,
+              executionMode: result.executionMode,
+              providerIdentity: result.providerIdentity ?? null,
+              providerReceipt: result.providerReceipt ?? null,
+              workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
+              workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+              stdout: result.stdout,
+              stderr: result.stderr,
+            }, null, 2), { mediaType: "application/vnd.ngen.execution-result+json" });
+            const outcome = result.timedOut || result.spawnError || result.exitCode === null || result.outputTruncated
+              ? "inconclusive"
+              : result.exitCode === 0 ? "completed" : "completed_nonzero";
+            await store.appendEvent({
+              workId: work.id,
+              type: "operation.settled",
+              payload: {
+                idempotencyKey, capability: operation.capability, commandId: operation.commandId,
+                outcome, exitCode: result.exitCode, timedOut: result.timedOut,
+                spawnError: result.spawnError, outputTruncated: result.outputTruncated,
+                evidenceRef: evidence, providerIdentity: result.providerIdentity ?? null,
+                providerReceipt: result.providerReceipt ?? null,
+                workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+              },
+            });
+            lastExecutionResult = {
+              commandId: operation.commandId, outcome, exitCode: result.exitCode,
+              timedOut: result.timedOut, spawnError: result.spawnError,
+              outputTruncated: result.outputTruncated,
+              stdoutPreview: String(result.stdout ?? "").slice(0, 8_000),
+              stderrPreview: String(result.stderr ?? "").slice(0, 4_000),
+              evidenceRef: evidence,
+              workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+            };
+          } catch (error) {
+            const reason = String(error?.message ?? "execution_outcome_unknown").slice(0, 1_000);
+            await store.appendEvent({
+              workId: work.id,
+              type: "operation.settled",
+              payload: { idempotencyKey, capability: operation.capability, commandId: operation.commandId, outcome: "inconclusive", error: reason },
+            });
+            lastExecutionResult = { commandId: operation.commandId, outcome: "inconclusive", error: reason };
+          }
+          attempts += 1;
+          continue;
+        }
         if (!operation || operation.capability !== "fs.patch_cas" ||
             typeof operation.path !== "string" || typeof operation.content !== "string" ||
             !/^[a-f0-9]{64}$/.test(operation.expectedSha256 ?? "")) {
