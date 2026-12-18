@@ -85,7 +85,7 @@ export const CHAT_HTML = `<!doctype html>
 </html>`;
 
 export const CHAT_CSS = `
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
+/* System font stack: no third-party font or script requests. */
 :root{color-scheme:dark;--bg:#090b10;--panel:#0d1119;--panel2:#101722;--line:#1b2533;--line2:#263346;--text:#edf2f8;--muted:#8290a3;--dim:#566477;--blue:#8eb8ff;--cyan:#83d9d3;--green:#8bd9b0;--amber:#e8c58a;font-family:'DM Sans',Inter,system-ui,sans-serif;background:var(--bg);color:var(--text);font-synthesis:none}
 *{box-sizing:border-box}body{margin:0;min-width:320px;min-height:100vh;background:radial-gradient(ellipse at 52% -20%,#17283d 0,transparent 42%),var(--bg)}button,textarea,input{font:inherit}button{color:inherit;cursor:pointer}
 .app{height:100vh;min-height:620px;display:grid;grid-template-columns:224px minmax(0,1fr) 286px;overflow:hidden}
