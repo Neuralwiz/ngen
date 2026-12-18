@@ -14,19 +14,17 @@ function assertContext({ workId, attemptId, deadlineAt }) {
   if (typeof attemptId !== "string" || !ATTEMPT.test(attemptId)) throw new TypeError("R2 Artifact Store requires a UUID attempt ID");
   if (!Number.isSafeInteger(deadlineAt) || deadlineAt <= Date.now()) throw new TypeError("R2 Artifact Store requires a live Work deadline");
 }
-function parseStorageKey(value) {
+function scopeDigest(workId, attemptId) {
+  return sha256(Buffer.from(`${workId}\\0${attemptId}`, "utf8"));
+}
+function parseStorageKey(value, workId, attemptId) {
   if (typeof value !== "string" || value.length > 256) throw new TypeError("ArtifactRef storageKey is invalid");
-  let parsed;
-  try { parsed = JSON.parse(value); } catch { throw new TypeError("ArtifactRef storageKey is malformed"); }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
-      Object.keys(parsed).sort().join(",") !== ["attemptId", "path", "snapshotRef", "workId"].sort().join(",") ||
-      typeof parsed.workId !== "string" || !ID.test(parsed.workId) ||
-      typeof parsed.attemptId !== "string" || !ATTEMPT.test(parsed.attemptId) ||
-      typeof parsed.snapshotRef !== "string" || !SNAPSHOT_REF.test(parsed.snapshotRef) ||
-      parsed.path !== ARTIFACT_PATH) {
-    throw new TypeError("ArtifactRef storageKey does not identify a scoped R2 artifact snapshot");
+  const match = /^r2snapshot:(ngen1_[a-f0-9]{32}):([a-f0-9]{64})$/.exec(value);
+  if (!match) throw new TypeError("ArtifactRef storageKey is malformed");
+  if (match[2] !== scopeDigest(workId, attemptId)) {
+    throw new Error("R2 ArtifactRef is outside the configured Work/attempt scope");
   }
-  return parsed;
+  return match[1];
 }
 
 export function createR2ArtifactStore({
@@ -63,11 +61,8 @@ export function createR2ArtifactStore({
         typeof reference.mediaType !== "string" || !reference.mediaType) {
       throw new TypeError("R2 Artifact Store received an invalid ArtifactRef");
     }
-    const key = parseStorageKey(reference.storageKey);
-    if (key.workId !== workId || key.attemptId !== attemptId) {
-      throw new Error("R2 ArtifactRef is outside the configured Work/attempt scope");
-    }
-    const snapshot = await workspaceSnapshotStore.get(key.snapshotRef, { workId, attemptId });
+    const snapshotRef = parseStorageKey(reference.storageKey, workId, attemptId);
+    const snapshot = await workspaceSnapshotStore.get(snapshotRef, { workId, attemptId });
     const integrity = verifyWorkspaceSnapshot(snapshot, { limits });
     if (!integrity.valid || snapshot.manifest.entries.length !== 1) {
       throw new Error("R2 artifact snapshot failed reconstruction or entry-count verification");
@@ -119,7 +114,7 @@ export function createR2ArtifactStore({
           digest: sha256(bytes),
           byteLength: bytes.byteLength,
           mediaType,
-          storageKey: JSON.stringify({ snapshotRef: committed.snapshotRef, workId, attemptId, path: ARTIFACT_PATH }),
+          storageKey: `r2snapshot:${committed.snapshotRef}:${scopeDigest(workId, attemptId)}`,
         });
         const readBack = await getArtifact(reference);
         if (readBack.byteLength !== bytes.byteLength || sha256(readBack) !== reference.digest) {
