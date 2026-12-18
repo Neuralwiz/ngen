@@ -38,10 +38,22 @@ export function createAdversarialFindingController({
 
   async function stopForIsolation(context, claim, reason) {
     const decision = await decideAdversarialStop({
-      ...context,
+      workId: context.workId,
+      experimentId: context.experimentId,
+      targetDigest: context.targetDigest,
+      scopeDigest: context.scopeDigest,
+      round: context.round,
+      maxRounds: context.maxRounds,
+      probesUsed: context.probesUsed,
+      maxProbes: context.maxProbes,
+      budgetRemaining: context.budgetRemaining,
+      repeatedFailureCount: context.repeatedFailureCount,
+      maxRepeatedFailures: context.maxRepeatedFailures,
+      emergencyStop: context.emergencyStop,
+      scopeViolation: context.scopeViolation,
+      isolationFailure: true,
       claim,
       adjudication: null,
-      isolationFailure: true,
       stopReason: reason,
     });
     const enforcement = await enforceAdversarialStopDecision(decision, gate, { store });
