@@ -146,13 +146,15 @@ function analyzeStopLifecycle(events) {
     }
 
     if (payload.action === "pause_for_independent_verification") {
+      const pauseEnforcement = matches.length === 1 ? matches[0] : null;
+      const pauseEnforcementIndex = pauseEnforcement ? events.indexOf(pauseEnforcement) : events.indexOf(request);
       const laterResumes = resumes.filter((event) =>
         event.payload?.claimId === payload.claimId &&
-        events.indexOf(event) > events.indexOf(request)
+        events.indexOf(event) > pauseEnforcementIndex
       );
       const laterTerminalStops = requests.filter((event) =>
         event !== request && event.payload?.claimId === payload.claimId &&
-        events.indexOf(event) > events.indexOf(request) &&
+        events.indexOf(event) > pauseEnforcementIndex &&
         typeof event.payload?.action === "string" &&
         event.payload.action.startsWith("stop_experiment_")
       );
