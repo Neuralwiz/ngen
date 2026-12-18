@@ -36,7 +36,7 @@ function createSnapshotStore(onPut = () => {}) {
 async function gateFixture(t, options = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-sandbox-contract-"));
   await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(path.join(root, "src", "target.mjs"), "export const target = true;\\n");
+  await writeFile(path.join(root, "src", "target.mjs"), "export const target = true;\n");
   t.after(() => rm(root, { recursive: true, force: true }));
   return createExecutionGate({
     workspaceRoot: root,
