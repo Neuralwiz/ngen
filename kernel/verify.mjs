@@ -33,6 +33,7 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
           providerReceipt: result.providerReceipt ?? null,
           workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
           workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+          snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
         },
       });
     }
@@ -63,6 +64,7 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       providerReceipt: result.providerReceipt ?? null,
       workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
       workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+      snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
       trustedHostReason: result.trustedHostReason ?? null,
       evidenceRef: evidence,
     });

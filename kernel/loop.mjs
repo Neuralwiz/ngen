@@ -244,6 +244,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
               providerReceipt: result.providerReceipt ?? null,
               workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
               workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+              snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
             },
           });
           let evidenceRef = null;
@@ -288,6 +289,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             ...(evidenceRef ? { evidenceRef } : {}),
             ...(evidenceError ? { evidenceError } : {}),
             workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+            snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
           };
           attempts += 1;
           continue;
