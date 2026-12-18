@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { handleSnapshotStoreRequest } from "../cloudflare/src/snapshot-store.mjs";
+import { handleSnapshotStoreRequest, readCommittedSnapshot } from "../cloudflare/src/snapshot-store.mjs";
 import { createR2WorkspaceSnapshotStore } from "../cloudflare/snapshot-store-client.mjs";
 import { createWorkspaceSnapshot, verifyWorkspaceSnapshot } from "../kernel/workspace-snapshot.mjs";
 
@@ -74,7 +74,7 @@ function setup({ tamperBlobRead = false } = {}) {
 
 test("R2 client uploads, reads back and reconstructs the exact committed snapshot", async (t) => {
   const snapshot = await makeSnapshot(t);
-  const { fetchImpl } = setup();
+  const { fetchImpl, bucket } = setup();
   const store = createR2WorkspaceSnapshotStore({
     endpoint: "https://ngen.test/",
     token: TOKEN,
@@ -96,6 +96,18 @@ test("R2 client uploads, reads back and reconstructs the exact committed snapsho
   assert.equal(integrity.valid, true);
   assert.equal(reconstructed.snapshotSha256, snapshot.snapshotSha256);
   assert.equal(reconstructed.totalBytes, snapshot.totalBytes);
+  assert.equal(containerSnapshot.workId, context.workId);
+  assert.equal(containerSnapshot.attemptId, context.attemptId);
+  assert.equal(containerSnapshot.snapshotSha256, snapshot.snapshotSha256);
+  assert.equal(containerSnapshot.totalBytes, snapshot.totalBytes);
+  assert.deepEqual(containerSnapshot.entries.map((entry) => entry.path), snapshot.manifest.entries.map((entry) => entry.path));
+  for (const entry of containerSnapshot.entries) {
+    assert.deepEqual(entry.bytes, snapshot.blobs.get(entry.sha256));
+  }
+  await assert.rejects(
+    readCommittedSnapshot(bucket, { snapshotRef: staged.snapshotRef, workId: "other-work", attemptId: context.attemptId }),
+    /outside Work\/attempt scope/i,
+  );
   assert.deepEqual(reconstructed.manifest, snapshot.manifest);
   assert.deepEqual([...reconstructed.blobs.keys()].sort(), [...snapshot.blobs.keys()].sort());
   for (const [blobRef, bytes] of snapshot.blobs) {
