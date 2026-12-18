@@ -13,12 +13,21 @@ It supports:
 - a scoped filesystem read and SHA-256 compare-before-write patch;
 - fixed, operator-configured verifier commands (no model-provided shell);
 - append-only hash-chained events and content-addressed artifacts;
-- independent PASS / FAIL / INCONCLUSIVE verification;
+- PASS / FAIL / INCONCLUSIVE verification results;
 - CAS rollback after failed or inconclusive verification;
 - fail-closed quarantine of interrupted, non-terminal Work;
 - bounded file previews and artifact references instead of unbounded context blobs.
 
 It does **not** yet provide a secure OS sandbox, cross-process durability, automatic recovery of ambiguous effects, Git commit/merge, hosted execution or model-provider integration. The current fixture is synthetic and trusted; do not run arbitrary external repositories or untrusted code through this prototype. See [Bootstrap Core boundary](docs/architecture/BOOTSTRAP_CORE.md).
+
+## Engineering Runtime direction
+
+The proposed next architecture separates four logical security responsibilities: Control, Execution, Verification and Evidence. These are not assumed to be four microservices. The boundary contract and its G2 proposal are documented here:
+
+- [Four-plane Engineering Runtime boundary contract](docs/architecture/ENGINEERING_RUNTIME_BOUNDARIES.md)
+- [ADR-001: Four-plane Engineering Runtime boundaries](docs/decisions/ADR-001-ENGINEERING-RUNTIME-BOUNDARIES.md)
+
+The current verifier is a separate process, **not** an independently isolated security domain. A real OS/container/VM sandbox, verifier isolation and protected evidence storage are prerequisites before untrusted repository code can be executed. The first real-repository repair is a later acceptance proof, not something the synthetic fixture already demonstrates.
 
 ## Development
 
