@@ -58,6 +58,7 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
           workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
           workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
           snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
+          trustedHostReason: result.trustedHostReason ?? null,
           evidenceRef: evidence,
           evidenceRefDigest: evidence.digest,
         },
