@@ -218,7 +218,7 @@ export async function handleSnapshotStoreRequest(request, env) {
 
     if (commitMatch && request.method === "POST") {
       const [, ref] = commitMatch;
-      const reservation = await loadReservation(bucket, ref);
+      const reservation = await loadReservation(bucket, ref, request);
       if (!reservation) return json({ error: "reservation_missing_or_expired" }, 404);
       for (const digest of reservation.blobDigests) {
         const object = await bucket.head(blobKey(digest));
