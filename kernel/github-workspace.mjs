@@ -119,10 +119,15 @@ export function createGitHubWorkspaceAdapter({
   apiBaseUrl = "https://api.github.com/",
   limits = {},
 } = {}) {
-  if (typeof token !== "string" || token.trim().length === 0) throw new TypeError("A GitHub API token is required");
+  if (typeof token !== "string" || token.trim().length === 0 || token.length > 4_096 || /[\\r\\n]/.test(token)) {
+    throw new TypeError("A bounded GitHub API token is required");
+  }
   if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
+  if (!limits || typeof limits !== "object" || Array.isArray(limits)) throw new TypeError("limits must be an object");
   const apiBase = new URL(apiBaseUrl);
-  if (apiBase.protocol !== "https:") throw new TypeError("GitHub API base URL must use HTTPS");
+  if (apiBase.protocol !== "https:" || apiBase.username || apiBase.password || apiBase.search || apiBase.hash) {
+    throw new TypeError("GitHub API base URL must be a clean HTTPS URL");
+  }
   const maxFiles = positiveLimit(limits.maxFiles ?? DEFAULT_LIMITS.maxFiles, "maxFiles");
   const maxFileBytes = positiveLimit(limits.maxFileBytes ?? DEFAULT_LIMITS.maxFileBytes, "maxFileBytes");
   const maxTotalBytes = positiveLimit(limits.maxTotalBytes ?? DEFAULT_LIMITS.maxTotalBytes, "maxTotalBytes");
@@ -155,7 +160,10 @@ export function createGitHubWorkspaceAdapter({
     if (expectedCommitSha !== null && !/^[a-f0-9]{40}$/.test(expectedCommitSha)) {
       throw new TypeError("expectedCommitSha must be a full Git commit SHA");
     }
-    const include = includePaths === null ? null : includePaths.map(normalizeRepoPath);
+    if (includePaths !== null && (!Array.isArray(includePaths) || includePaths.length === 0)) {
+      throw new TypeError("includePaths must be null or a non-empty array of repository paths");
+    }
+    const include = includePaths === null ? null : [...new Set(includePaths.map(normalizeRepoPath))];
     const repositoryPrefix = `repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
     const commit = await getJson(`${repositoryPrefix}/commits/${encodeURIComponent(ref)}`);
     if (!/^[a-f0-9]{40}$/.test(commit.sha ?? "") || !/^[a-f0-9]{40}$/.test(commit.commit?.tree?.sha ?? "")) {
@@ -318,5 +326,15 @@ export function createGitHubWorkspaceAdapter({
     return true;
   }
 
-  return Object.freeze({ loadRepository, createCandidateBundle, disposeWorkspace });
+  async function withRepositoryWorkspace(options, callback) {
+    if (typeof callback !== "function") throw new TypeError("A repository workspace callback is required");
+    const workspace = await loadRepository(options);
+    try {
+      return await callback(workspace);
+    } finally {
+      await disposeWorkspace(workspace);
+    }
+  }
+
+  return Object.freeze({ loadRepository, createCandidateBundle, disposeWorkspace, withRepositoryWorkspace });
 }
