@@ -102,7 +102,10 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   let active = null;
   let acquiring = false;
 
-  async function beginWork({ allowedPaths: requestedPaths, commandIds = [], budget = {} }) {
+  async function beginWork({ workId = randomUUID(), allowedPaths: requestedPaths, commandIds = [], budget = {} }) {
+    if (typeof workId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(workId)) {
+      throw new TypeError("Work requires a stable, safe ID");
+    }
     // Reserve the gate before the first await. Otherwise two callers can both
     // pass the active check while the host fencing adapter is acquiring leases.
     if (active || acquiring) throw new Error("Gate already has an active or acquiring Work");
@@ -134,6 +137,8 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         throw new Error("Fencing adapter returned an invalid monotonic token");
       }
       active = {
+        workId,
+        executionAttempts: 0,
         fencingToken: fencingLease?.token ?? null,
         scopes,
         commandIds: new Set(commandIds),
@@ -142,7 +147,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         maxOperations: Math.min(requestedOperations, maximumOperations),
         operations: 0,
       };
-      return Object.freeze({ workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds], execution: executionProvider ? { mode: "sandbox-provider", provider: sandboxProviderSummary(executionProvider) } : trustedHostExecution ? { mode: "explicit-trusted-host", reason: trustedHostExecution.reason } : { mode: "deny-unconfigured" }, fencing: fencingLease ? { mode: "host-atomic", token: fencingLease.token } : { mode: "unfenced-process-local" } });
+      return Object.freeze({ workId, workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds], execution: executionProvider ? { mode: "sandbox-provider", provider: sandboxProviderSummary(executionProvider) } : trustedHostExecution ? { mode: "explicit-trusted-host", reason: trustedHostExecution.reason } : { mode: "deny-unconfigured" }, fencing: fencingLease ? { mode: "host-atomic", token: fencingLease.token } : { mode: "unfenced-process-local" } });
     } finally {
       acquiring = false;
     }
@@ -275,7 +280,12 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       if (!snapshotIntegrity.valid || snapshotIntegrity.snapshotSha256 !== snapshot.snapshotSha256) {
         throw new Error("Workspace snapshot failed local integrity verification");
       }
+      const attemptId = randomUUID();
+      const executionAttempt = ++grant.executionAttempts;
       const staged = await workspaceSnapshotStore.put(snapshot, {
+        workId: grant.workId,
+        attemptId,
+        executionAttempt,
         deadlineAt: grant.deadlineAt,
         maxBytes: snapshot.totalBytes,
       });
@@ -292,6 +302,9 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       }), "utf8"));
       const raw = await executionProvider.execute(Object.freeze({
         protocolVersion: "ngen.execution.v1",
+        workId: grant.workId,
+        attemptId,
+        executionAttempt,
         commandId,
         commandDefinitionDigest,
         snapshotRef: staged.snapshotRef,
