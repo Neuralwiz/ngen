@@ -34,7 +34,14 @@ async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutM
     },
     limits: { maxOperations: 12, maxDurationMs: 30_000 },
   });
-  const loop = createBootstrapLoop({ store, gate, maxAttempts, maxDecisions: 4 });
+  const verifyManifest = {
+    schemaVersion: 1,
+    commands: [{
+      commandId: "fixture.verify",
+      definitionSha256: gate.getCommandDigest("fixture.verify"),
+    }],
+  };
+  const loop = createBootstrapLoop({ store, gate, verifyManifest, maxAttempts, maxDecisions: 4 });
   t.after(() => rm(root, { recursive: true, force: true }));
   return { root, workspace, state, store, gate, loop };
 }
@@ -67,12 +74,16 @@ test("bootstrap loop applies a scoped patch and returns an evidence-backed PASS"
   const result = await env.loop.run(work("pass-1"), patchDecision());
   assert.equal(result.status, "COMPLETED");
   assert.equal(result.verdict, "PASS");
+  assert.match(result.verifyManifestDigest, /^[a-f0-9]{64}$/);
   assert.equal((await readFile(path.join(env.workspace, "src/value.mjs"), "utf8")), "export const value = 2;\n");
   assert.ok(result.evidenceRefs.length >= 2);
   const verdict = await env.store.getArtifact(result.evidenceRefs.at(-1));
   assert.match(verdict.toString("utf8"), /"verdict": "PASS"/);
   const events = await env.store.readEvents("pass-1");
   assert.ok(events.some((event) => event.type === "work.completed"));
+  const accepted = events.find((event) => event.type === "work.accepted");
+  assert.equal(accepted.payload.verifyManifestDigest, result.verifyManifestDigest);
+  assert.equal(accepted.payload.verifyManifestArtifact.digest, result.verifyManifestArtifact.digest);
   assert.ok(events.some((event) => event.type === "operation.settled"));
 });
 
@@ -247,4 +258,35 @@ test("journal tampering is detected during hydration", async (t) => {
   await writeFile(journal, raw.replace('"goal":"test"', '"goal":"tampered"'));
   const corrupted = createEventStore(env.state);
   await assert.rejects(() => corrupted.initialize(), /hash mismatch/i);
+});
+
+test("a verifier command whose definition differs from the trusted manifest is rejected before execution", async (t) => {
+  const env = await fixture(t);
+  const mismatchedLoop = createBootstrapLoop({
+    store: env.store,
+    gate: env.gate,
+    verifyManifest: {
+      schemaVersion: 1,
+      commands: [{ commandId: "fixture.verify", definitionSha256: "0".repeat(64) }],
+    },
+  });
+  await assert.rejects(
+    () => mismatchedLoop.run(work("manifest-mismatch-1"), patchDecision()),
+    /does not match verifyManifest/i,
+  );
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\\n");
+  assert.deepEqual(await env.store.readEvents("manifest-mismatch-1"), []);
+});
+
+test("a Work cannot select a verifier that is absent from the trusted manifest", async (t) => {
+  const env = await fixture(t);
+  const restrictedLoop = createBootstrapLoop({
+    store: env.store,
+    gate: env.gate,
+    verifyManifest: { schemaVersion: 1, commands: [] },
+  });
+  await assert.rejects(
+    () => restrictedLoop.run(work("manifest-missing-1"), patchDecision()),
+    /1–16 commands/i,
+  );
 });
