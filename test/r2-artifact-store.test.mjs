@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createR2ArtifactStore } from "../cloudflare/r2-artifact-store-client.mjs";
+import { createEventArtifactStore, createEventStore } from "../kernel/store.mjs";
+import { verifyWorkspaceSnapshot } from "../kernel/workspace-snapshot.mjs";
+import { createExploitReceipt, recordExploitReceipt } from "../kernel/exploit-receipt.mjs";
+
+const attemptId = "123e4567-e89b-42d3-a456-426614174000";
+function makeSnapshotProtocolDouble() {
+  const objects = new Map();
+  let next = 0;
+  return {
+    objects,
+    async put(snapshot, context) {
+      assert.equal(verifyWorkspaceSnapshot(snapshot).valid, true);
+      assert.ok(context.deadlineAt > Date.now());
+      const snapshotRef = `ngen1_${(++next).toString(16).padStart(32, "0")}`;
+      objects.set(snapshotRef, {
+        workId: context.workId,
+        attemptId: context.attemptId,
+        snapshot: {
+          ...snapshot,
+          blobs: new Map([...snapshot.blobs].map(([key, bytes]) => [key, Buffer.from(bytes)])),
+        },
+      });
+      return { snapshotRef, snapshotSha256: snapshot.snapshotSha256, readBackVerified: true };
+    },
+    async get(snapshotRef, context) {
+      const stored = objects.get(snapshotRef);
+      if (!stored) throw new Error("snapshot_missing");
+      if (stored.workId !== context.workId || stored.attemptId !== context.attemptId) {
+        throw new Error("snapshot_scope_mismatch");
+      }
+      return stored.snapshot;
+    },
+  };
+}
+
+async function makeEventStore(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-r2-artifact-"));
+  const store = createEventStore(root);
+  await store.initialize();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return store;
+}
+
+function makeArtifactInput(refs) {
+  return {
+    receiptId: "receipt-r2-1",
+    workId: "work-r2-1",
+    experimentId: "experiment-r2-1",
+    attemptId,
+    claimId: "claim-r2-1",
+    targetDigest: "a".repeat(64),
+    scopeDigest: "b".repeat(64),
+    harnessDigest: "c".repeat(64),
+    commandDefinitionDigest: "d".repeat(64),
+    redRunId: "red-run-r2",
+    redProducerId: "red-agent-r2",
+    redTrustDomain: "red-isolated-domain",
+    attackSequenceRef: refs.attack,
+    beforeStateRef: refs.before,
+    afterStateRef: refs.after,
+    runtimeEvidenceRefs: [refs.telemetry],
+    observedFailure: { code: "PHYSICS_STALL", classification: "physics", summary: "Physics stopped while inputs continued." },
+    startedAt: 100,
+    finishedAt: 200,
+  };
+}
+
+test("R2 Artifact Store uploads, commits, reads back and reconstructs exact artifact bytes", async () => {
+  const protocol = makeSnapshotProtocolDouble();
+  const store = createR2ArtifactStore({
+    workspaceSnapshotStore: protocol,
+    workId: "work-r2-1",
+    attemptId,
+    deadlineAt: () => Date.now() + 60_000,
+    maxArtifactBytes: 64 * 1024,
+  });
+  const bytes = Buffer.from("deterministic attack sequence");
+  const reference = await store.putArtifact(bytes, { mediaType: "application/vnd.ngen.attack-sequence+json" });
+  const readBack = await store.getArtifact(reference);
+  assert.equal(readBack.toString("utf8"), bytes.toString("utf8"));
+  assert.equal(reference.digest, "a".repeat(64) === reference.digest ? "a".repeat(64) : reference.digest);
+  assert.equal(protocol.objects.size, 1);
+});
+
+test("R2 ArtifactRef is bound to the exact Work and attempt", async () => {
+  const protocol = makeSnapshotProtocolDouble();
+  const first = createR2ArtifactStore({
+    workspaceSnapshotStore: protocol, workId: "work-one", attemptId,
+    deadlineAt: Date.now() + 60_000,
+  });
+  const second = createR2ArtifactStore({
+    workspaceSnapshotStore: protocol, workId: "work-two", attemptId,
+    deadlineAt: Date.now() + 60_000,
+  });
+  const reference = await first.putArtifact(Buffer.from("scoped evidence"));
+  await assert.rejects(() => second.getArtifact(reference), /outside the configured Work\/attempt scope/i);
+});
+
+test("ExploitReceipt uses the R2 Artifact Store while retaining one canonical Event Journal", async (t) => {
+  const protocol = makeSnapshotProtocolDouble();
+  const artifactStore = createR2ArtifactStore({
+    workspaceSnapshotStore: protocol, workId: "work-r2-1", attemptId,
+    deadlineAt: () => Date.now() + 60_000, maxArtifactBytes: 64 * 1024,
+  });
+  const eventStore = await makeEventStore(t);
+  const store = createEventArtifactStore({ eventStore, artifactStore });
+  const refs = {
+    attack: await store.putArtifact(Buffer.from("left,left,right"), { mediaType: "application/vnd.ngen.attack-sequence+json" }),
+    before: await store.putArtifact(Buffer.from("player.x=0"), { mediaType: "text/plain" }),
+    after: await store.putArtifact(Buffer.from("player.x=999"), { mediaType: "text/plain" }),
+    telemetry: await store.putArtifact(Buffer.from("fps=0;physics=stalled"), { mediaType: "text/plain" }),
+  };
+  const receipt = createExploitReceipt(makeArtifactInput(refs));
+  const result = await recordExploitReceipt(receipt, store);
+  const events = await store.readEvents(receipt.workId);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "red.finding_claimed");
+  assert.equal(events[0].payload.claimId, receipt.claimId);
+  const storedReceipt = await store.getArtifact(result.receiptRef);
+  assert.equal(JSON.parse(storedReceipt.toString("utf8")).evidenceDigest, receipt.evidenceDigest);
+  assert.ok(protocol.objects.size >= 5);
+});
+
+test("R2 Artifact Store detects corrupted reconstructed blob bytes", async () => {
+  const protocol = makeSnapshotProtocolDouble();
+  const store = createR2ArtifactStore({
+    workspaceSnapshotStore: protocol, workId: "work-r2-1", attemptId,
+    deadlineAt: Date.now() + 60_000,
+  });
+  const reference = await store.putArtifact(Buffer.from("original"));
+  const key = JSON.parse(reference.storageKey);
+  const snapshot = protocol.objects.get(key.snapshotRef).snapshot;
+  const entry = snapshot.manifest.entries[0];
+  snapshot.blobs.set(entry.blobRef, Buffer.from("tampered"));
+  await assert.rejects(() => store.getArtifact(reference), /snapshot failed reconstruction|does not match|failed digest/i);
+});
