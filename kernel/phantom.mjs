@@ -255,11 +255,14 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     });
   }
 
-  if (completions.length !== 1 || selected.at(-1) !== completion) {
+  const postCompletionEvents = selected.slice(selected.indexOf(completion) + 1);
+  const postCompletionCandidates = postCompletionEvents.filter((event) => event.type === "github.candidate_prepared");
+  if (completions.length !== 1 || postCompletionCandidates.length > 1 ||
+      postCompletionEvents.some((event) => event.type !== "github.candidate_prepared")) {
     return Object.freeze({
       verdict: "FAIL",
       finding: "DIVERGENCE",
-      reason: "The Work has duplicate completion receipts or journal events after its terminal completion.",
+      reason: "The Work has duplicate completion receipts or unauthorized journal events after completion.",
       projectionDigest: projection.projectionDigest,
     });
   }
