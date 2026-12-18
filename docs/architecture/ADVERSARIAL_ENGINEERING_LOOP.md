@@ -120,7 +120,7 @@ Immediate stop conditions:
 3. An independently verified security-boundary crossing.
 4. Budget, deadline, round cap or maximum resource limit reached.
 
-On a verified finding, the control plane must atomically record the stop intent and fence the exact Work/attempt before requesting provider cancellation. It then cancels queued work, destroys the isolated container, verifies teardown, and journals the terminal result. No later probe from that experiment may be claimed or dispatched.
+The current path records stop intent in the canonical journal, stops the local execution gate, and requests cancellation of the exact Work/attempt through the provider. The Cloudflare Durable Object writes a cancel-before-start tombstone when needed, destroys the container and confirms teardown with `inspect()`. If teardown is not confirmed, the result remains INCONCLUSIVE. Production still requires an atomic durable Mission/Work permit revocation and queued-job cancellation before the system can claim that no later task can dispatch.
 
 A repair may begin only as a new attempt with a new candidate digest, fresh permit and preserved lineage. The same attack becomes a regression case. The system must not continue probing the already-broken target merely to accumulate more findings.
 
@@ -153,7 +153,7 @@ Required R2 lifecycle:
 
 The existing snapshot client `put()` performs a read-back reconstruction, and the generic Artifact Store adapter reads each ArtifactRef back and verifies exact bytes before returning it. Current tests use in-memory R2 contract doubles; a live Cloudflare R2 test is still required before claiming the storage boundary works in production. Add lifecycle/GC for expired reservations and orphaned blobs without deleting referenced evidence.
 
-PHANTOM reads the existing canonical journal and validates sequence/hash-chain continuity, operation pairing, completion claims and the Red finding lifecycle. It blocks completion while a claim is unadjudicated/inconclusive or a verified finding lacks a later regression resolution. It checks receipt bindings and event order; it does not cryptographically authenticate external providers or reproduce a finding. Its evidence classes must remain explicit:
+PHANTOM reads the existing canonical journal and validates sequence/hash-chain continuity, operation pairing, completion claims, Red finding lifecycle, stop-request/enforcement pairing and verifier-resume order. It blocks completion on unconfirmed teardown, missing stop enforcement, unauthorized resume, unadjudicated/inconclusive claims or a verified finding without a later regression resolution bound to the final candidate. It checks receipt bindings and event order; it does not cryptographically authenticate external providers or reproduce a finding. Its evidence classes must remain explicit:
 
 - OBSERVED: directly captured by a trusted runtime/provider.
 - RECONSTRUCTED: derived from stored bytes/events with digest checks.
@@ -220,7 +220,7 @@ Use a synthetic game/engineering fixture with deliberate, harmless defects. Blue
 2. Remove verifier fallback and split verifier trust roots.
 3. Finish the generic ArtifactRef/R2 evidence path and retention.
 4. Implement durable permit revocation and race-safe provider cancellation.
-5. Add AttackPlan and independent reproduction. ExploitReceipt schema, read-back verification, canonical journal persistence and finding adjudication/resolution helpers now exist in `kernel/exploit-receipt.mjs`; generic R2 artifact storage now composes with the same Event Journal. The deterministic stop-policy contract exists in `kernel/adversarial-policy.mjs`. These contracts are not yet wired into the Work execution lifecycle.
+5. Add AttackPlan and independent reproduction. ExploitReceipt, canonical journal persistence, trusted adjudication/resolution and the journal-backed resume verifier now exist in `kernel/exploit-receipt.mjs`; generic R2 artifact storage composes with the same Event Journal. The stop policy is connected to `kernel/gate.mjs` and the Cloudflare cancellation endpoint, but the Red probe executor and role-bound Work orchestration are still missing.
 6. Integrate Blue/Red roles into the existing bounded Work loop; do not create a second scheduler.
 7. Implement proof-then-stop, bounded rounds and regression promotion.
 8. Demonstrate the full synthetic vertical slice with failure injection and restart.
@@ -229,6 +229,6 @@ Use a synthetic game/engineering fixture with deliberate, harmless defects. Blue
 
 ## 12. Current truth
 
-The implementation stack has useful foundations: local Bootstrap Core, R2 snapshot protocol and client read-back, Container provider draft, separate DO classes/registries/images, locked command grants, PHANTOM finding-lifecycle challenge, content-bound ExploitReceipt persistence and a deterministic adversarial stop-policy contract. These are not yet a production-grade adversarial engineering loop.
+The implementation stack now includes local Bootstrap Core, R2 snapshot and generic Artifact Store adapters, Container execution and cancellation endpoints, separate DO classes/registries/images, locked command grants, content-bound ExploitReceipt persistence, trusted adjudication and regression receipts, gate-level pause/stop/resume enforcement and PHANTOM lifecycle challenges. These are still prototypes, not a production-grade adversarial engineering loop.
 
-No live R2 read-back, live Container isolation proof, independent verifier trust root, Red Team runtime, policy-to-Work integration, proof-then-stop remote cancellation or real repository repair has been accepted. Keep G2/G3 open until the evidence above exists.
+No live R2 read-back, live Container isolation/termination proof, production verifier trust root, Red Team probe runtime, durable Mission-level permit revocation, queued-job cancellation or real repository repair has been accepted. Keep G2/G3 open until the evidence above exists.
