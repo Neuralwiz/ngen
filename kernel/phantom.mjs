@@ -146,7 +146,7 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   }
 
   const targetDigest = completion.payload?.targetDigest;
-  if (!/^[a-f0-9]{64}$/.test(targetDigest ?? "")) {
+  if (completion.payload?.status !== "verified" || !/^[a-f0-9]{64}$/.test(targetDigest ?? "")) {
     return Object.freeze({
       verdict: "FAIL",
       finding: "DIVERGENCE",
@@ -187,6 +187,7 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   const verifications = prior.filter((event) =>
     event.type === "verification.completed" &&
     event.payload?.idempotencyKey === operationKey &&
+    event.payload?.verdict === "PASS" &&
     event.payload?.targetDigest === targetDigest
   );
   const verification = verifications.length === 1 ? verifications[0] : null;
