@@ -49,21 +49,25 @@ export async function appendVerifiedCompletion(store, workId, digest, key = `att
   };
   const evidenceRefs = [evidenceRef, verdictRef];
 
-  await store.appendEvent({
-    workId,
-    type: "work.accepted",
-    payload: {
-      goal: "synthetic verifier provenance fixture",
-      executionProvider: {
-        mode: "sandbox-provider",
-        provider: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "8".repeat(64) },
+  const existingEvents = await store.readEvents(workId);
+  if (!existingEvents.some((event) => event.type === "work.accepted")) {
+    await store.appendEvent({
+      workId,
+      type: "work.accepted",
+      payload: {
+        goal: "synthetic verifier provenance fixture",
+        executionProvider: {
+          mode: "sandbox-provider",
+          provider: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "8".repeat(64) },
+        },
+        verificationProvider: {
+          mode: "independent-sandbox-provider",
+          provider: providerIdentity,
+        },
       },
-      verificationProvider: {
-        mode: "independent-sandbox-provider",
-        provider: providerIdentity,
-      },
-    },
-  });
+    });
+  
+  }
   await store.appendEvent({
     workId,
     type: "operation.started",
