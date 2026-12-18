@@ -228,6 +228,13 @@ export function assertAdversarialStopDecision(decision) {
       (!ID.test(decision.claimId) || !HASH.test(decision.claimDigest ?? ""))) {
     throw new Error("A stop decision claim must be bound to the exact claim evidence digest");
   }
+  if (decision.action === "stop_experiment_verified_finding" && decision.verifiedFinding !== true) {
+    throw new Error("Verified-finding stop action must carry an independently verified finding");
+  }
+  if (decision.action === "continue_with_new_probe" && decision.claimId !== null &&
+      !HASH.test(decision.adjudicationReceiptDigest ?? "")) {
+    throw new Error("A resumed Red probe requires a trusted adjudication receipt digest");
+  }
   if (decision.verifiedFinding && (
     decision.action !== "stop_experiment_verified_finding" ||
     decision.stopExperiment !== true || decision.revokeRunPermit !== true ||
