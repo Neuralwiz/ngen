@@ -291,8 +291,9 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       });
       if (!staged || typeof staged.snapshotRef !== "string" ||
           !/^[a-zA-Z0-9._:-]{1,256}$/.test(staged.snapshotRef) ||
-          staged.snapshotSha256 !== snapshot.snapshotSha256) {
-        throw new Error("Workspace snapshot store returned an invalid reference or mismatched digest");
+          staged.snapshotSha256 !== snapshot.snapshotSha256 ||
+          staged.readBackVerified !== true) {
+        throw new Error("Workspace snapshot store did not return a read-back-verified reference for the exact snapshot");
       }
       const commandDefinitionDigest = digest(Buffer.from(JSON.stringify({
         executable: definition.executable,
@@ -335,8 +336,12 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         outputTruncated: raw.outputTruncated,
         executionMode: "sandbox-provider",
         providerIdentity,
+        workId: grant.workId,
+        attemptId,
+        executionAttempt,
         workspaceSnapshotRef: staged.snapshotRef,
         workspaceSnapshotSha256: snapshot.snapshotSha256,
+        snapshotReadBackVerified: staged.readBackVerified,
         commandDefinitionDigest,
       };
     }
