@@ -159,7 +159,31 @@ test("snapshot store digest mismatch blocks execution before provider effects", 
     },
   });
   await gate.beginWork({ allowedPaths: ["src"], commandIds: ["test.command"] });
-  await assert.rejects(() => gate.runAllowlisted("test.command"), /invalid reference or mismatched digest/i);
+  await assert.rejects(() => gate.runAllowlisted("test.command"), /read-back-verified reference/i);
+  assert.equal(providerCalled, false);
+  gate.endWork();
+});
+
+test("snapshot store without verified read-back blocks provider dispatch", async (t) => {
+  let providerCalled = false;
+  const gate = await gateFixture(t, {
+    workspaceSnapshotStore: {
+      async put(snapshot) {
+        return {
+          snapshotRef: `snapshot:${snapshot.snapshotSha256}`,
+          snapshotSha256: snapshot.snapshotSha256,
+          // Deliberately omit readBackVerified.
+        };
+      },
+    },
+    executionProvider: {
+      identity,
+      capabilities,
+      async execute() { providerCalled = true; return observation; },
+    },
+  });
+  await gate.beginWork({ workId: "work-readback-required", allowedPaths: ["src"], commandIds: ["test.command"] });
+  await assert.rejects(() => gate.runAllowlisted("test.command"), /read-back-verified reference/i);
   assert.equal(providerCalled, false);
   gate.endWork();
 });
