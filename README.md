@@ -28,8 +28,9 @@ The proposed next architecture separates four logical security responsibilities:
 
 - [Four-plane Engineering Runtime boundary contract](docs/architecture/ENGINEERING_RUNTIME_BOUNDARIES.md)
 - [ADR-001: Four-plane Engineering Runtime boundaries](docs/decisions/ADR-001-ENGINEERING-RUNTIME-BOUNDARIES.md)
+- [ADR-002: Cloudflare Containers as the first isolated execution host](docs/decisions/ADR-002-CLOUDFLARE-CONTAINER-EXECUTION-HOST.md)
 
-The current verifier is a separate process, **not** an independently isolated security domain. A real OS/container/VM sandbox, verifier isolation and protected evidence storage are prerequisites before untrusted repository code can be executed. The first real-repository repair is a later acceptance proof, not something the synthetic fixture already demonstrates.
+Cloudflare Containers are the proposed first host target, not yet integrated; the decision and validation gates are recorded in ADR-002. The current verifier is a separate process, **not** an independently isolated security domain. A real OS/container/VM sandbox, verifier isolation and protected evidence storage are prerequisites before untrusted repository code can be executed. The first real-repository repair is a later acceptance proof, not something the synthetic fixture already demonstrates.
 
 ## Development
 
