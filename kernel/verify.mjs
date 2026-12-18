@@ -1,4 +1,4 @@
-export async function verifyWork({ gate, store, workId, commandIds, targetDigest = null }) {
+export async function verifyWork({ gate, store, workId, commandIds, targetDigest = null, idempotencyKey = null }) {
   if (!Array.isArray(commandIds) || commandIds.length === 0) {
     return { verdict: "INCONCLUSIVE", reason: "No verification commands were locked at intake", evidenceRefs: [] };
   }
@@ -20,30 +20,6 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       break;
     }
 
-    if (typeof store.appendEvent === "function") {
-      await store.appendEvent({
-        workId,
-        type: "verification.command_observed",
-        payload: {
-          commandId,
-          exitCode: result.exitCode,
-          signal: result.signal ?? null,
-          timedOut: result.timedOut,
-          spawnError: result.spawnError ?? null,
-          outputTruncated: result.outputTruncated,
-          executionMode: result.executionMode ?? "unknown",
-          providerIdentity: result.providerIdentity ?? null,
-          providerReceipt: result.providerReceipt ?? null,
-          attemptId: result.attemptId ?? null,
-          executionAttempt: result.executionAttempt ?? null,
-          commandDefinitionDigest: result.commandDefinitionDigest ?? null,
-          workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
-          workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
-          snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
-        },
-      });
-    }
-
     const output = [
       `command: ${commandId}`,
       `exitCode: ${result.exitCode}`,
@@ -61,6 +37,32 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
     ].join("\n");
     const evidence = await store.putArtifact(output, { mediaType: "text/plain; charset=utf-8" });
     evidenceRefs.push(evidence);
+    if (typeof store.appendEvent === "function") {
+      await store.appendEvent({
+        workId,
+        type: "verification.command_observed",
+        payload: {
+          idempotencyKey,
+          commandId,
+          exitCode: result.exitCode,
+          signal: result.signal ?? null,
+          timedOut: result.timedOut,
+          spawnError: result.spawnError ?? null,
+          outputTruncated: result.outputTruncated,
+          executionMode: result.executionMode ?? "unknown",
+          providerIdentity: result.providerIdentity ?? null,
+          providerReceipt: result.providerReceipt ?? null,
+          attemptId: result.attemptId ?? null,
+          executionAttempt: result.executionAttempt ?? null,
+          commandDefinitionDigest: result.commandDefinitionDigest ?? null,
+          workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
+          workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+          snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
+          evidenceRef: evidence,
+          evidenceRefDigest: evidence.digest,
+        },
+      });
+    }
     observations.push({
       commandId,
       exitCode: result.exitCode,
