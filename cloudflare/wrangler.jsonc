@@ -44,7 +44,7 @@
       "scheduling_policy": "durable_object",
       "images": {
         "execution": {
-          "dockerfile": "../container/Dockerfile"
+          "dockerfile": "../container/Dockerfile.execution"
         }
       }
     },
@@ -53,7 +53,7 @@
       "scheduling_policy": "durable_object",
       "images": {
         "verification": {
-          "dockerfile": "../container/Dockerfile"
+          "dockerfile": "../container/Dockerfile.verification"
         }
       }
     }
