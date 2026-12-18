@@ -39,14 +39,13 @@ test("unconfigured execution fails closed and never falls back to the host proce
 });
 
 test("sandbox provider must declare every required isolation capability", async (t) => {
-  const gate = await gateFixture(t, {
+  await assert.rejects(() => gateFixture(t, {
     executionProvider: {
       identity,
       capabilities: { ...capabilities, networkIsolation: false },
       async execute() { return observation; },
     },
-  });
-  assert.ok(gate);
+  }), /missing required enforced capabilities/i);
 });
 
 test("provider executes through its adapter with network and credentials denied by default", async (t) => {
@@ -74,7 +73,7 @@ test("provider executes through its adapter with network and credentials denied 
 });
 
 test("invalid provider identity is rejected before Work can start", async (t) => {
-  assert.throws(() => gateFixture(t, {
+  await assert.rejects(() => gateFixture(t, {
     executionProvider: {
       identity: { ...identity, runtimeDigest: "not-a-digest" },
       capabilities,
@@ -97,7 +96,7 @@ test("malformed provider observations are rejected and cannot become PASS", asyn
 });
 
 test("trusted host execution requires explicit opt-in and a meaningful reason", async (t) => {
-  assert.throws(() => gateFixture(t, {
+  await assert.rejects(() => gateFixture(t, {
     trustedHostExecution: { enabled: true, reason: "test" },
   }), /meaningful operator reason/i);
   const gate = await gateFixture(t, {
@@ -112,7 +111,7 @@ test("trusted host execution requires explicit opt-in and a meaningful reason", 
 });
 
 test("sandbox and trusted-host execution modes cannot both be enabled", async (t) => {
-  assert.throws(() => gateFixture(t, {
+  await assert.rejects(() => gateFixture(t, {
     executionProvider: { identity, capabilities, async execute() { return observation; } },
     trustedHostExecution: { enabled: true, reason: "Explicit trusted fixture execution" },
   }), /choose exactly one execution boundary/i);
