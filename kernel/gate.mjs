@@ -124,8 +124,8 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     try {
       if (!Array.isArray(requestedPaths) || requestedPaths.length === 0) throw new TypeError("Work path grants are required");
       if (!Array.isArray(commandIds)) throw new TypeError("Work command grants must be an array");
-      const executionIds = executionCommandIds ?? commandIds;
-      const verificationIds = verificationCommandIds ?? commandIds;
+      const executionIds = executionCommandIds ?? (executionProvider || trustedHostExecution?.enabled ? commandIds : []);
+      const verificationIds = verificationCommandIds ?? (verificationProvider || trustedHostExecution?.enabled ? commandIds : []);
       if (!Array.isArray(executionIds) || !Array.isArray(verificationIds)) {
         throw new TypeError("Execution and verification command grants must be arrays");
       }
@@ -142,6 +142,9 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       }
       for (const commandId of allCommandIds) {
         if (!commandRegistry.has(commandId)) throw new Error(`Command is not allowlisted: ${commandId}`);
+      }
+      if (allCommandIds.length > 0 && !executionProvider && !verificationProvider && !trustedHostExecution?.enabled) {
+        throw new Error("Work denied before effects: command execution requires a configured provider");
       }
       if (executionIds.length > 0 && !executionProvider && !trustedHostExecution?.enabled) {
         throw new Error("Work denied before effects: execution commands require an execution sandbox provider");
