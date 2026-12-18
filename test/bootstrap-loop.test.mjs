@@ -638,6 +638,8 @@ test("engineering loop can run a locked execution command, observe its receipt, 
     decisions += 1;
     if (decisions === 1) {
       assert.ok(allowedCapabilities.includes("exec.run_allowlisted"));
+      assert.deepEqual(stateSummary.allowedExecutionCommandIds, ["fixture.inspect"]);
+      assert.deepEqual(stateSummary.allowedVerificationCommandIds, ["fixture.verify"]);
       return {
         type: "PROPOSE_OP",
         operation: { capability: "exec.run_allowlisted", commandId: "fixture.inspect" },

@@ -24,12 +24,12 @@ function assertWork(work) {
     throw new TypeError("Work must declare 1–32 exact files to observe");
   }
   if (!Array.isArray(work.verificationCommandIds) || work.verificationCommandIds.length === 0 || work.verificationCommandIds.length > 16 ||
-      !work.verificationCommandIds.every((id) => typeof id === "string")) {
+      !work.verificationCommandIds.every((id) => typeof id === "string") || new Set(work.verificationCommandIds).size !== work.verificationCommandIds.length) {
     throw new TypeError("Verification commands must be locked before DECIDE");
   }
   if (work.executionCommandIds !== undefined &&
       (!Array.isArray(work.executionCommandIds) || work.executionCommandIds.length > 16 ||
-       !work.executionCommandIds.every((id) => typeof id === "string"))) {
+       !work.executionCommandIds.every((id) => typeof id === "string") || new Set(work.executionCommandIds).size !== work.executionCommandIds.length)) {
     throw new TypeError("Execution command IDs must be a bounded trusted allowlist");
   }
 }
