@@ -456,9 +456,12 @@ test("concurrent beginWork calls cannot race while the fencing adapter acquires 
   await mkdir(path.join(root, "src"), { recursive: true });
   let releaseAcquire;
   let acquireCalls = 0;
+  let signalAcquire;
+  const acquired = new Promise((resolve) => { signalAcquire = resolve; });
   const adapter = {
     acquire() {
       acquireCalls += 1;
+      signalAcquire();
       return new Promise((resolve) => { releaseAcquire = () => resolve({ token: 1 }); });
     },
     async commitPatchCas() { throw new Error("not used"); },
@@ -476,6 +479,7 @@ test("concurrent beginWork calls cannot race while the fencing adapter acquires 
     () => gate.beginWork({ allowedPaths: ["src"], commandIds: [] }),
     /active or acquiring Work/i,
   );
+  await acquired;
   assert.equal(acquireCalls, 1);
   releaseAcquire();
   const grant = await first;
