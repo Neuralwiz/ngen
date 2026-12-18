@@ -540,3 +540,17 @@ test("verification is INCONCLUSIVE when a command exits by signal", async () => 
   });
   assert.equal(result.verdict, "INCONCLUSIVE");
 });
+
+
+test("re-running completed Work returns INCONCLUSIVE if workspace changed after its receipt", async (t) => {
+  const env = await fixture(t);
+  const completed = await env.loop.run(work("post-completion-drift-1"), patchDecision());
+  assert.equal(completed.status, "COMPLETED");
+  await writeFile(path.join(env.workspace, "src/value.mjs"), "export const value = 99;\\n");
+  const recovered = await env.loop.run(work("post-completion-drift-1"), async () => {
+    throw new Error("planner must not run during receipt reconciliation");
+  });
+  assert.equal(recovered.status, "INCONCLUSIVE");
+  assert.equal(recovered.verdict, "INCONCLUSIVE");
+  assert.match(recovered.reason, /workspace content differs/i);
+});
