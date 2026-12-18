@@ -485,3 +485,23 @@ test("verification provider is bound to the exact target file in its staged snap
   assert.equal(calls.length, 1);
   gate.endWork();
 });
+
+
+test("Cloudflare execution and verifier roles cannot be swapped at gate construction", async (t) => {
+  await assert.rejects(() => gateFixture(t, {
+    verificationProvider: {
+      identity: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "a".repeat(64) },
+      capabilities,
+      async execute() { return observation; },
+    },
+    workspaceSnapshotStore: createSnapshotStore(),
+  }), /execution container cannot be configured as the independent verifier/i);
+  await assert.rejects(() => gateFixture(t, {
+    executionProvider: {
+      identity: { id: "cloudflare.verification-container", version: "1.0.0", runtimeDigest: "b".repeat(64) },
+      capabilities,
+      async execute() { return observation; },
+    },
+    workspaceSnapshotStore: createSnapshotStore(),
+  }), /verification container cannot be configured as the execution provider/i);
+});

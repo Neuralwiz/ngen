@@ -63,6 +63,12 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   if ((executionProvider !== null || verificationProvider !== null) && trustedHostExecution !== null) throw new Error("Choose exactly one execution boundary: sandbox provider or explicit trusted-host mode (not both)");
   const providerIdentity = executionProvider === null ? null : assertSandboxProvider(executionProvider);
   const verificationProviderIdentity = verificationProvider === null ? null : assertSandboxProvider(verificationProvider);
+  if (providerIdentity?.id === "cloudflare.verification-container") {
+    throw new Error("Cloudflare verification container cannot be configured as the execution provider");
+  }
+  if (verificationProviderIdentity?.id === "cloudflare.do-container") {
+    throw new Error("Cloudflare execution container cannot be configured as the independent verifier");
+  }
   if (providerIdentity && verificationProviderIdentity && providerIdentity.id === verificationProviderIdentity.id) {
     throw new Error("Independent verification requires a distinct provider identity");
   }

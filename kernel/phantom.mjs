@@ -69,6 +69,9 @@ function addProviderSummary(safe, source) {
     if (typeof receipt.attemptId === "string") safe.providerAttemptId = receipt.attemptId;
     if (typeof receipt.snapshotSha256 === "string") safe.providerSnapshotSha256 = receipt.snapshotSha256;
     safe.containerDestroyed = receipt.containerDestroyed === true;
+    if (typeof receipt.networkPolicy === "string") safe.networkPolicy = receipt.networkPolicy;
+    if (typeof receipt.credentialsPolicy === "string") safe.credentialsPolicy = receipt.credentialsPolicy;
+    safe.providerReceiptValid = providerReceiptIsValid(event);
   }
   if (typeof source.snapshotReadBackVerified === "boolean") {
     safe.snapshotReadBackVerified = source.snapshotReadBackVerified;
@@ -247,7 +250,9 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   const verificationProviderId = verificationProvider?.provider?.id ?? null;
   const verificationObservations = prior.filter((event) => event.type === "verification.command_observed");
   if (verificationProvider?.mode === "independent-sandbox-provider") {
-    if (!verificationProviderId || verificationObservations.length === 0 ||
+    if (!verificationProviderId || verificationProviderId === "cloudflare.do-container" ||
+        executionProviderId === "cloudflare.verification-container" ||
+        verificationObservations.length === 0 ||
         executionProviderId && executionProviderId === verificationProviderId) {
       return Object.freeze({
         verdict: "FAIL", finding: "DIVERGENCE",
