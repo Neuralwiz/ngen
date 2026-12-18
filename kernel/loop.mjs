@@ -411,7 +411,21 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           await store.appendEvent({
             workId: work.id,
             type: "work.completed",
-            payload: { idempotencyKey, status: "verified", targetDigest: committedObservation.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, delivery: "isolated-workspace-only; no git commit or external write" },
+            payload: {
+              idempotencyKey,
+              status: "verified",
+              targetDigest: committedObservation.sha256,
+              evidenceRefs: lastResult.evidenceRefs,
+              executionProvenanceDigest: executionProvenance.digest,
+              sourceProvenance: work.sourceProvenance ?? null,
+              verificationSnapshotRef: lastResult.observations?.at(-1)?.workspaceSnapshotRef ?? null,
+              verificationSnapshotSha256: lastResult.observations?.at(-1)?.workspaceSnapshotSha256 ?? null,
+              verificationAttemptId: lastResult.observations?.at(-1)?.attemptId ?? null,
+              verificationExecutionAttempt: lastResult.observations?.at(-1)?.executionAttempt ?? null,
+              verificationTargetPath: operation.path,
+              verificationTargetSha256: committedObservation.sha256,
+              delivery: "isolated-workspace-only; no git commit or external write",
+            },
           });
           return { status: "COMPLETED", verdict: "PASS", targetDigest: committedObservation.sha256, evidenceRefs: lastResult.evidenceRefs, executionProvenanceDigest: executionProvenance.digest, attempts: attempts + 1 };
         }
