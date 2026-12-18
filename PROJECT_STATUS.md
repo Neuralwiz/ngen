@@ -31,3 +31,15 @@
 | G7 Evolution | Isolated, measured, reversible improvement | Not started |
 
 A phase is complete only when evidence is reviewed, risks are explicit and its gate is accepted.
+
+
+## GitHub work tracking
+
+The initial execution queue is tracked in:
+- [#1 Preservation and isolation](https://github.com/Neuralwiz/ngen/issues/1)
+- [#2 NyaNinja archaeology](https://github.com/Neuralwiz/ngen/issues/2)
+- [#3 Ninja, Planka and selected-project archaeology](https://github.com/Neuralwiz/ngen/issues/3)
+- [#4 Canonical capability inventory](https://github.com/Neuralwiz/ngen/issues/4)
+- [#5 Benchmark and G2 decision preparation](https://github.com/Neuralwiz/ngen/issues/5)
+
+Reference repository metadata is recorded in [REFERENCE_REPOSITORIES.md](docs/research/REFERENCE_REPOSITORIES.md). This is a scope register only; it is not evidence that the projects have been audited or backed up.
