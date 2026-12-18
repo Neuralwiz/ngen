@@ -33,8 +33,8 @@ function safePayload(event) {
     "operation.started": ["idempotencyKey", "capability", "proposedSha256"],
     "operation.settled": ["idempotencyKey", "outcome", "resultSha256"],
     "operation.rolled_back": ["idempotencyKey", "restoredSha256"],
-    "verification.completed": ["verdict", "targetDigest"],
-    "work.completed": ["status", "targetDigest"],
+    "verification.completed": ["idempotencyKey", "verdict", "targetDigest"],
+    "work.completed": ["idempotencyKey", "status", "targetDigest"],
   };
   for (const key of fieldsByType[event.type] ?? []) {
     const value = source[key];
@@ -135,23 +135,39 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
 
   const completionIndex = selected.indexOf(completion);
   const prior = selected.slice(0, completionIndex);
-  const verification = [...prior].reverse().find((event) =>
+  const operationKey = completion.payload?.idempotencyKey;
+  if (typeof operationKey !== "string" || !operationKey) {
+    return Object.freeze({
+      verdict: "INCONCLUSIVE",
+      finding: "UNKNOWN",
+      reason: "This completion receipt predates operation-identity binding and cannot be correlated safely.",
+      targetDigest,
+      projectionDigest: projection.projectionDigest,
+    });
+  }
+
+  const starts = prior.filter((event) =>
+    event.type === "operation.started" &&
+    event.payload?.idempotencyKey === operationKey &&
+    event.payload?.proposedSha256 === targetDigest
+  );
+  const settlements = prior.filter((event) =>
+    event.type === "operation.settled" &&
+    event.payload?.idempotencyKey === operationKey
+  );
+  const applied = settlements.length === 1 &&
+    settlements[0].payload?.outcome === "applied" &&
+    settlements[0].payload?.resultSha256 === targetDigest &&
+    starts.length === 1 &&
+    prior.indexOf(starts[0]) < prior.indexOf(settlements[0])
+      ? settlements[0]
+      : null;
+  const verifications = prior.filter((event) =>
     event.type === "verification.completed" &&
+    event.payload?.idempotencyKey === operationKey &&
     event.payload?.targetDigest === targetDigest
   );
-  const applied = [...prior].reverse().find((event) => {
-    if (event.type !== "operation.settled" ||
-        event.payload?.outcome !== "applied" ||
-        event.payload?.resultSha256 !== targetDigest) return false;
-    const key = event.payload?.idempotencyKey;
-    if (typeof key !== "string" || !key) return false;
-    const start = prior.find((candidate) =>
-      candidate.type === "operation.started" &&
-      candidate.payload?.idempotencyKey === key &&
-      candidate.payload?.proposedSha256 === targetDigest
-    );
-    return Boolean(start && prior.indexOf(start) < prior.indexOf(event));
-  });
+  const verification = verifications.length === 1 ? verifications[0] : null;
 
   if (!applied || !verification || prior.indexOf(verification) < prior.indexOf(applied)) {
     return Object.freeze({
