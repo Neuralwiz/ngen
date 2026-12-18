@@ -14,6 +14,8 @@ const exactKeys = (value, keys) => value && typeof value === "object" && !Array.
   Object.keys(value).sort().join(",") === [...keys].sort().join(",");
 const safeId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 const safeRef = (value) => typeof value === "string" && /^ngen1_[a-f0-9]{32}$/.test(value);
+const safeAttemptId = (value) => typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const digestPattern = /^[a-f0-9]{64}$/;
 
 function sensitivePath(value) {
@@ -117,7 +119,7 @@ async function objectJson(bucket, key) {
   try { return JSON.parse(await object.text()); } catch { throw new Error("stored_object_invalid"); }
 }
 
-function snapshotPrefix(ref) { return `snapshots/v1/${ref}`; }
+function manifestKey(digest) { return `manifests/sha256/${digest}.json`; }
 function reservationKey(ref) { return `reservations/v1/${ref}.json`; }
 function refKey(ref) { return `refs/v1/${ref}.json`; }
 function blobKey(digest) { return `blobs/sha256/${digest}`; }
@@ -166,7 +168,7 @@ export async function handleSnapshotStoreRequest(request, env) {
   try {
     if (url.pathname === "/internal/v1/snapshots" && request.method === "POST") {
       const body = await readJson(request, MAX_MANIFEST_BYTES + 16_384);
-      if (!safeId(body.workId) || !/^[0-9a-f-]{36}$/i.test(body.attemptId) ||
+      if (!safeId(body.workId) || !safeAttemptId(body.attemptId) ||
           !Number.isSafeInteger(body.deadlineAt) || body.deadlineAt <= Date.now() ||
           body.deadlineAt > Date.now() + 24 * 60 * 60 * 1000 ||
           !Number.isSafeInteger(body.maxBytes) || body.maxBytes < 0 || body.maxBytes > MAX_TOTAL_BYTES) {
@@ -186,10 +188,11 @@ export async function handleSnapshotStoreRequest(request, env) {
         manifest: body.manifest,
         blobDigests: checked.blobDigests,
       };
-      await bucket.put(reservationKey(snapshotRef), JSON.stringify(reservation), {
+      const reserved = await bucket.put(reservationKey(snapshotRef), JSON.stringify(reservation), {
         onlyIf: { etagDoesNotMatch: "*" },
         customMetadata: { kind: "snapshot-reservation", snapshotSha256: checked.snapshotSha256 },
       });
+      if (!reserved) return json({ error: "reservation_collision" }, 409);
       return json({ snapshotRef, snapshotSha256: checked.snapshotSha256, blobDigests: checked.blobDigests });
     }
 
@@ -225,7 +228,8 @@ export async function handleSnapshotStoreRequest(request, env) {
         }
       }
       const manifestBytes = encoder.encode(JSON.stringify(reservation.manifest));
-      await putImmutable(bucket, `${snapshotPrefix(ref)}/manifest.json`, manifestBytes, {
+      const storedManifestKey = manifestKey(reservation.snapshotSha256);
+      await putImmutable(bucket, storedManifestKey, manifestBytes, {
         snapshotSha256: reservation.snapshotSha256,
         workId: reservation.workId,
         attemptId: reservation.attemptId,
@@ -238,7 +242,7 @@ export async function handleSnapshotStoreRequest(request, env) {
         deadlineAt: reservation.deadlineAt,
         snapshotSha256: reservation.snapshotSha256,
         totalBytes: reservation.totalBytes,
-        manifestKey: `${snapshotPrefix(ref)}/manifest.json`,
+        manifestKey: storedManifestKey,
       };
       await putImmutable(bucket, refKey(ref), encoder.encode(JSON.stringify(record)), {
         kind: "committed-snapshot-reference",
