@@ -160,8 +160,9 @@ export default {
         },
         planes: {
           control: "edge-bootstrap-online",
-          execution: "not-configured",
-          verification: "local-prototype",
+          execution: env.NGEN_EXECUTION ? "container-provider-configured" : "not-configured",
+          verification: env.NGEN_VERIFICATION ? "container-provider-configured" : "local-prototype",
+          workKernel: "not-connected",
           evidence: env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
         },
         safety: {
