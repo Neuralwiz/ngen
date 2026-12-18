@@ -368,3 +368,95 @@ test("PHANTOM rejects an execution provider reused as the verifier identity", as
   assert.equal(challenge.verdict, "FAIL");
   assert.equal(challenge.finding, "DIVERGENCE");
 });
+
+
+async function appendGitHubCandidateCompletion(store, workId, { mismatchCandidate = false } = {}) {
+  const targetDigest = "d".repeat(64);
+  const snapshotDigest = "e".repeat(64);
+  const sourceProvenance = {
+    kind: "github", owner: "acme", repo: "demo", ref: "main",
+    commitSha: "a".repeat(40), treeSha: "b".repeat(40), sourceDigest: "c".repeat(64),
+  };
+  const verificationProvider = { id: "test.verifier", version: "1.0.0", runtimeDigest: "f".repeat(64) };
+  const patchKey = "github-patch-" + workId;
+  await store.appendEvent({
+    workId, type: "work.accepted",
+    payload: {
+      allowedPaths: ["src"], snapshotReadOnlyPaths: ["test"], sourceProvenance,
+      executionProvider: { mode: "sandbox-provider", provider: { id: "test.execution", version: "1.0.0", runtimeDigest: "1".repeat(64) } },
+      verificationProvider: { mode: "independent-sandbox-provider", provider: verificationProvider },
+    },
+  });
+  await store.appendEvent({
+    workId, type: "operation.started",
+    payload: { idempotencyKey: patchKey, capability: "fs.patch_cas", proposedSha256: targetDigest },
+  });
+  await store.appendEvent({
+    workId, type: "operation.settled",
+    payload: { idempotencyKey: patchKey, outcome: "applied", resultSha256: targetDigest },
+  });
+  await store.appendEvent({
+    workId, type: "verification.command_observed",
+    payload: {
+      commandId: "test.verify", executionMode: "sandbox-provider",
+      providerIdentity: verificationProvider,
+      exitCode: 0, timedOut: false, snapshotReadBackVerified: true,
+      workspaceSnapshotRef: "snapshot:verified", workspaceSnapshotSha256: snapshotDigest,
+      workspaceTargetPath: "src/main.mjs", workspaceTargetSha256: targetDigest,
+      targetPath: "src/main.mjs", targetDigest,
+    },
+  });
+  await store.appendEvent({
+    workId, type: "verification.completed",
+    payload: { idempotencyKey: patchKey, verdict: "PASS", targetDigest, evidenceRefs: [{ algorithm: "sha256", digest: "9".repeat(64), byteLength: 12 }] },
+  });
+  await store.appendEvent({
+    workId, type: "target.observed",
+    payload: { idempotencyKey: patchKey, path: "src/main.mjs", sha256: targetDigest },
+  });
+  await store.appendEvent({
+    workId, type: "work.completed",
+    payload: {
+      idempotencyKey: patchKey, status: "verified", targetDigest,
+      sourceProvenance, verificationSnapshotSha256: snapshotDigest,
+      verificationTargetPath: "src/main.mjs", verificationTargetSha256: targetDigest,
+    },
+  });
+  await store.appendEvent({
+    workId, type: "github.candidate_prepared",
+    payload: {
+      candidateDigest: "8".repeat(64),
+      baseCommitSha: mismatchCandidate ? "9".repeat(40) : sourceProvenance.commitSha,
+      treeSha: sourceProvenance.treeSha, sourceDigest: sourceProvenance.sourceDigest,
+      changeCount: 1, changedBytes: 20,
+      verificationTargetPath: "src/main.mjs", verificationTargetSha256: targetDigest,
+      verificationSnapshotSha256: snapshotDigest,
+      artifactRef: { algorithm: "sha256", digest: "7".repeat(64), byteLength: 256 },
+    },
+  });
+  return targetDigest;
+}
+
+test("PHANTOM reconciles a prepared GitHub candidate to the pinned source and verifier snapshot", async (t) => {
+  const store = await makeStore(t);
+  const targetDigest = await appendGitHubCandidateCompletion(store, "work-github-candidate");
+  const events = await store.readEvents();
+  const projection = reconstructWorkTimeline({ events, workId: "work-github-candidate" });
+  assert.equal(projection.summary.candidatePreparedCount, 1);
+  assert.equal(projection.summary.coverage, "INSTRUMENTED_JOURNAL_WITH_GITHUB_CANDIDATE");
+  const challenge = challengeCompletion({ events, workId: "work-github-candidate", observedTargetDigest: targetDigest });
+  assert.equal(challenge.verdict, "INCONCLUSIVE");
+  assert.equal(challenge.finding, "CONSISTENT_WITH_OBSERVATION");
+});
+
+test("PHANTOM rejects a GitHub candidate based on a different commit", async (t) => {
+  const store = await makeStore(t);
+  const targetDigest = await appendGitHubCandidateCompletion(store, "work-github-candidate-mismatch", { mismatchCandidate: true });
+  const challenge = challengeCompletion({
+    events: await store.readEvents(),
+    workId: "work-github-candidate-mismatch",
+    observedTargetDigest: targetDigest,
+  });
+  assert.equal(challenge.verdict, "FAIL");
+  assert.equal(challenge.finding, "DIVERGENCE");
+});
