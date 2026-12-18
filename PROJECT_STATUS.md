@@ -145,7 +145,7 @@ A first local implementation now exists in `kernel/workspace-snapshot.mjs`, with
 - Rejects traversal, backslash ambiguity, non-NFC paths, symlinks, hard links, special files, sensitive/protected paths, overlapping scopes, duplicate paths and malformed/unreferenced snapshot data.
 - Detects ordinary file mutation during reads using file identity and metadata checks.
 
-This remains a local snapshotter prototype, not an immutable-source security boundary. It is not yet wired into the execution gate, has no remote blob-transfer service, and does not provide a Cloudflare adapter. The caller must keep the source workspace quiescent while snapshotting. Untrusted repository execution remains blocked.
+The local snapshotter remains a source-capture primitive, not by itself an immutable-source security boundary. The R2 snapshot protocol and generic R2 Artifact Store adapter now provide remote content-addressed transfer and read-back; the execution gate stages snapshots through the configured store. Live Cloudflare R2 acceptance is still required. The caller must keep the source workspace quiescent while snapshotting. Untrusted repository execution remains blocked.
 
 
 ## Provider snapshot-reference handoff (2026-12-18)
@@ -201,9 +201,9 @@ The implementation chain from PR #7 through PR #30 has been reviewed as one depe
 | R2 | Authenticated reserve/upload/commit/read protocol; content-addressed blobs; generic R2 Artifact Store adapter over the same snapshot protocol; composite Event/Artifact Store; full read-back | Live Cloudflare R2 run; retention/garbage collection and orphan cleanup |
 | Execution provider | Cloudflare DO Container adapter, digest-pinned image check, network deny, bounded output and teardown attempt | Live Container run, real egress test, cancellation/race tests and operational limits |
 | Verification | Separate DO class, command registry and image build definition; execution fallback removed | Independent evaluator provenance/trust root and live isolation proof |
-| PHANTOM | Read-only journal reconstruction, hash-chain validation, Red finding lifecycle and unresolved-finding completion gate | Trusted live observation source and remote artifact availability checks; PHANTOM is not a verifier |
-| Blue/Red | Protected paths; ExploitReceipt schema/persistence; trusted adjudication and regression-resolution journal contracts; bounded stop policy | Red probe engine, role-bound Work orchestration, durable permit revocation and remote cancellation |
-| Stop/revoke | Bounded loop, operation accounting and ambiguous-outcome quarantine | Immediate proof-then-stop, permit revocation, queued-job cancellation and verified process termination |
+| PHANTOM | Read-only journal reconstruction, hash-chain validation, Red finding lifecycle, stop/enforcement lifecycle and verifier-resume gate | Trusted live observation source and remote artifact availability checks; PHANTOM is not a verifier |
+| Blue/Red | Protected paths; ExploitReceipt persistence; trusted adjudication/resolution; policy → gate → provider cancellation; verifier-only pause and trusted resume | Red probe engine, role-bound Work orchestration and durable Mission permit revocation |
+| Stop/revoke | Bounded stop policy; journaled stop intent/outcome; exact-attempt DO cancellation endpoint; cancel-before-start tombstone; container destroy + inspect confirmation; gate blocks further Work | Durable Mission/Work permit revocation, queued-job cancellation, scheduler propagation and live Container termination proof |
 
 ### Verification hardening in this integration branch
 
@@ -222,9 +222,9 @@ The implementation chain from PR #7 through PR #30 has been reviewed as one depe
 1. Review the consolidated PR and rerun the complete CI suite against `main`.
 2. Split execution and verification command registries and image build roots; remove all verifier fallback paths.
 3. Add a scoped R2 artifact/evidence API using the same canonical ArtifactRef contract, without creating a second journal.
-4. Add durable, idempotent cancellation: persist stop intent, revoke the exact Work/attempt permit, cancel the DO job, destroy the Container and preserve an INCONCLUSIVE result if termination cannot be confirmed.
-5. Define and implement AttackPlan, ExploitReceipt and independent reproduction contracts over the existing Work, Event, ArtifactRef and VerifyVerdict model.
-6. Integrate Blue/Red rounds into the existing bounded Work loop—no second scheduler or journal—and add proof-then-stop.
+4. Complete durable Mission/Work permit revocation and queued-job cancellation around the existing gate → provider cancellation path; preserve INCONCLUSIVE whenever teardown cannot be confirmed.
+5. Define AttackPlan and role-bound Blue/Red/Verifier Work contracts over the existing Work, Event, ArtifactRef and VerifyVerdict model; implement the bounded Red probe executor.
+6. Integrate bounded Blue/Red rounds and independent verification into the existing Work loop—no second scheduler or journal—and promote every verified repair into regression replay.
 7. Run the synthetic adversarial vertical slice, then obtain explicit approval for a disposable live R2/Container test environment.
 8. Only after all evidence gates pass, consider one real, pinned repository repair.
 
@@ -242,4 +242,4 @@ Added `kernel/adversarial-policy.mjs` and focused tests.
 - A non-reproduction or false positive permits a fresh probe only within the original locked budget.
 - Missing or unauthenticated verifier evidence is INCONCLUSIVE; a model-supplied status cannot create a verified finding.
 
-This is a pure policy contract with regression tests. It is not yet connected to the Work loop, permit store or remote Container cancellation. Do not claim that it kills a process or enforces a stop until that integration and live provider tests exist.
+The policy is now connected to the execution gate and Cloudflare provider cancellation API. The gate can stop the exact active provider attempt, pause the Work so only the independent verifier can run, and resume Red only after a trusted callback reloads the verifier receipt from the canonical Event/Artifact Store. Cloudflare Durable Objects persist cancel-before-start tombstones, destroy the container and inspect teardown; ambiguous prior outcomes remain INCONCLUSIVE. Stop intent and enforcement outcomes are journaled and PHANTOM checks their order and binding. This is still a prototype: durable Mission-level permit revocation, queued-job cancellation, Red probe orchestration and live Cloudflare Container/R2 acceptance are not complete.
