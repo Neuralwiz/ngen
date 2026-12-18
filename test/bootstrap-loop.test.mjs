@@ -274,7 +274,7 @@ test("a verifier command whose definition differs from the trusted manifest is r
     () => mismatchedLoop.run(work("manifest-mismatch-1"), patchDecision()),
     /does not match verifyManifest/i,
   );
-  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\\n");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
   assert.deepEqual(await env.store.readEvents("manifest-mismatch-1"), []);
 });
 
@@ -283,10 +283,10 @@ test("a Work cannot select a verifier that is absent from the trusted manifest",
   const restrictedLoop = createBootstrapLoop({
     store: env.store,
     gate: env.gate,
-    verifyManifest: { schemaVersion: 1, commands: [] },
+    verifyManifest: { schemaVersion: 1, commands: [{ commandId: "other.verify", definitionSha256: "0".repeat(64) }] },
   });
   await assert.rejects(
     () => restrictedLoop.run(work("manifest-missing-1"), patchDecision()),
-    /1–16 commands/i,
+    /absent from the trusted manifest/i,
   );
 });
