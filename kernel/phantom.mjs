@@ -1,6 +1,6 @@
 import { canonicalJson, sha256 } from "./store.mjs";
 
-export const PHANTOM_PROJECTION_VERSION = "phantom.timeline.v1";
+export const PHANTOM_PROJECTION_VERSION = "phantom.timeline.v2";
 const VERDICTS = new Set(["PASS", "FAIL", "INCONCLUSIVE"]);
 
 function assertJournal(events) {

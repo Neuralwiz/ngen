@@ -332,6 +332,7 @@ test("PHANTOM reconciles separate execution and verifier container receipts with
   await appendProviderVerifiedCompletion(store, "work-container-proof", digest);
   const events = await store.readEvents();
   const projection = reconstructWorkTimeline({ events, workId: "work-container-proof" });
+  assert.equal(projection.version, "phantom.timeline.v2");
   assert.equal(projection.summary.providerReceiptCount, 2);
   assert.equal(projection.summary.providerReceiptAnomalies, 0);
   assert.equal(projection.summary.snapshotReadBackAttestedCount, 2);
