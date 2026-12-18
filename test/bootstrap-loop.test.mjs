@@ -272,7 +272,7 @@ test("read-only reconciliation quarantines an operation with unknown outcome", a
   assert.equal(result.status, "INCONCLUSIVE");
   assert.equal(result.classification, "OWNER_REVIEW_REQUIRED");
   assert.match(result.reason, /may or may not have occurred/i);
-  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\\n");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
 });
 
 test("reconciliation verifies settled effects but never resumes a non-terminal Work", async (t) => {
