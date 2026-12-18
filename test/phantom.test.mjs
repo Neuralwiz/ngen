@@ -405,7 +405,7 @@ test("PHANTOM accepts a verified finding only after terminal stop and final-cand
   const target = "2".repeat(64), scope = "3".repeat(64), repaired = "4".repeat(64);
   const pauseDecision = "5".repeat(64), terminalDecision = "6".repeat(64);
   await appendFindingClaim(store, "work-a", target, scope);
-  await appendStopRequest(store, "work-a", pauseDecision, "pause_for_independent_verification", "claim-1");
+  await appendStopRequest(store, "work-a", pauseDecision, "pause_for_independent_verification", "claim-1", target, scope);
   await appendStopEnforced(store, "work-a", pauseDecision, { status: "paused_for_independent_verification" });
   await appendFindingAdjudication(store, "work-a", target, scope, "verified_finding");
   await appendStopRequest(store, "work-a", terminalDecision, "stop_experiment_verified_finding", "claim-1", target, scope);
