@@ -11,6 +11,29 @@ function assertOnlyKeys(value, allowed, label) {
   if (unexpected.length) throw new TypeError(`${label} contains unsupported fields: ${unexpected.join(", ")}`);
 }
 
+function normalizeVerifyManifest(manifest) {
+  assertOnlyKeys(manifest, ["schemaVersion", "commands"], "verifyManifest");
+  if (manifest.schemaVersion !== 1 || !Array.isArray(manifest.commands) ||
+      manifest.commands.length === 0 || manifest.commands.length > 16) {
+    throw new TypeError("verifyManifest must be schemaVersion 1 with 1–16 commands");
+  }
+  const commands = manifest.commands.map((entry) => {
+    assertOnlyKeys(entry, ["commandId", "definitionSha256"], "verifyManifest command");
+    if (typeof entry.commandId !== "string" || !entry.commandId ||
+        !/^[a-f0-9]{64}$/.test(entry.definitionSha256 ?? "")) {
+      throw new TypeError("verifyManifest command requires commandId and definitionSha256");
+    }
+    return { commandId: entry.commandId, definitionSha256: entry.definitionSha256 };
+  });
+  if (new Set(commands.map((entry) => entry.commandId)).size !== commands.length) {
+    throw new TypeError("verifyManifest command IDs must be unique");
+  }
+  return Object.freeze({
+    schemaVersion: 1,
+    commands: Object.freeze(commands.map((entry) => Object.freeze(entry))),
+  });
+}
+
 function assertWork(work) {
   if (!work || typeof work.id !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(work.id)) {
     throw new TypeError("Work requires a stable, safe id");
@@ -26,8 +49,11 @@ function assertWork(work) {
 }
 
 
-export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576 }) {
+export function createBootstrapLoop({ store, gate, verifyManifest, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576 }) {
   if (!store || !gate) throw new TypeError("A durable store and trusted execution gate are required");
+  const trustedVerifyManifest = normalizeVerifyManifest(verifyManifest);
+  const verifyManifestDigest = sha256(canonicalJson(trustedVerifyManifest));
+  const manifestCommands = new Map(trustedVerifyManifest.commands.map((entry) => [entry.commandId, entry.definitionSha256]));
   for (const [name, value] of Object.entries({ maxAttempts, maxDecisions, maxObservedBytes })) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
   }
@@ -53,9 +79,20 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
     }
 
     const verificationCommandIds = [...work.verificationCommandIds];
-    for (const commandId of verificationCommandIds) {
-      if (!gate.hasCommand(commandId)) throw new Error(`Verification command is not trusted: ${commandId}`);
+    if (new Set(verificationCommandIds).size !== verificationCommandIds.length) {
+      throw new Error("Verification command IDs must be unique");
     }
+    for (const commandId of verificationCommandIds) {
+      if (!gate.hasCommand(commandId)) throw new Error("Verification command is not trusted: " + commandId);
+      const expectedDigest = manifestCommands.get(commandId);
+      if (!expectedDigest) throw new Error("Verification command is absent from the trusted manifest: " + commandId);
+      if (gate.getCommandDigest(commandId) !== expectedDigest) {
+        throw new Error("Trusted verifier definition does not match verifyManifest: " + commandId);
+      }
+    }
+    const manifestArtifact = await store.putArtifact(canonicalJson(trustedVerifyManifest), {
+      mediaType: "application/vnd.ngen.verify-manifest+json",
+    });
 
     const grant = await gate.beginWork({
       allowedPaths: work.allowedPaths,
@@ -78,6 +115,8 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             verificationCommandIds,
             budget: work.budget ?? {},
             verificationLockedAtIntake: true,
+            verifyManifestDigest,
+            verifyManifestArtifact: manifestArtifact,
           },
         });
       await transition(work.id, "INTAKE", { goal: work.goal });
@@ -207,6 +246,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             workId: work.id,
             commandIds: verificationCommandIds,
             targetDigest: applied.sha256,
+            verifyManifestDigest,
           });
         } catch (error) {
           lastResult = {
@@ -219,7 +259,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
         await store.appendEvent({
           workId: work.id,
           type: "verification.completed",
-          payload: { verdict: lastResult.verdict, targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs },
+          payload: { verdict: lastResult.verdict, targetDigest: applied.sha256, verifyManifestDigest, evidenceRefs: lastResult.evidenceRefs },
         });
 
         await transition(work.id, "COMMIT_OR_ROLLBACK", { verdict: lastResult.verdict });
@@ -227,9 +267,9 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           await store.appendEvent({
             workId: work.id,
             type: "work.completed",
-            payload: { status: "verified", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, delivery: "isolated-workspace-only; no git commit or external write" },
+            payload: { status: "verified", targetDigest: applied.sha256, verifyManifestDigest, verifyManifestArtifact: manifestArtifact, evidenceRefs: lastResult.evidenceRefs, delivery: "isolated-workspace-only; no git commit or external write" },
           });
-          return { status: "COMPLETED", verdict: "PASS", targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs, attempts: attempts + 1 };
+          return { status: "COMPLETED", verdict: "PASS", targetDigest: applied.sha256, verifyManifestDigest, verifyManifestArtifact: manifestArtifact, evidenceRefs: lastResult.evidenceRefs, attempts: attempts + 1 };
         }
 
         const signature = sha256(canonicalJson({

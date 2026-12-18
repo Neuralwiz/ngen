@@ -37,6 +37,12 @@ When the target is NGEN itself, the running kernel and the writable target must 
 
 The current gate's default deny rules block common secret locations and credential-like filenames. This is a conservative path heuristic, not secret scanning; do not grant files containing credentials to the observation layer.
 
+## Verifier identity boundary
+
+The bootstrap loop requires a trusted `verifyManifest` supplied by the host, outside the writable Work workspace. Each manifest entry pins a command ID to a SHA-256 digest of its complete trusted command definition: executable, fixed arguments, explicit environment, timeout and output limit. A Work may select only commands present in that manifest, and the gate rejects definition drift before the first workspace effect.
+
+The manifest is stored as a content-addressed artifact. Its digest is included in the Work acceptance event, verification verdict artifact and completion receipt. This establishes verifier identity and provenance; it does not by itself establish verifier independence. Production independence still requires the manifest, verifier code, runner image and policy to be protected by a separate host/runner boundary that the candidate workspace cannot modify.
+
 ## Decision contract
 
 The gate counts workspace reads, patches and verifier commands against the Work operation budget. Before recording an operation intent, the loop checks that the patch, all locked verifier commands and a read+CAS rollback fit within the remaining budget. The decision adapter receives only a compact state summary, evidence references and allowed capability names. The current slice accepts a single `fs.patch_cas` operation. The verifier is selected at intake and cannot be changed by the decision adapter.

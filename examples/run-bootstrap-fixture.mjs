@@ -31,7 +31,14 @@ export async function runBootstrapFixture({ rootDirectory } = {}) {
     },
     limits: { maxOperations: 8, maxDurationMs: 30_000 },
   });
-  const loop = createBootstrapLoop({ store, gate, maxAttempts: 1, maxDecisions: 2 });
+  const verifyManifest = {
+    schemaVersion: 1,
+    commands: [{
+      commandId: "calculator.regression",
+      definitionSha256: gate.getCommandDigest("calculator.regression"),
+    }],
+  };
+  const loop = createBootstrapLoop({ store, gate, verifyManifest, maxAttempts: 1, maxDecisions: 2 });
 
   try {
     const result = await loop.run({

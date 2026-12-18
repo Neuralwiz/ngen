@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { lstat, open, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
+import { canonicalJson } from "./store.mjs";
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -256,5 +257,19 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     return commandRegistry.has(commandId);
   }
 
-  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, ensureCapacity, endWork, hasCommand });
+  // Identifies the complete trusted command definition, not merely its display name.
+  // The manifest pinning this digest must live outside the writable Work workspace.
+  function getCommandDigest(commandId) {
+    const definition = commandRegistry.get(commandId);
+    if (!definition) throw new Error("Unknown trusted command: " + commandId);
+    return digest(canonicalJson({
+      executable: definition.executable,
+      args: definition.args,
+      env: definition.env ?? {},
+      timeoutMs: definition.timeoutMs ?? 30_000,
+      maxOutputBytes: definition.maxOutputBytes ?? 64 * 1024,
+    }));
+  }
+
+  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, ensureCapacity, endWork, hasCommand, getCommandDigest });
 }

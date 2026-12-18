@@ -1,4 +1,4 @@
-export async function verifyWork({ gate, store, workId, commandIds, targetDigest = null }) {
+export async function verifyWork({ gate, store, workId, commandIds, targetDigest = null, verifyManifestDigest }) {
   if (!Array.isArray(commandIds) || commandIds.length === 0) {
     return { verdict: "INCONCLUSIVE", reason: "No verification commands were locked at intake", evidenceRefs: [] };
   }
@@ -51,7 +51,8 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
     schemaVersion: 1,
     workId,
     targetDigest,
-    verifierVersion: "operator-allowlist/v1",
+    verifierVersion: "operator-allowlist/v2",
+    verifyManifestDigest,
     verdict,
     observations,
   }, null, 2), { mediaType: "application/vnd.ngen.verify-result+json" });
