@@ -553,11 +553,16 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     });
   }
 
-  if (completions.length !== 1 || selected.at(-1) !== completion) {
+  const completionIndex = selected.indexOf(completion);
+  const postCompletionEvents = selected.slice(completionIndex + 1);
+  const candidateEvents = selected.filter((event) => event.type === "github.candidate_prepared");
+  if (completions.length !== 1 || candidateEvents.length > 1 ||
+      postCompletionEvents.some((event) => event.type !== "github.candidate_prepared") ||
+      candidateEvents.some((event) => selected.indexOf(event) < completionIndex)) {
     return Object.freeze({
       verdict: "FAIL",
       finding: "DIVERGENCE",
-      reason: "The Work has duplicate completion receipts or journal events after its terminal completion.",
+      reason: "The Work has duplicate completion receipts or unauthorized events after completion.",
       projectionDigest: projection.projectionDigest,
     });
   }
@@ -574,6 +579,85 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
 
   const completionIndex = selected.indexOf(completion);
   const prior = selected.slice(0, completionIndex);
+  const acceptance = prior.find((event) => event.type === "work.accepted");
+  const acceptedSource = acceptance?.payload?.sourceProvenance ?? null;
+  const completedSource = completion.payload?.sourceProvenance ?? null;
+  if ((completedSource?.kind === "github" && acceptedSource?.kind !== "github") ||
+      (candidateEvents.length > 0 && acceptedSource?.kind !== "github")) {
+    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "GitHub completion or candidate is not anchored to an accepted pinned source.", projectionDigest: projection.projectionDigest });
+  }
+  if (acceptedSource?.kind === "github") {
+    const sourceMatches = completedSource?.kind === "github" &&
+      acceptedSource.owner === completedSource.owner && acceptedSource.repo === completedSource.repo &&
+      acceptedSource.ref === completedSource.ref && acceptedSource.commitSha === completedSource.commitSha &&
+      acceptedSource.treeSha === completedSource.treeSha && acceptedSource.sourceDigest === completedSource.sourceDigest;
+    if (!sourceMatches ||
+        completion.payload.verificationTargetSha256 !== targetDigest ||
+        typeof completion.payload.verificationTargetPath !== "string" ||
+        !/^[a-f0-9]{64}$/.test(completion.payload.verificationSnapshotSha256 ?? "") ||
+        typeof completion.payload.verificationSnapshotRef !== "string" ||
+        !/^[a-f0-9-]{36}$/.test(completion.payload.verificationAttemptId ?? "") ||
+        !Number.isSafeInteger(completion.payload.verificationExecutionAttempt)) {
+      return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "GitHub Work completion does not bind the pinned source, verifier snapshot and exact target bytes.", projectionDigest: projection.projectionDigest });
+    }
+  }
+  if (candidateEvents.length > 0) {
+    const event = candidateEvents[0];
+    const payload = event.payload ?? {};
+    const artifactRef = payload.artifactRef;
+    if (payload.sourceRef !== acceptedSource.ref ||
+        payload.baseCommitSha !== acceptedSource.commitSha ||
+        payload.treeSha !== acceptedSource.treeSha ||
+        payload.sourceDigest !== acceptedSource.sourceDigest ||
+        !/^[a-f0-9]{64}$/.test(payload.candidateDigest ?? "") ||
+        !Number.isSafeInteger(payload.changeCount) || payload.changeCount < 1 || payload.changeCount > 128 ||
+        !Number.isSafeInteger(payload.changedBytes) || payload.changedBytes < 0 || payload.changedBytes > 384 * 1024 ||
+        artifactRef?.algorithm !== "sha256" || !/^[a-f0-9]{64}$/.test(artifactRef.digest ?? "") ||
+        !Number.isSafeInteger(artifactRef.byteLength) || artifactRef.byteLength < 0 ||
+        payload.verificationTargetPath !== completion.payload.verificationTargetPath ||
+        payload.verificationTargetSha256 !== completion.payload.verificationTargetSha256 ||
+        payload.verificationSnapshotSha256 !== completion.payload.verificationSnapshotSha256) {
+      return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Prepared GitHub candidate does not match the pinned source or verified workspace snapshot.", projectionDigest: projection.projectionDigest });
+    }
+  }
+  const executionProviderId = acceptance?.payload?.executionProvider?.provider?.id ?? null;
+  const verificationProvider = acceptance?.payload?.verificationProvider ?? {};
+  const verificationProviderId = verificationProvider.provider?.id ?? null;
+  const verificationObservations = prior.filter((event) => event.type === "verification.command_observed");
+  if (verificationProvider.mode !== "independent-sandbox-provider" ||
+      !verificationProviderId || verificationProviderId === executionProviderId ||
+      verificationObservations.length === 0) {
+    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Completion lacks a distinct independent sandbox verifier.", projectionDigest: projection.projectionDigest });
+  }
+  const snapshotHashes = new Set();
+  const attemptIds = new Set();
+  for (const event of verificationObservations) {
+    const payload = event.payload ?? {};
+    if (payload.providerIdentity?.id !== verificationProviderId ||
+        payload.executionMode !== "sandbox-provider" ||
+        payload.snapshotReadBackVerified !== true ||
+        typeof payload.workspaceSnapshotRef !== "string" ||
+        !/^[a-f0-9]{64}$/.test(payload.workspaceSnapshotSha256 ?? "") ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.attemptId ?? "") ||
+        !Number.isSafeInteger(payload.executionAttempt) || payload.executionAttempt <= 0 ||
+        !/^[a-f0-9]{64}$/.test(payload.commandDefinitionDigest ?? "") ||
+        !providerReceiptIsValid(event)) {
+      return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Independent verifier observation or container receipt failed reconciliation.", projectionDigest: projection.projectionDigest });
+    }
+    snapshotHashes.add(payload.workspaceSnapshotSha256);
+    attemptIds.add(payload.attemptId);
+  }
+  if (snapshotHashes.size !== 1 || attemptIds.size !== verificationObservations.length) {
+    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Verifier commands did not use one unchanged snapshot or unique attempt identities.", projectionDigest: projection.projectionDigest });
+  }
+  const lastVerification = verificationObservations.at(-1).payload;
+  if (acceptedSource?.kind === "github" &&
+      (completion.payload.verificationSnapshotRef !== lastVerification.workspaceSnapshotRef ||
+       completion.payload.verificationSnapshotSha256 !== lastVerification.workspaceSnapshotSha256 ||
+       completion.payload.verificationAttemptId !== lastVerification.attemptId ||
+       completion.payload.verificationExecutionAttempt !== lastVerification.executionAttempt)) {
+    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Completion receipt does not bind the final independent verifier attempt.", projectionDigest: projection.projectionDigest });
+  }
   const stopLifecycle = analyzeStopLifecycle(prior);
   if (stopLifecycle.stopAnomalies > 0) {
     return Object.freeze({
@@ -712,7 +796,8 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   const targetObservation = targetObservations.length === 1 ? targetObservations[0] : null;
   if (!targetObservation ||
       prior.indexOf(targetObservation) < prior.indexOf(verification) ||
-      targetObservation.payload?.sha256 !== targetDigest) {
+      targetObservation.payload?.sha256 !== targetDigest ||
+      acceptedSource?.kind === "github" && (targetObservation.payload?.path !== completion.payload.verificationTargetPath || completion.payload.verificationTargetSha256 !== targetDigest)) {
     return Object.freeze({
       verdict: "INCONCLUSIVE",
       finding: "UNKNOWN",
