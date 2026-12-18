@@ -33,9 +33,11 @@ function positiveLimit(value, name) {
 
 function normalizeRepoPath(value) {
   if (typeof value !== "string" || value.length === 0 || value.length > 1024 ||
-      value.startsWith("/") || value.includes("\\") || value.includes("\0")) {
+      value.startsWith("/") || /^[a-zA-Z]:/.test(value) ||
+      value.includes("\\") || value.includes("\0")) {
     throw new TypeError("Git tree contains an invalid relative path");
   }
+  if (value.normalize("NFC") !== value) throw new Error("Git tree path is not in canonical Unicode NFC form");
   const parts = value.split("/");
   if (parts.some((part) => !part || part === "." || part === "..")) {
     throw new TypeError("Git tree path traversal is forbidden");
@@ -45,12 +47,13 @@ function normalizeRepoPath(value) {
 
 function isSensitivePath(filePath) {
   const segments = filePath.toLowerCase().split("/");
-  const name = segments.at(-1);
-  if (segments.includes(".git") || segments.includes(".ssh") || segments.includes("private-keys") || segments.includes("secrets")) return true;
-  if (name === ".env" || name === ".env.local" || name === ".env.production" || name === ".env.development") return true;
-  if (name.startsWith(".env.") && ![".env.example", ".env.sample", ".env.template"].includes(name)) return true;
-  if (/^(id_rsa|id_ed25519|credentials\.json|service-account\.json)$/.test(name)) return true;
-  return /\.(pem|key|p12|pfx)$/i.test(name);
+  return segments.some((segment) =>
+    segment === ".git" || segment === ".ssh" || segment === ".aws" || segment === ".azure" ||
+    segment === ".env" || segment.startsWith(".env.") ||
+    segment === "secrets" || segment === "credentials" ||
+    /(^|[-_.])(credential|credentials|secret|token)([-_.]|$)/i.test(segment) ||
+    /\.(pem|key|p12|pfx)$/i.test(segment)
+  );
 }
 
 function isWithinPrefix(filePath, prefix) {
