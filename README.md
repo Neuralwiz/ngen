@@ -35,7 +35,6 @@ The stacked implementation work is being consolidated in [PR #31](https://github
 - `cloudflare/src/execution-container-do.mjs`: separate execution and verification Durable Object container classes.
 - `kernel/phantom.mjs`: deterministic, read-only reconstruction and challenge over the existing journal, including unresolved Red findings and the required regression-resolution lifecycle.
 - `kernel/adversarial-policy.mjs`: deterministic bounded policy plus `enforceAdversarialStopDecision()`, which journals stop intent/outcome and drives the gate pause/stop path.
-- `kernel/adversarial-loop.mjs`: coordinates one finding lifecycle—persist Red evidence, stop Red, expose only the verifier command runner, authenticate adjudication, then either stop for Blue repair or resume Red after a trusted non-finding receipt. It does not create a second scheduler or implement the Red probe engine.
 - `kernel/gate.mjs`: cancels the exact active provider attempt, blocks writes/Red execution during independent verification, and resumes Red only after a trusted callback reloads and authenticates the journaled verifier receipt.
 - `kernel/exploit-receipt.mjs`: content-bound ExploitReceipt claims, artifact read-back verification, persistence into the existing Work journal, trusted adjudication and regression-resolution records.
 
@@ -78,8 +77,12 @@ npm run demo:bootstrap
 
 The synthetic calculator demo is a trusted fixture, not a sandbox validation.
 
-## Cloudflare
+## Cloudflare operator console
 
-The separate Worker shell is `ngen-control-plane` at the intended hostname `ngen.cryptchat.chat`. It is not the Node kernel and does not itself prove remote execution. Wrangler configuration is isolated in `cloudflare/wrangler.jsonc`.
+The NGEN Worker is named `ngen` and serves the chat-first operator console at `https://ngen.cryptchat.chat`. The console includes a responsive conversation-first UI, a live model activity trace, operator-token authentication and a server-side streaming xAI gateway.
 
-Do not deploy or provision resources until the live validation gates and explicit operator approval are complete.
+See [Chat-first Console](docs/CHAT_FIRST_CONSOLE.md) for secure Worker secret setup and the current capability boundary. The xAI key is a Worker secret; it is never included in browser code or Wrangler vars.
+
+**Important:** the chat/model interface is not yet the NGEN execution runtime. The Node kernel, Work scheduler, GitHub adapter, execution Containers, R2 evidence journal and independent verifier still need typed integration through the canonical Work/gate/journal path. A model response is not an execution receipt or a PASS verdict.
+
+Wrangler configuration remains isolated in `cloudflare/wrangler.jsonc`. Do not deploy or provision resources until the live validation gates and explicit operator approval are complete.
