@@ -51,8 +51,13 @@ async function resolveWorkspaceFile(root, relativePath, { mustExist = true } = {
   return { normalized, candidate };
 }
 
-export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {} }) {
+export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false }) {
   if (!Array.isArray(allowedPaths) || allowedPaths.length === 0) throw new TypeError("Trusted root path grants are required");
+  if (typeof requireFencing !== "boolean") throw new TypeError("requireFencing must be boolean");
+  if (fencingAdapter !== null && (!fencingAdapter || typeof fencingAdapter.acquire !== "function" || typeof fencingAdapter.commitPatchCas !== "function")) {
+    throw new TypeError("Fencing adapter must implement acquire and atomic commitPatchCas");
+  }
+  if (requireFencing && !fencingAdapter) throw new Error("Fencing is required but no atomic host fencing adapter is configured");
   const rootInput = path.resolve(workspaceRoot);
   const rootAllowedPaths = allowedPaths.map(normalizeRelativePath);
   const protectedPathScopes = protectedPaths.map(normalizeRelativePath);
@@ -108,7 +113,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       maxOperations: Math.min(requestedOperations, maximumOperations),
       operations: 0,
     };
-    return Object.freeze({ workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds] });
+    return Object.freeze({ workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds], fencing: fencingLease ? { mode: "host-atomic", token: fencingLease.token } : { mode: "unfenced-process-local" } });
   }
 
   function requireActive() {
