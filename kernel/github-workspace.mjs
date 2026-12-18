@@ -45,7 +45,7 @@ function normalizeRepoPath(value) {
 function isSensitivePath(filePath) {
   const segments = filePath.toLowerCase().split("/");
   const name = segments.at(-1);
-  if (segments.includes(".ssh") || segments.includes("private-keys") || segments.includes("secrets")) return true;
+  if (segments.includes(".git") || segments.includes(".ssh") || segments.includes("private-keys") || segments.includes("secrets")) return true;
   if (name === ".env" || name === ".env.local" || name === ".env.production" || name === ".env.development") return true;
   if (name.startsWith(".env.") && ![".env.example", ".env.sample", ".env.template"].includes(name)) return true;
   if (/^(id_rsa|id_ed25519|credentials\.json|service-account\.json)$/.test(name)) return true;
@@ -220,13 +220,14 @@ export function createGitHubWorkspaceAdapter({
         }
         return Object.freeze({ ...entry, sha256: sha256(bytes) });
       });
-      const sourceManifest = {
+      const manifestFiles = Object.freeze(files.map(({ path: filePath, gitBlobSha: blobSha, sha256: fileSha, byteLength, mode }) =>
+        Object.freeze({ path: filePath, gitBlobSha: blobSha, sha256: fileSha, byteLength, mode })
+      ));
+      const sourceManifest = Object.freeze({
         schemaVersion: "ngen.github-source.v1",
         owner, repo, ref, commitSha: commit.sha, treeSha,
-        files: files.map(({ path: filePath, gitBlobSha: blobSha, sha256: fileSha, byteLength, mode }) => ({
-          path: filePath, gitBlobSha: blobSha, sha256: fileSha, byteLength, mode,
-        })),
-      };
+        files: manifestFiles,
+      });
       const workspace = Object.freeze({
         ...sourceManifest,
         workspaceRoot,
@@ -302,16 +303,17 @@ export function createGitHubWorkspaceAdapter({
       }
     }
     changes.sort((a, b) => a.path.localeCompare(b.path));
-    const unsignedBundle = {
+    const immutableChanges = Object.freeze(changes.map((change) => Object.freeze(change)));
+    const unsignedBundle = Object.freeze({
       schemaVersion: "ngen.github-candidate.v1",
-      source: {
+      source: Object.freeze({
         owner: workspace.owner, repo: workspace.repo, baseCommitSha: workspace.commitSha,
         treeSha: workspace.treeSha, sourceDigest: workspace.sourceDigest,
-      },
-      changeCount: changes.length,
+      }),
+      changeCount: immutableChanges.length,
       changedBytes: candidateBytes,
-      changes,
-    };
+      changes: immutableChanges,
+    });
     return Object.freeze({
       ...unsignedBundle,
       candidateDigest: sha256(Buffer.from(canonicalJson(unsignedBundle))),
