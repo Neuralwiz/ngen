@@ -80,13 +80,14 @@ test("PHANTOM marks legacy completion without operation identity as UNKNOWN", as
   assert.equal(result.finding, "UNKNOWN");
 });
 
-test("PHANTOM marks absent current-state observation UNKNOWN, never PASS", async (t) => {
+test("PHANTOM distinguishes completion-time observation from a fresh current-state observation", async (t) => {
   const store = await makeStore(t);
   const digest = "b".repeat(64);
   await appendVerifiedCompletion(store, "work-a", digest);
   const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a" });
   assert.equal(result.verdict, "INCONCLUSIVE");
-  assert.equal(result.finding, "UNKNOWN");
+  assert.equal(result.finding, "CONSISTENT_AT_COMPLETION");
+  assert.equal(result.observedAtCompletionDigest, digest);
 });
 
 test("PHANTOM detects current-state drift against a historical verified digest", async (t) => {
