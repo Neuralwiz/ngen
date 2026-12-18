@@ -917,6 +917,10 @@ test("gate pauses Red and mutations for verification, then resumes only after au
         return { snapshotRef: "snapshot:" + snapshot.snapshotSha256, snapshotSha256: snapshot.snapshotSha256, readBackVerified: true };
       },
     },
+    verifyAdversarialDecision: async (decision) => ({
+      status: "passed",
+      receiptDigest: decision.adjudicationReceiptDigest,
+    }),
     limits: { maxOperations: 8, maxDurationMs: 30_000 },
   });
   await gate.beginWork({
@@ -960,7 +964,7 @@ test("gate pauses Red and mutations for verification, then resumes only after au
   }, {
     verifyAdjudicationReceipt: async () => ({ status: "passed", receiptDigest: "d".repeat(64) }),
   });
-  assert.equal(gate.resumeAfterAdversarialAdjudication({ decision }), true);
+  assert.equal(await gate.resumeAfterAdversarialAdjudication({ decision }), true);
   assert.equal((await gate.read("src/value.mjs")).bytes.toString("utf8"), "export const value = 1;\n");
   const nextRed = await gate.runAllowlisted("exec.test");
   assert.equal(nextRed.exitCode, 0);
