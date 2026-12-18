@@ -68,13 +68,34 @@ export function reconstructWorkTimeline({ events, workId }) {
   if (typeof workId !== "string" || !workId) throw new TypeError("workId is required");
   assertJournal(events);
   const selected = events.filter((event) => event.workId === workId);
-  const timeline = selected.map(safeEvent);
+  const timeline = Object.freeze(selected.map(safeEvent));
   const latestTransition = [...selected].reverse().find((event) => event.type === "work.transition");
   const completed = [...selected].reverse().find((event) => event.type === "work.completed");
   const verification = [...selected].reverse().find((event) => event.type === "verification.completed");
-  const started = selected.filter((event) => event.type === "operation.started").length;
-  const settled = selected.filter((event) => event.type === "operation.settled").length;
-  const unresolvedOperations = Math.max(0, started - settled);
+  const operationStarts = selected.filter((event) => event.type === "operation.started");
+  const operationSettlements = selected.filter((event) => event.type === "operation.settled");
+  const startsByKey = new Map();
+  const settlementsByKey = new Map();
+  for (const event of operationStarts) {
+    const key = event.payload?.idempotencyKey;
+    if (typeof key !== "string" || !key) continue;
+    startsByKey.set(key, (startsByKey.get(key) ?? 0) + 1);
+  }
+  for (const event of operationSettlements) {
+    const key = event.payload?.idempotencyKey;
+    if (typeof key !== "string" || !key) continue;
+    settlementsByKey.set(key, (settlementsByKey.get(key) ?? 0) + 1);
+  }
+  const unresolvedOperations = operationStarts.filter((event) => {
+    const key = event.payload?.idempotencyKey;
+    return typeof key !== "string" || !key ||
+      startsByKey.get(key) !== 1 || settlementsByKey.get(key) !== 1;
+  }).length;
+  const operationAnomalies = operationSettlements.filter((event) => {
+    const key = event.payload?.idempotencyKey;
+    return typeof key !== "string" || !key ||
+      startsByKey.get(key) !== 1 || settlementsByKey.get(key) !== 1;
+  }).length;
   const summary = Object.freeze({
     workId,
     eventCount: selected.length,
@@ -84,6 +105,7 @@ export function reconstructWorkTimeline({ events, workId }) {
     completionClaimed: Boolean(completed),
     verificationVerdict: VERDICTS.has(verification?.payload?.verdict) ? verification.payload.verdict : null,
     unresolvedOperations,
+    operationAnomalies,
     coverage: selected.length === 0 ? "NO_EVENTS" : "INSTRUMENTED_JOURNAL_ONLY",
   });
   const projection = {
