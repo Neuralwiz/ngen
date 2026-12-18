@@ -78,11 +78,35 @@ async function authorized(request, env) {
   return difference === 0;
 }
 
-async function readJson(request, maxBytes) {
+async function readBoundedBytes(request, maxBytes) {
   const declared = Number(request.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) throw new Error("request_too_large");
-  const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.byteLength > maxBytes) throw new Error("request_too_large");
+  if (!request.body) return new Uint8Array();
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error("request_too_large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return bytes;
+}
+
+async function readJson(request, maxBytes) {
+  const bytes = await readBoundedBytes(request, maxBytes);
   try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
   catch { throw new Error("invalid_json"); }
 }
@@ -98,9 +122,11 @@ function reservationKey(ref) { return `reservations/v1/${ref}.json`; }
 function refKey(ref) { return `refs/v1/${ref}.json`; }
 function blobKey(digest) { return `blobs/sha256/${digest}`; }
 
-async function loadReservation(bucket, ref) {
+async function loadReservation(bucket, ref, request) {
   const reservation = await objectJson(bucket, reservationKey(ref));
-  if (!reservation || reservation.snapshotRef !== ref) return null;
+  if (!reservation || reservation.snapshotRef !== ref ||
+      request.headers.get("x-ngen-work-id") !== reservation.workId ||
+      request.headers.get("x-ngen-attempt-id") !== reservation.attemptId) return null;
   if (!Number.isSafeInteger(reservation.deadlineAt) || Date.now() > reservation.deadlineAt) return null;
   return reservation;
 }
@@ -174,12 +200,12 @@ export async function handleSnapshotStoreRequest(request, env) {
 
     if (blobMatch && request.method === "PUT") {
       const [, ref, digest] = blobMatch;
-      const reservation = await loadReservation(bucket, ref);
+      const reservation = await loadReservation(bucket, ref, request);
       if (!reservation || !reservation.blobDigests.includes(digest)) return json({ error: "unknown_snapshot_blob" }, 404);
       const expectedEntry = reservation.manifest.entries.find((entry) => entry.sha256 === digest);
       const declaredLength = Number(request.headers.get("x-ngen-byte-length"));
       if (!expectedEntry || declaredLength !== expectedEntry.byteLength) return json({ error: "blob_length_mismatch" }, 400);
-      const bytes = new Uint8Array(await request.arrayBuffer());
+      const bytes = await readBoundedBytes(request, MAX_FILE_BYTES);
       if (bytes.byteLength !== expectedEntry.byteLength || await sha256(bytes) !== digest) {
         return json({ error: "blob_digest_mismatch" }, 422);
       }
