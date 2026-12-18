@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "ngen-control-plane",
+  "name": "ngen",
   "main": "cloudflare/src/index.mjs",
   "compatibility_date": "2026-12-18",
   "workers_dev": false,
