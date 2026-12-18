@@ -267,3 +267,44 @@ test("refuses to record a candidate when Work is unverified or candidate content
   await assert.rejects(() => adapter.recordCandidateBundle({ store, workId, candidate: tampered, workspace }), /content digest mismatch/i);
   await adapter.disposeWorkspace(workspace);
 });
+
+
+test("refuses a candidate workspace changed after the exact verifier snapshot", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-github-post-verification-change-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fake = fixture();
+  const adapter = createGitHubWorkspaceAdapter({ token: TOKEN, fetchImpl: fake.fetchImpl });
+  const workspace = await adapter.loadRepository({ owner: "acme", repo: "demo", ref: "main", workspaceParent: root });
+  const targetBytes = Buffer.from("export const value = 2;\n");
+  await writeFile(path.join(workspace.workspaceRoot, "src/value.mjs"), targetBytes);
+  const verifiedSnapshot = await createWorkspaceSnapshot({
+    workspaceRoot: workspace.workspaceRoot,
+    allowedPaths: ["src"], protectedPaths: ["test"], readOnlyPaths: ["test"],
+  });
+  const store = createEventStore(path.join(root, "journal"));
+  const workId = "work-post-verification-change";
+  await store.appendEvent({
+    workId, type: "work.accepted",
+    payload: {
+      allowedPaths: ["src"], snapshotReadOnlyPaths: ["test"],
+      protectedPaths: ["test"], snapshotLimits: {},
+      sourceProvenance: workspace.sourceProvenance,
+    },
+  });
+  await store.appendEvent({
+    workId, type: "work.completed",
+    payload: {
+      status: "verified", targetDigest: sha256(targetBytes),
+      verificationTargetPath: "src/value.mjs", verificationTargetSha256: sha256(targetBytes),
+      verificationSnapshotSha256: verifiedSnapshot.snapshotSha256,
+      sourceProvenance: workspace.sourceProvenance,
+    },
+  });
+  await writeFile(path.join(workspace.workspaceRoot, "src/old.mjs"), "changed after verification\n");
+  const candidate = await adapter.createCandidateBundle({ workspace });
+  await assert.rejects(
+    () => adapter.recordCandidateBundle({ store, workId, candidate, workspace }),
+    /no longer matches the exact snapshot/i,
+  );
+  await adapter.disposeWorkspace(workspace);
+});
