@@ -26,6 +26,8 @@ test("PHANTOM reconstructs a deterministic timeline from the canonical journal",
   assert.equal(first.summary.eventCount, 2);
   assert.equal(first.summary.latestState, "OBSERVE");
   assert.equal(first.summary.coverage, "INSTRUMENTED_JOURNAL_ONLY");
+  assert.equal("goal" in first.timeline[0].payload, false);
+  assert.ok(first.timeline[0].payloadDigest);
 });
 
 test("PHANTOM detects tampering in the source journal before projecting", async (t) => {
