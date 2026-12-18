@@ -1,0 +1,70 @@
+import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
+
+const isDigest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const encoder = new TextEncoder();
+
+async function readJsonBounded(response, maxBytes = 128 * 1024) {
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength > maxBytes) throw new Error("NGEN execution host response exceeded its limit");
+  try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+  catch { throw new Error("NGEN execution host returned malformed JSON"); }
+}
+
+/**
+ * Create the Node-side provider adapter after reading the deployed, digest-pinned
+ * image identity from the Worker. Requests are never automatically retried.
+ */
+export async function createCloudflareExecutionProvider({
+  endpoint,
+  token,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 150_000,
+} = {}) {
+  const base = new URL(endpoint);
+  if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash ||
+      base.pathname !== "/" || typeof token !== "string" || token.length < 32 ||
+      typeof fetchImpl !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 10_000) {
+    throw new TypeError("Cloudflare execution provider requires an HTTPS origin, high-entropy token and bounded fetch settings");
+  }
+  const headers = { authorization: `Bearer ${token}` };
+  const runtimeResponse = await fetchImpl(new URL("/internal/v1/executions/runtime", base), {
+    method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(15_000),
+  });
+  if (!runtimeResponse.ok) throw new Error(`Cloudflare execution runtime discovery failed (HTTP ${runtimeResponse.status})`);
+  const runtime = await readJsonBounded(runtimeResponse, 16 * 1024);
+  if (runtime.providerId !== "cloudflare.do-container" || runtime.version !== "1.0.0" ||
+      !isDigest(runtime.imageDigest) ||
+      typeof runtime.imageRef !== "string" || !runtime.imageRef.endsWith(`@sha256:${runtime.imageDigest}`)) {
+    throw new Error("Cloudflare execution host did not report a digest-pinned supported runtime");
+  }
+  const identity = Object.freeze({
+    id: runtime.providerId,
+    version: runtime.version,
+    runtimeDigest: runtime.imageDigest,
+  });
+  const capabilities = Object.freeze(Object.fromEntries(REQUIRED_SANDBOX_CAPABILITIES.map((name) => [name, true])));
+
+  return Object.freeze({
+    identity,
+    capabilities,
+    async execute(input) {
+      const response = await fetchImpl(new URL("/internal/v1/executions", base), {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(input),
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const result = await readJsonBounded(response);
+      if (!response.ok) {
+        throw new Error(`Cloudflare execution returned HTTP ${response.status}: ${result?.error ?? "unknown_error"}`);
+      }
+      if (result.workId !== input.workId || result.attemptId !== input.attemptId ||
+          result.receipt?.imageDigest !== identity.runtimeDigest ||
+          result.receipt?.imageRef !== runtime.imageRef) {
+        throw new Error("Cloudflare execution response does not match the discovered runtime and requested attempt");
+      }
+      return result;
+    },
+  });
+}

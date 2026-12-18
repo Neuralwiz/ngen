@@ -72,6 +72,16 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
+    if (url.pathname === "/internal/v1/executions/runtime" && request.method === "GET") {
+      if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
+      if (!env.NGEN_EXECUTION) return json({ error: "execution_provider_not_configured" }, 503);
+      const id = env.NGEN_EXECUTION.idFromName("ngen-runtime-metadata");
+      return env.NGEN_EXECUTION.get(id).fetch(new Request("https://ngen.internal/runtime", {
+        method: "GET",
+        headers: request.headers,
+      }));
+    }
+
     if (url.pathname === "/internal/v1/executions" && request.method === "POST") {
       if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
       if (!env.NGEN_EXECUTION) return json({ error: "execution_provider_not_configured" }, 503);

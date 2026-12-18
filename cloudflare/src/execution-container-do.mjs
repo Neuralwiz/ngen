@@ -17,8 +17,15 @@ const REQUEST_KEYS = [
 
 export class NgenExecutionContainer extends DurableObject {
   async fetch(request) {
-    if (request.method !== "POST" || new URL(request.url).pathname !== "/run") return json({ error: "not_found" }, 404);
+    const pathname = new URL(request.url).pathname;
     if (!await isAuthorizedSnapshotRequest(request, this.env)) return json({ error: "unauthorized" }, 401);
+    if (request.method === "GET" && pathname === "/runtime") {
+      const imageRef = this.ctx.container?.images?.execution;
+      const imageDigest = typeof imageRef === "string" ? imageRef.match(/@sha256:([a-f0-9]{64})$/)?.[1] : null;
+      if (!imageDigest) return json({ error: "digest_pinned_image_not_configured" }, 503);
+      return json({ providerId: "cloudflare.do-container", version: "1.0.0", imageRef, imageDigest });
+    }
+    if (request.method !== "POST" || pathname !== "/run") return json({ error: "not_found" }, 404);
     const declared = Number(request.headers.get("content-length"));
     if (Number.isFinite(declared) && declared > 32_768) return json({ error: "request_too_large" }, 413);
     let payload;
