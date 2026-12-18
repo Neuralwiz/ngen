@@ -27,6 +27,19 @@ function assertWork(work) {
       !work.verificationCommandIds.every((id) => typeof id === "string") || new Set(work.verificationCommandIds).size !== work.verificationCommandIds.length) {
     throw new TypeError("Verification commands must be locked before DECIDE");
   }
+  if (work.sourceProvenance !== undefined && work.sourceProvenance !== null) {
+    const source = work.sourceProvenance;
+    assertOnlyKeys(source, ["kind", "owner", "repo", "ref", "commitSha", "treeSha", "sourceDigest"], "Work.sourceProvenance");
+    if (source.kind !== "github" ||
+        typeof source.owner !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.owner) ||
+        typeof source.repo !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.repo) ||
+        typeof source.ref !== "string" || !source.ref || source.ref.length > 256 ||
+        !/^[a-f0-9]{40}$/.test(source.commitSha ?? "") ||
+        !/^[a-f0-9]{40}$/.test(source.treeSha ?? "") ||
+        !/^[a-f0-9]{64}$/.test(source.sourceDigest ?? "")) {
+      throw new TypeError("GitHub source provenance must bind owner, repository, ref, commit, tree and source digest");
+    }
+  }
   if (work.executionCommandIds !== undefined &&
       (!Array.isArray(work.executionCommandIds) || work.executionCommandIds.length > 16 ||
        !work.executionCommandIds.every((id) => typeof id === "string") || new Set(work.executionCommandIds).size !== work.executionCommandIds.length)) {
@@ -108,6 +121,9 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             executionCommandIds,
             verificationCommandIds,
             snapshotReadOnlyPaths: grant.snapshotReadOnlyPaths ?? [],
+            protectedPaths: grant.protectedPaths ?? [],
+            snapshotLimits: grant.snapshotLimits ?? {},
+            sourceProvenance: work.sourceProvenance ?? null,
             budget: work.budget ?? {},
             verificationLockedAtIntake: true,
             executionProvenance: executionProvenance.manifest,
@@ -152,6 +168,11 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           observedFiles: observed,
           allowedExecutionCommandIds: executionCommandIds,
           allowedVerificationCommandIds: verificationCommandIds,
+          allowedPaths: grant.allowedPaths,
+          snapshotReadOnlyPaths: grant.snapshotReadOnlyPaths ?? [],
+          protectedPaths: grant.protectedPaths ?? [],
+          snapshotLimits: grant.snapshotLimits ?? {},
+          sourceProvenance: work.sourceProvenance ?? null,
           previousVerdict: lastResult?.verdict ?? null,
           lastExecutionResult,
         };
