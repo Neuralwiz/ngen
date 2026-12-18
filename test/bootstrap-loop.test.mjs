@@ -534,7 +534,7 @@ test("verification is INCONCLUSIVE when a command exits by signal", async () => 
     store: {
       async putArtifact(value, metadata) {
         const bytes = Buffer.from(value);
-        return { algorithm: "sha256", digest: createHash("sha256").update(bytes).digest("hex").toString?.() ?? createHash("sha256").update(bytes).digest("hex"), byteLength: bytes.length, mediaType: metadata.mediaType };
+        return { algorithm: "sha256", digest: createHash("sha256").update(bytes).digest("hex"), byteLength: bytes.length, mediaType: metadata.mediaType };
       },
     },
   });
