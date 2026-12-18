@@ -178,6 +178,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       };
       return Object.freeze({
         workId, workspaceRoot: root, allowedPaths: [...scopes], commandIds: allCommandIds,
+        snapshotReadOnlyPaths: [...snapshotReadOnlyPathScopes],
         executionCommandIds: [...executionIds], verificationCommandIds: [...verificationIds],
         execution: executionProvider ? { mode: "sandbox-provider", provider: sandboxProviderSummary(executionProvider) } : trustedHostExecution ? { mode: "explicit-trusted-host", reason: trustedHostExecution.reason } : { mode: "deny-unconfigured" },
         verification: verificationProvider ? { mode: "independent-sandbox-provider", provider: sandboxProviderSummary(verificationProvider) } : trustedHostExecution ? { mode: "trusted-fixture-only" } : { mode: "deny-unconfigured" },

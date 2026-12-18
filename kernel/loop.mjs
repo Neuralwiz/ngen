@@ -211,9 +211,43 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             type: "operation.started",
             payload: { idempotencyKey, capability: operation.capability, commandId: operation.commandId },
           });
+          let result;
           try {
-            const result = await gate.runAllowlisted(operation.commandId);
-            const evidence = await store.putArtifact(JSON.stringify({
+            result = await gate.runAllowlisted(operation.commandId);
+          } catch (error) {
+            const reason = String(error?.message ?? "execution_outcome_unknown").slice(0, 1_000);
+            await store.appendEvent({
+              workId: work.id,
+              type: "operation.settled",
+              payload: { idempotencyKey, capability: operation.capability, commandId: operation.commandId, outcome: "inconclusive", error: reason },
+            });
+            lastExecutionResult = { commandId: operation.commandId, outcome: "inconclusive", error: reason };
+            attempts += 1;
+            continue;
+          }
+          const outcome = result.timedOut || result.spawnError || result.exitCode === null || result.outputTruncated
+            ? "inconclusive"
+            : result.exitCode === 0 ? "completed" : "completed_nonzero";
+          // Persist the provider receipt in the hash-chained journal before the
+          // optional, larger output artifact. Artifact storage failure must not
+          // erase proof that the external execution already occurred.
+          await store.appendEvent({
+            workId: work.id,
+            type: "operation.settled",
+            payload: {
+              idempotencyKey, capability: operation.capability, commandId: operation.commandId,
+              outcome, exitCode: result.exitCode, timedOut: result.timedOut,
+              spawnError: result.spawnError, outputTruncated: result.outputTruncated,
+              providerIdentity: result.providerIdentity ?? null,
+              providerReceipt: result.providerReceipt ?? null,
+              workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
+              workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+            },
+          });
+          let evidenceRef = null;
+          let evidenceError = null;
+          try {
+            evidenceRef = await store.putArtifact(JSON.stringify({
               schemaVersion: 1,
               workId: work.id,
               commandId: result.commandId,
@@ -230,42 +264,33 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
               stdout: result.stdout,
               stderr: result.stderr,
             }, null, 2), { mediaType: "application/vnd.ngen.execution-result+json" });
-            const outcome = result.timedOut || result.spawnError || result.exitCode === null || result.outputTruncated
-              ? "inconclusive"
-              : result.exitCode === 0 ? "completed" : "completed_nonzero";
             await store.appendEvent({
               workId: work.id,
-              type: "operation.settled",
-              payload: {
-                idempotencyKey, capability: operation.capability, commandId: operation.commandId,
-                outcome, exitCode: result.exitCode, timedOut: result.timedOut,
-                spawnError: result.spawnError, outputTruncated: result.outputTruncated,
-                evidenceRef: evidence, providerIdentity: result.providerIdentity ?? null,
-                providerReceipt: result.providerReceipt ?? null,
-                workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
-              },
+              type: "operation.evidence_stored",
+              payload: { idempotencyKey, commandId: operation.commandId, evidenceRef },
             });
-            lastExecutionResult = {
-              commandId: operation.commandId, outcome, exitCode: result.exitCode,
-              timedOut: result.timedOut, spawnError: result.spawnError,
-              outputTruncated: result.outputTruncated,
-              stdoutPreview: String(result.stdout ?? "").slice(0, 8_000),
-              stderrPreview: String(result.stderr ?? "").slice(0, 4_000),
-              evidenceRef: evidence,
-              workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
-            };
           } catch (error) {
-            const reason = String(error?.message ?? "execution_outcome_unknown").slice(0, 1_000);
+            evidenceError = String(error?.message ?? "execution_evidence_storage_failed").slice(0, 1_000);
             await store.appendEvent({
               workId: work.id,
-              type: "operation.settled",
-              payload: { idempotencyKey, capability: operation.capability, commandId: operation.commandId, outcome: "inconclusive", error: reason },
+              type: "operation.evidence_failed",
+              payload: { idempotencyKey, commandId: operation.commandId, error: evidenceError },
             });
-            lastExecutionResult = { commandId: operation.commandId, outcome: "inconclusive", error: reason };
           }
+          lastExecutionResult = {
+            commandId: operation.commandId, outcome, exitCode: result.exitCode,
+            timedOut: result.timedOut, spawnError: result.spawnError,
+            outputTruncated: result.outputTruncated,
+            stdoutPreview: String(result.stdout ?? "").slice(0, 8_000),
+            stderrPreview: String(result.stderr ?? "").slice(0, 4_000),
+            ...(evidenceRef ? { evidenceRef } : {}),
+            ...(evidenceError ? { evidenceError } : {}),
+            workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+          };
           attempts += 1;
           continue;
         }
+        assertOnlyKeys(operation, ["capability", "path", "expectedSha256", "content"], "fs.patch_cas operation");
         if (!operation || operation.capability !== "fs.patch_cas" ||
             typeof operation.path !== "string" || typeof operation.content !== "string" ||
             !/^[a-f0-9]{64}$/.test(operation.expectedSha256 ?? "")) {

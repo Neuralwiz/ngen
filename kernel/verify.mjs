@@ -17,6 +17,26 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       break;
     }
 
+    if (typeof store.appendEvent === "function") {
+      await store.appendEvent({
+        workId,
+        type: "verification.command_observed",
+        payload: {
+          commandId,
+          exitCode: result.exitCode,
+          signal: result.signal ?? null,
+          timedOut: result.timedOut,
+          spawnError: result.spawnError ?? null,
+          outputTruncated: result.outputTruncated,
+          executionMode: result.executionMode ?? "unknown",
+          providerIdentity: result.providerIdentity ?? null,
+          providerReceipt: result.providerReceipt ?? null,
+          workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
+          workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
+        },
+      });
+    }
+
     const output = [
       `command: ${commandId}`,
       `exitCode: ${result.exitCode}`,
@@ -41,6 +61,8 @@ export async function verifyWork({ gate, store, workId, commandIds, targetDigest
       executionMode: result.executionMode ?? "unknown",
       providerIdentity: result.providerIdentity ?? null,
       providerReceipt: result.providerReceipt ?? null,
+      workspaceSnapshotRef: result.workspaceSnapshotRef ?? null,
+      workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
       trustedHostReason: result.trustedHostReason ?? null,
       evidenceRef: evidence,
     });
