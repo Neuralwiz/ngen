@@ -358,3 +358,27 @@ test("reconciliation fails closed when the workspace diverges from a settled ope
   assert.match(result.reason, /differs from the last durable operation outcome/i);
   assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "external edit\\n");
 });
+
+
+test("reconciliation rejects settlements that precede their operation intent", async (t) => {
+  const env = await fixture(t);
+  await env.store.appendEvent({
+    workId: "reconcile-order-1",
+    type: "operation.settled",
+    payload: { idempotencyKey: "out-of-order-key", outcome: "conflict", currentSha256: "a".repeat(64) },
+  });
+  await env.store.appendEvent({
+    workId: "reconcile-order-1",
+    type: "operation.started",
+    payload: {
+      idempotencyKey: "out-of-order-key",
+      capability: "fs.patch_cas",
+      path: "src/value.mjs",
+      expectedSha256: "b".repeat(64),
+      proposedSha256: "c".repeat(64),
+    },
+  });
+  const result = await env.loop.reconcile({ ...work("reconcile-order-1"), allowedPaths: ["src"] });
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.match(result.reason, /appears before its durable intent/i);
+});
