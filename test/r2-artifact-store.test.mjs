@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createR2ArtifactStore } from "../cloudflare/r2-artifact-store-client.mjs";
-import { createEventArtifactStore, createEventStore } from "../kernel/store.mjs";
+import { createEventArtifactStore, createEventStore, sha256 } from "../kernel/store.mjs";
 import { verifyWorkspaceSnapshot } from "../kernel/workspace-snapshot.mjs";
 import { createExploitReceipt, recordExploitReceipt } from "../kernel/exploit-receipt.mjs";
 
@@ -84,7 +84,7 @@ test("R2 Artifact Store uploads, commits, reads back and reconstructs exact arti
   const reference = await store.putArtifact(bytes, { mediaType: "application/vnd.ngen.attack-sequence+json" });
   const readBack = await store.getArtifact(reference);
   assert.equal(readBack.toString("utf8"), bytes.toString("utf8"));
-  assert.equal(reference.digest, "a".repeat(64) === reference.digest ? "a".repeat(64) : reference.digest);
+  assert.equal(reference.digest, sha256(bytes));
   assert.equal(protocol.objects.size, 1);
 });
 
