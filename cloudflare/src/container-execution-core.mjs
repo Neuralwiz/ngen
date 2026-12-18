@@ -103,7 +103,7 @@ export async function validateContainerExecutionRequest(request, commandRegistry
   return definition;
 }
 
-export async function executeInFreshContainer({ container, image, request, snapshot, commandRegistry }) {
+export async function executeInFreshContainer({ container, image, request, snapshot, commandRegistry, assertCanContinue = async () => {} }) {
   if (!container || typeof container.start !== "function" || typeof container.exec !== "function" ||
       typeof container.destroy !== "function" || typeof container.inspect !== "function") {
     throw new TypeError("Cloudflare Container API binding is required");
@@ -126,6 +126,7 @@ export async function executeInFreshContainer({ container, image, request, snaps
   let destroyed = false;
   let result;
   try {
+    await assertCanContinue();
     container.start({
       image,
       instance: "basic",
@@ -136,12 +137,14 @@ export async function executeInFreshContainer({ container, image, request, snaps
         attempt: request.attemptId.slice(0, 64),
       },
     });
+    await assertCanContinue();
     const ready = await container.exec(["node", "--version"]);
     const readyOutput = await ready.output();
     if (readyOutput.exitCode !== 0) throw new Error("Container readiness probe failed");
     const inspected = await container.inspect();
     if (!inspected || inspected.image !== image) throw new Error("Running Container image does not match the digest-pinned execution image");
 
+    await assertCanContinue();
     const extraction = await container.exec(["node", "-e", EXTRACTOR_SOURCE], {
       cwd: "/workspace",
       stdin: "pipe",
@@ -150,6 +153,7 @@ export async function executeInFreshContainer({ container, image, request, snaps
     const extracted = await extraction.output();
     if (extracted.exitCode !== 0) throw new Error("Container rejected the verified snapshot archive");
 
+    await assertCanContinue();
     const remainingMs = request.deadlineAt - Date.now();
     if (remainingMs <= 0) {
       result = { exitCode: null, signal: null, timedOut: true, spawnError: null, stdout: "", stderr: "", outputTruncated: false };
