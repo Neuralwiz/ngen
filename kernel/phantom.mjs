@@ -78,32 +78,6 @@ function analyzeStopLifecycle(events) {
   const resumes = events.filter((event) => event.type === "adversarial.resume_authorized");
   const adjudications = events.filter((event) => event.type === "red.finding_adjudicated");
   const byDecision = new Map();
-  for (const candidate of unknownOutcomeCandidates) {
-    const claimId = candidate.request.payload?.claimId;
-    if (candidate.request.payload?.action === "pause_for_independent_verification" && validId(claimId)) {
-      const requestIndex = events.indexOf(candidate.request);
-      const resumed = resumes.some((event) => {
-        if (event.payload?.claimId !== claimId || events.indexOf(event) <= requestIndex) return false;
-        return adjudications.some((adjudication) =>
-          adjudication.payload?.claimId === claimId &&
-          adjudication.payload?.verifierReceiptDigest === event.payload?.adjudicationReceiptDigest &&
-          ["not_reproduced", "false_positive"].includes(adjudication.payload?.status) &&
-          events.indexOf(adjudication) < events.indexOf(event)
-        );
-      });
-      const terminalStop = requests.find((event) =>
-        event.payload?.claimId === claimId && events.indexOf(event) > requestIndex &&
-        typeof event.payload?.action === "string" && event.payload.action.startsWith("stop_experiment_")
-      );
-      const resolvedAfterStop = terminalStop && events.some((event) =>
-        event.type === "red.finding_resolved" && event.payload?.claimId === claimId &&
-        events.indexOf(event) > events.indexOf(terminalStop)
-      );
-      if (resumed || resolvedAfterStop) continue;
-    }
-    unknownOutcomes += 1;
-  }
-
   for (const event of enforcements) {
     const digest = event.payload?.decisionDigest;
     if (typeof digest === "string") byDecision.set(digest, [...(byDecision.get(digest) ?? []), event]);
@@ -189,6 +163,32 @@ function analyzeStopLifecycle(events) {
         unresolvedPauses += 1;
       }
     }
+  }
+
+  for (const candidate of unknownOutcomeCandidates) {
+    const claimId = candidate.request.payload?.claimId;
+    if (candidate.request.payload?.action === "pause_for_independent_verification" && validId(claimId)) {
+      const requestIndex = events.indexOf(candidate.request);
+      const resumed = resumes.some((event) => {
+        if (event.payload?.claimId !== claimId || events.indexOf(event) <= requestIndex) return false;
+        return adjudications.some((adjudication) =>
+          adjudication.payload?.claimId === claimId &&
+          adjudication.payload?.verifierReceiptDigest === event.payload?.adjudicationReceiptDigest &&
+          ["not_reproduced", "false_positive"].includes(adjudication.payload?.status) &&
+          events.indexOf(adjudication) < events.indexOf(event)
+        );
+      });
+      const terminalStop = requests.find((event) =>
+        event.payload?.claimId === claimId && events.indexOf(event) > requestIndex &&
+        typeof event.payload?.action === "string" && event.payload.action.startsWith("stop_experiment_")
+      );
+      const resolvedAfterStop = terminalStop && events.some((event) =>
+        event.type === "red.finding_resolved" && event.payload?.claimId === claimId &&
+        events.indexOf(event) > events.indexOf(terminalStop)
+      );
+      if (resumed || resolvedAfterStop) continue;
+    }
+    unknownOutcomes += 1;
   }
 
   for (const event of enforcements) {
