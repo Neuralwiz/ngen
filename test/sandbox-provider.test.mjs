@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createExecutionGate } from "../kernel/gate.mjs";
+import { canonicalJson } from "../kernel/store.mjs";
 import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
 
 const runtimeDigest = "a".repeat(64);
@@ -274,7 +275,7 @@ test("Cloudflare container provider receipt must bind Work, snapshot, command, o
     stdoutSha256: createHash("sha256").update(stdout).digest("hex"),
     stderrSha256: createHash("sha256").update(stderr).digest("hex"),
   };
-  receipt.receiptSha256 = createHash("sha256").update(JSON.stringify(receipt)).digest("hex");
+  receipt.receiptSha256 = createHash("sha256").update(canonicalJson(receipt)).digest("hex");
   const provider = {
     identity: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "a".repeat(64) },
     capabilities,
