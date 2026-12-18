@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createEventStore } from "../kernel/store.mjs";
-import { challengeCompletion, reconstructWorkTimeline } from "../kernel/phantom.mjs";
+import { challengeCompletion, createPhantomObserver, reconstructWorkTimeline } from "../kernel/phantom.mjs";
 
 async function makeStore(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-phantom-"));
@@ -77,4 +77,17 @@ test("PHANTOM only returns PASS when historical evidence and current observation
   const result = challengeCompletion({ events: await store.readEvents(), workId: "work-a", observedTargetDigest: digest });
   assert.equal(result.verdict, "PASS");
   assert.equal(result.finding, "CONSISTENT_WITH_OBSERVATION");
+});
+
+
+test("PHANTOM observer reads the existing store without exposing mutation methods", async (t) => {
+  const store = await makeStore(t);
+  await store.appendEvent({ workId: "observer-1", type: "work.accepted", payload: { goal: "private task text" } });
+  const observer = createPhantomObserver({ store });
+  const result = await observer.inspectWork({ workId: "observer-1" });
+  assert.equal(result.timeline.summary.eventCount, 1);
+  assert.equal(result.challenge.verdict, "INCONCLUSIVE");
+  assert.equal("appendEvent" in observer, false);
+  assert.equal("run" in observer, false);
+  assert.equal("goal" in result.timeline.timeline[0].payload, false);
 });
