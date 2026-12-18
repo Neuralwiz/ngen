@@ -202,3 +202,28 @@ test("Node snapshot adapter completes the exact authenticated R2 staging protoco
   assert.equal(seen.at(-1).method, "POST");
   assert.ok(seen.every((item) => !item.url.includes("workspaceRoot")));
 });
+
+test("Cloudflare Worker accepts the shared cross-runtime canonical snapshot vector", async () => {
+  const { env } = setup();
+  const fileSha = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+  const snapshotSha = "e4e45dad5560960babee3a36ad9aded818897e3087528861d84843a5a6dc8401";
+  const manifest = {
+    schema: "ngen.workspace-snapshot.v1",
+    snapshotId: `sha256:${snapshotSha}`,
+    entries: [{
+      path: "src/hello.txt",
+      byteLength: 5,
+      sha256: fileSha,
+      executable: false,
+      blobRef: `sha256:${fileSha}`,
+    }],
+  };
+  const result = await reserve(env, {
+    manifest,
+    snapshotSha256: snapshotSha,
+    totalBytes: 5,
+    blobs: new Map([[ `sha256:${fileSha}`, Buffer.from("hello") ]]),
+  });
+  assert.equal(result.response.status, 200);
+  assert.equal(result.body.snapshotSha256, snapshotSha);
+});
