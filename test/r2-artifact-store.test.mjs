@@ -134,8 +134,9 @@ test("R2 Artifact Store detects corrupted reconstructed blob bytes", async () =>
     deadlineAt: Date.now() + 60_000,
   });
   const reference = await store.putArtifact(Buffer.from("original"));
-  const key = JSON.parse(reference.storageKey);
-  const snapshot = protocol.objects.get(key.snapshotRef).snapshot;
+  const snapshotRef = /^r2snapshot:(ngen1_[a-f0-9]{32}):/.exec(reference.storageKey)?.[1];
+  assert.ok(snapshotRef);
+  const snapshot = protocol.objects.get(snapshotRef).snapshot;
   const entry = snapshot.manifest.entries[0];
   snapshot.blobs.set(entry.blobRef, Buffer.from("tampered"));
   await assert.rejects(() => store.getArtifact(reference), /snapshot failed reconstruction|does not match|failed digest/i);
