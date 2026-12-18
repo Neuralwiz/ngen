@@ -439,6 +439,7 @@ test("fenced patch writes pass the current monotonic token to the atomic adapter
   assert.equal(result.fencingToken, 1);
   assert.equal(await readFile(path.join(root, "src", "value.mjs"), "utf8"), "after");
   gate.endWork();
+  await adapter.acquire();
   const stale = await adapter.commitPatchCas({
     relativePath: "src/value.mjs",
     expectedSha256: result.sha256,
