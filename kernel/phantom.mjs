@@ -737,6 +737,15 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
 
   const prior = selected.slice(0, completionIndex);
   const operationKey = completion.payload?.idempotencyKey;
+  if (typeof operationKey !== "string" || !operationKey) {
+    return Object.freeze({
+      verdict: "INCONCLUSIVE",
+      finding: "UNKNOWN",
+      reason: "This completion receipt predates operation-identity binding and cannot be correlated safely.",
+      targetDigest,
+      projectionDigest: projection.projectionDigest,
+    });
+  }
   const acceptance = prior.find((event) => event.type === "work.accepted");
   const acceptedSource = acceptance?.payload?.sourceProvenance ?? null;
   const completedSource = completion.payload?.sourceProvenance ?? null;
@@ -878,16 +887,6 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
        completion.payload.verificationExecutionAttempt !== lastVerification.executionAttempt)) {
     return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Completion receipt does not bind the final independent verifier attempt.", projectionDigest: projection.projectionDigest });
   }
-  if (typeof operationKey !== "string" || !operationKey) {
-    return Object.freeze({
-      verdict: "INCONCLUSIVE",
-      finding: "UNKNOWN",
-      reason: "This completion receipt predates operation-identity binding and cannot be correlated safely.",
-      targetDigest,
-      projectionDigest: projection.projectionDigest,
-    });
-  }
-
   const starts = prior.filter((event) =>
     event.type === "operation.started" &&
     event.payload?.idempotencyKey === operationKey &&
