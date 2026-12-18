@@ -53,7 +53,7 @@ function providerReceiptIsValid(event) {
       !/^[a-f0-9]{64}$/.test(receipt.stderrSha256 ?? "") ||
       !/^[a-f0-9]{64}$/.test(receipt.receiptSha256 ?? "")) return false;
   const { receiptSha256, ...unsignedReceipt } = receipt;
-  return sha256(Buffer.from(JSON.stringify(unsignedReceipt), "utf8")) === receiptSha256;
+  return sha256(Buffer.from(canonicalJson(unsignedReceipt), "utf8")) === receiptSha256;
 }
 
 function addProviderSummary(safe, source, event) {
@@ -746,45 +746,6 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
       return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Prepared GitHub candidate does not match the pinned source or verified workspace snapshot.", projectionDigest: projection.projectionDigest });
     }
   }
-  const executionProviderId = acceptance?.payload?.executionProvider?.provider?.id ?? null;
-  const verificationProvider = acceptance?.payload?.verificationProvider ?? {};
-  const verificationProviderId = verificationProvider.provider?.id ?? null;
-  const verificationObservations = prior.filter((event) => event.type === "verification.command_observed");
-  if (verificationProviderId && verificationProviderId === executionProviderId) {
-    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Execution and verification provider identities are not independent.", projectionDigest: projection.projectionDigest });
-  }
-  if (verificationProvider.mode !== "independent-sandbox-provider" || !verificationProviderId || verificationObservations.length === 0) {
-    return Object.freeze({ verdict: "INCONCLUSIVE", finding: "INDEPENDENT_VERIFIER_NOT_ATTESTED", reason: "The completion used a trusted fixture or lacks an independently attested sandbox verifier.", projectionDigest: projection.projectionDigest });
-  }
-  const snapshotHashes = new Set();
-  const attemptIds = new Set();
-  for (const event of verificationObservations) {
-    const payload = event.payload ?? {};
-    if (payload.providerIdentity?.id !== verificationProviderId ||
-        payload.executionMode !== "sandbox-provider" ||
-        payload.snapshotReadBackVerified !== true ||
-        typeof payload.workspaceSnapshotRef !== "string" ||
-        !/^[a-f0-9]{64}$/.test(payload.workspaceSnapshotSha256 ?? "") ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.attemptId ?? "") ||
-        !Number.isSafeInteger(payload.executionAttempt) || payload.executionAttempt <= 0 ||
-        !/^[a-f0-9]{64}$/.test(payload.commandDefinitionDigest ?? "") ||
-        !providerReceiptIsValid(event)) {
-      return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Independent verifier observation or container receipt failed reconciliation.", projectionDigest: projection.projectionDigest });
-    }
-    snapshotHashes.add(payload.workspaceSnapshotSha256);
-    attemptIds.add(payload.attemptId);
-  }
-  if (snapshotHashes.size !== 1 || attemptIds.size !== verificationObservations.length) {
-    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Verifier commands did not use one unchanged snapshot or unique attempt identities.", projectionDigest: projection.projectionDigest });
-  }
-  const lastVerification = verificationObservations.at(-1).payload;
-  if (acceptedSource?.kind === "github" &&
-      (completion.payload.verificationSnapshotRef !== lastVerification.workspaceSnapshotRef ||
-       completion.payload.verificationSnapshotSha256 !== lastVerification.workspaceSnapshotSha256 ||
-       completion.payload.verificationAttemptId !== lastVerification.attemptId ||
-       completion.payload.verificationExecutionAttempt !== lastVerification.executionAttempt)) {
-    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Completion receipt does not bind the final independent verifier attempt.", projectionDigest: projection.projectionDigest });
-  }
   const stopLifecycle = analyzeStopLifecycle(prior);
   if (stopLifecycle.stopAnomalies > 0) {
     return Object.freeze({
@@ -842,6 +803,45 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
       reason: "One or more Red Team finding claims remain unadjudicated or inconclusive.",
       projectionDigest: projection.projectionDigest,
     });
+  }
+  const executionProviderId = acceptance?.payload?.executionProvider?.provider?.id ?? null;
+  const verificationProvider = acceptance?.payload?.verificationProvider ?? {};
+  const verificationProviderId = verificationProvider.provider?.id ?? null;
+  const verificationObservations = prior.filter((event) => event.type === "verification.command_observed");
+  if (verificationProviderId && verificationProviderId === executionProviderId) {
+    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Execution and verification provider identities are not independent.", projectionDigest: projection.projectionDigest });
+  }
+  if (verificationProvider.mode !== "independent-sandbox-provider" || !verificationProviderId || verificationObservations.length === 0) {
+    return Object.freeze({ verdict: "INCONCLUSIVE", finding: "INDEPENDENT_VERIFIER_NOT_ATTESTED", reason: "The completion used a trusted fixture or lacks an independently attested sandbox verifier.", projectionDigest: projection.projectionDigest });
+  }
+  const snapshotHashes = new Set();
+  const attemptIds = new Set();
+  for (const event of verificationObservations) {
+    const payload = event.payload ?? {};
+    if (payload.providerIdentity?.id !== verificationProviderId ||
+        payload.executionMode !== "sandbox-provider" ||
+        payload.snapshotReadBackVerified !== true ||
+        typeof payload.workspaceSnapshotRef !== "string" ||
+        !/^[a-f0-9]{64}$/.test(payload.workspaceSnapshotSha256 ?? "") ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.attemptId ?? "") ||
+        !Number.isSafeInteger(payload.executionAttempt) || payload.executionAttempt <= 0 ||
+        !/^[a-f0-9]{64}$/.test(payload.commandDefinitionDigest ?? "") ||
+        !providerReceiptIsValid(event)) {
+      return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Independent verifier observation or container receipt failed reconciliation.", projectionDigest: projection.projectionDigest });
+    }
+    snapshotHashes.add(payload.workspaceSnapshotSha256);
+    attemptIds.add(payload.attemptId);
+  }
+  if (snapshotHashes.size !== 1 || attemptIds.size !== verificationObservations.length) {
+    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Verifier commands did not use one unchanged snapshot or unique attempt identities.", projectionDigest: projection.projectionDigest });
+  }
+  const lastVerification = verificationObservations.at(-1).payload;
+  if (acceptedSource?.kind === "github" &&
+      (completion.payload.verificationSnapshotRef !== lastVerification.workspaceSnapshotRef ||
+       completion.payload.verificationSnapshotSha256 !== lastVerification.workspaceSnapshotSha256 ||
+       completion.payload.verificationAttemptId !== lastVerification.attemptId ||
+       completion.payload.verificationExecutionAttempt !== lastVerification.executionAttempt)) {
+    return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Completion receipt does not bind the final independent verifier attempt.", projectionDigest: projection.projectionDigest });
   }
   const operationKey = completion.payload?.idempotencyKey;
   if (typeof operationKey !== "string" || !operationKey) {
