@@ -32,8 +32,9 @@ The stacked implementation work is being consolidated in [PR #31](https://github
 - `cloudflare/src/snapshot-store.mjs` and `cloudflare/snapshot-store-client.mjs`: authenticated R2 staging, scoped commit/read and full client-side read-back reconstruction before a snapshot is accepted.
 - `cloudflare/src/snapshot-materializer.mjs`: verified snapshot reconstruction into a bounded archive for a container.
 - `cloudflare/src/execution-container-do.mjs`: separate execution and verification Durable Object container classes.
-- `kernel/phantom.mjs`: deterministic, read-only reconstruction and challenge over the existing journal.
+- `kernel/phantom.mjs`: deterministic, read-only reconstruction and challenge over the existing journal, including unresolved Red findings and the required regression-resolution lifecycle.
 - `kernel/adversarial-policy.mjs`: deterministic, bounded stop/continue policy. A Red claim pauses the current experiment; only an authenticated independent-verifier receipt can establish a verified-finding stop.
+- `kernel/exploit-receipt.mjs`: content-bound ExploitReceipt claims, artifact read-back verification, persistence into the existing Work journal, trusted adjudication and regression-resolution records.
 
 The latest stacked CI run for PR #30 passed the Node test suite and bootstrap demo. PR #31 will run the full chain against `main`.
 
