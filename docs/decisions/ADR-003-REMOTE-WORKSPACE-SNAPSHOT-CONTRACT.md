@@ -1,6 +1,6 @@
 # ADR-003: Remote workspace snapshot and execution handoff
 
-**Status:** Proposed contract; not implemented.  
+**Status:** Contract implemented as a local prototype; remote transfer and provider integration are not implemented.  
 **Date:** 2026-12-18  
 **Depends on:** ADR-001 (Engineering Runtime boundaries), ADR-002 (Cloudflare execution-host target).  
 **Does not authorize:** remote code execution, Cloudflare resource creation, paid-plan changes, deployment, merge or production traffic.
@@ -63,7 +63,7 @@ The snapshot digest is SHA-256 over the canonical manifest bytes (schema plus or
 - Snapshot creation must fail if a file changes while being read or if its observed size/digest differs from the stable read result. Do not silently produce a mixed-time snapshot.
 - The initial implementation may deliberately support a narrow file-type set. Unsupported files fail closed.
 
-The exact numeric limits belong to the Work policy and platform budget; they must not be inferred from provider defaults.
+The exact numeric limits belong to the Work policy and platform budget; they must not be inferred from provider defaults. The initial local snapshotter uses conservative defaults (3,000 entries, 1 MiB per file, 16 MiB total and 2 MiB manifest) that can be overridden by a trusted caller.
 
 ## Remote execution request
 
