@@ -212,7 +212,7 @@ test("a stopped process with an unknown prior outcome is not promoted to a clean
       return { status: "stopped_outcome_unknown", containerDestroyed: true, workStopped: true };
     },
   });
-  assert.equal(enforced.status, "stopped_outcome_unknown");
+  assert.equal(enforced.status, "paused_for_independent_verification");
   assert.equal(enforced.processStopped, true);
   assert.equal(enforced.outcomeUnknown, true);
 });
@@ -225,4 +225,22 @@ test("a continuation decision does not invoke provider cancellation", async () =
   });
   assert.equal(enforced.status, "continue");
   assert.equal(calls, 0);
+});
+
+
+test("authenticated non-finding adjudication resumes only the paused Red gate", async () => {
+  const input = base();
+  input.claim = claim();
+  input.adjudication = adjudication("false_positive");
+  const decision = await decideAdversarialStop(input, { verifyAdjudicationReceipt: trustedVerifier });
+  let resumed = false;
+  const enforced = await enforceAdversarialStopDecision(decision, {
+    async resumeAfterAdversarialAdjudication({ decision: supplied }) {
+      assert.equal(supplied.decisionDigest, decision.decisionDigest);
+      resumed = true;
+      return true;
+    },
+  });
+  assert.equal(resumed, true);
+  assert.equal(enforced.status, "resumed_after_independent_adjudication");
 });
