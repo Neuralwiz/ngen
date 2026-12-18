@@ -7,7 +7,6 @@ import test from "node:test";
 import { createExecutionGate } from "../kernel/gate.mjs";
 import { canonicalJson } from "../kernel/store.mjs";
 import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
-import { canonicalJson } from "../kernel/store.mjs";
 
 const runtimeDigest = "a".repeat(64);
 const identity = { id: "test.sandbox", version: "1.0.0", runtimeDigest };
