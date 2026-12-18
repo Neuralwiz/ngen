@@ -93,7 +93,7 @@ Required fields:
 - `redProviderReceiptRef`, timestamps and producer identity.
 - A stable reproduction recipe with all required seeds, clocks and environment inputs.
 
-The independent verifier creates a separate reproduction receipt bound to the same `claimId`, target, scope and harness digests, but a different attempt, producer and trust domain.
+The independent verifier creates a separate reproduction receipt bound to the same `claimId`, target, scope and harness digests, but a different attempt, producer and trust domain. The structural receipt, read-back and journal helpers are implemented in `kernel/exploit-receipt.mjs`; they do not themselves establish that the finding is real.
 
 A SHA-256 digest proves byte identity only. It does not prove that the claimed event happened, that the screenshot is genuine, or that the producer is trustworthy. The verifier must inspect/replay the underlying evidence.
 
@@ -153,7 +153,7 @@ Required R2 lifecycle:
 
 The existing client `put()` already performs a read-back reconstruction. Current tests use an in-memory R2 contract double; a live Cloudflare R2 test is still required before claiming the storage boundary works in production. Add lifecycle/GC for expired reservations and orphaned blobs without deleting referenced evidence.
 
-PHANTOM reads the existing canonical journal and validates sequence/hash-chain continuity, operation pairing and completion claims. Its evidence classes must remain explicit:
+PHANTOM reads the existing canonical journal and validates sequence/hash-chain continuity, operation pairing, completion claims and the Red finding lifecycle. It blocks completion while a claim is unadjudicated/inconclusive or a verified finding lacks a later regression resolution. It checks receipt bindings and event order; it does not cryptographically authenticate external providers or reproduce a finding. Its evidence classes must remain explicit:
 
 - OBSERVED: directly captured by a trusted runtime/provider.
 - RECONSTRUCTED: derived from stored bytes/events with digest checks.
@@ -220,7 +220,7 @@ Use a synthetic game/engineering fixture with deliberate, harmless defects. Blue
 2. Remove verifier fallback and split verifier trust roots.
 3. Finish the generic ArtifactRef/R2 evidence path and retention.
 4. Implement durable permit revocation and race-safe provider cancellation.
-5. Add AttackPlan and ExploitReceipt schemas plus independent reproduction. The deterministic stop-policy contract now exists in `kernel/adversarial-policy.mjs`, but is not yet wired into Work execution.
+5. Add AttackPlan and independent reproduction. ExploitReceipt schema, read-back verification, canonical journal persistence and finding adjudication/resolution helpers now exist in `kernel/exploit-receipt.mjs`; the deterministic stop-policy contract exists in `kernel/adversarial-policy.mjs`. Neither is yet wired into the Work execution lifecycle.
 6. Integrate Blue/Red roles into the existing bounded Work loop; do not create a second scheduler.
 7. Implement proof-then-stop, bounded rounds and regression promotion.
 8. Demonstrate the full synthetic vertical slice with failure injection and restart.
@@ -229,6 +229,6 @@ Use a synthetic game/engineering fixture with deliberate, harmless defects. Blue
 
 ## 12. Current truth
 
-The implementation stack has useful foundations: local Bootstrap Core, R2 snapshot protocol and client read-back, Container provider draft, separate DO classes/registries/images, locked command grants, PHANTOM journal reconstruction and a deterministic adversarial stop-policy contract. These are not yet a production-grade adversarial engineering loop.
+The implementation stack has useful foundations: local Bootstrap Core, R2 snapshot protocol and client read-back, Container provider draft, separate DO classes/registries/images, locked command grants, PHANTOM finding-lifecycle challenge, content-bound ExploitReceipt persistence and a deterministic adversarial stop-policy contract. These are not yet a production-grade adversarial engineering loop.
 
 No live R2 read-back, live Container isolation proof, independent verifier trust root, Red Team runtime, policy-to-Work integration, proof-then-stop remote cancellation or real repository repair has been accepted. Keep G2/G3 open until the evidence above exists.
