@@ -201,9 +201,9 @@ test("adversarial finding controller stops the experiment after an independently
   const controller = createAdversarialFindingController({
     store,
     gate,
-    async verifyFinding() {
-      assert.deepEqual(Object.keys(gate), ["runVerificationAllowlisted"]);
-      await gate.runVerificationAllowlisted("verify.exploit");
+    async verifyFinding({ gate: verifierGate }) {
+      assert.deepEqual(Object.keys(verifierGate), ["runVerificationAllowlisted"]);
+      await verifierGate.runVerificationAllowlisted("verify.exploit");
       return { adjudication: verification.adjudication, verifierReceipt: verification.verifierReceipt };
     },
     verifyAdjudicationReceipt: verification.verifyAdjudicationReceipt,
@@ -241,5 +241,12 @@ test("adversarial finding controller never starts independent verification when 
   assert.equal(verifierCalls, 0);
   const timeline = reconstructWorkTimeline({ events: await store.readEvents(workId), workId });
   assert.equal(timeline.summary.unconfirmedStops, 2);
-  assert.equal(challengeCompletion({ events: await store.readEvents(workId), workId }).verdict, "FAIL");
+  await store.appendEvent({
+    workId,
+    type: "work.completed",
+    payload: { status: "verified", targetDigest: receipt.targetDigest },
+  });
+  const challenge = challengeCompletion({ events: await store.readEvents(workId), workId });
+  assert.equal(challenge.verdict, "FAIL");
+  assert.equal(challenge.finding, "STOP_ENFORCEMENT_UNCONFIRMED");
 });
