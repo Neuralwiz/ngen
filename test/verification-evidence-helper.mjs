@@ -7,7 +7,7 @@ const COMMAND_DIGEST = "3".repeat(64);
 const STDOUT_DIGEST = "4".repeat(64);
 const STDERR_DIGEST = "5".repeat(64);
 
-export async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${workId}`, verifierVerdict = "PASS") {
+export async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${workId}`, verifierVerdict = "PASS", includeTargetObservation = true) {
   const snapshotRef = `snapshot:${SNAPSHOT_DIGEST}`;
   const evidenceRef = {
     algorithm: "sha256", digest: "6".repeat(64), byteLength: 128,
@@ -109,11 +109,13 @@ export async function appendVerifiedCompletion(store, workId, digest, key = `att
       evidenceRefs,
     },
   });
-  await store.appendEvent({
-    workId,
-    type: "target.observed",
-    payload: { idempotencyKey: key, path: "src/target.mjs", sha256: digest },
-  });
+  if (includeTargetObservation) {
+    await store.appendEvent({
+      workId,
+      type: "target.observed",
+      payload: { idempotencyKey: key, path: "src/target.mjs", sha256: digest },
+    });
+  }
   await store.appendEvent({
     workId,
     type: "work.completed",
