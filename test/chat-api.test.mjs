@@ -34,6 +34,8 @@ test("status exposes configuration booleans, never secret material",async()=>{
   assert.equal(body.xaiConfigured,true);
   assert.equal(body.operatorConfigured,true);
   assert.equal(body.authenticated,false);
+  assert.equal(body.runtime.workKernelConnected,false);
+  assert.equal(body.runtime.executionProviderConfigured,false);
   assert.equal(JSON.stringify(body).includes("secret"),false);
 });
 
@@ -51,7 +53,12 @@ test("chat forwards a validated stream and never returns the API key",async()=>{
   const response=await handleChatRequest(new Request("https://ngen.test/api/chat",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},body:JSON.stringify({messages})}),{XAI_API_KEY:"xai-private-test-key",NGEN_OPERATOR_TOKEN:token},{fetchImpl:async(url,options)=>{captured={url,options};return upstream}});
   assert.equal(response.status,200);
   assert.match(response.headers.get("content-type"),/text\/event-stream/);
-  assert.equal(await response.text(), "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n");
+  const streamed=await response.text();
+  assert.match(streamed,/type":"ngen\\.activity"/);
+  assert.match(streamed,/Model stream connected/);
+  assert.match(streamed,/Model stream completed/);
+  assert.match(streamed,/content.*hello/);
+  assert.match(streamed,/no Work was executed/);
   assert.equal(captured.url,"https://api.x.ai/v1/chat/completions");
   assert.equal(captured.options.headers.authorization,"Bearer xai-private-test-key");
   const payload=JSON.parse(captured.options.body);
