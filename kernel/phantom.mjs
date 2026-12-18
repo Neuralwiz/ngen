@@ -25,6 +25,25 @@ function assertJournal(events) {
   }
 }
 
+function safePayload(event) {
+  const source = event.payload ?? {};
+  const safe = {};
+  const fieldsByType = {
+    "work.transition": ["state"],
+    "operation.settled": ["outcome", "resultSha256"],
+    "verification.completed": ["verdict", "targetDigest"],
+    "work.completed": ["status", "targetDigest"],
+  };
+  for (const key of fieldsByType[event.type] ?? []) {
+    const value = source[key];
+    if (typeof value === "string" && value.length <= 128) safe[key] = value;
+  }
+  if (event.type === "verification.completed" || event.type === "work.completed") {
+    safe.evidenceRefCount = Array.isArray(source.evidenceRefs) ? source.evidenceRefs.length : 0;
+  }
+  return Object.freeze(safe);
+}
+
 function safeEvent(event) {
   return Object.freeze({
     eventId: event.eventId,
@@ -33,7 +52,8 @@ function safeEvent(event) {
     at: event.at,
     hash: event.hash,
     previousHash: event.previousHash,
-    payload: structuredClone(event.payload ?? {}),
+    payloadDigest: sha256(canonicalJson(event.payload ?? {})),
+    payload: safePayload(event),
   });
 }
 
@@ -103,8 +123,8 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     event.type === "verification.completed" &&
     event.payload?.verdict === "PASS" &&
     event.payload?.targetDigest === targetDigest &&
-    Array.isArray(event.payload?.evidenceRefs) &&
-    event.payload.evidenceRefs.length > 0
+    Number.isSafeInteger(event.payload?.evidenceRefCount) &&
+    event.payload.evidenceRefCount > 0
   );
 
   if (!/^[a-f0-9]{64}$/.test(targetDigest ?? "") || !applied || !verified) {
