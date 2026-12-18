@@ -705,6 +705,7 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   }
 
   const prior = selected.slice(0, completionIndex);
+  const operationKey = completion.payload?.idempotencyKey;
   const acceptance = prior.find((event) => event.type === "work.accepted");
   const acceptedSource = acceptance?.payload?.sourceProvenance ?? null;
   const completedSource = completion.payload?.sourceProvenance ?? null;
@@ -807,7 +808,10 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   const executionProviderId = acceptance?.payload?.executionProvider?.provider?.id ?? null;
   const verificationProvider = acceptance?.payload?.verificationProvider ?? {};
   const verificationProviderId = verificationProvider.provider?.id ?? null;
-  const verificationObservations = prior.filter((event) => event.type === "verification.command_observed");
+  const verificationObservations = prior.filter((event) =>
+    event.type === "verification.command_observed" &&
+    event.payload?.idempotencyKey === operationKey
+  );
   if (verificationProviderId && verificationProviderId === executionProviderId) {
     return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Execution and verification provider identities are not independent.", projectionDigest: projection.projectionDigest });
   }
@@ -843,7 +847,6 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
        completion.payload.verificationExecutionAttempt !== lastVerification.executionAttempt)) {
     return Object.freeze({ verdict: "FAIL", finding: "DIVERGENCE", reason: "Completion receipt does not bind the final independent verifier attempt.", projectionDigest: projection.projectionDigest });
   }
-  const operationKey = completion.payload?.idempotencyKey;
   if (typeof operationKey !== "string" || !operationKey) {
     return Object.freeze({
       verdict: "INCONCLUSIVE",
