@@ -248,3 +248,113 @@ test("journal tampering is detected during hydration", async (t) => {
   const corrupted = createEventStore(env.state);
   await assert.rejects(() => corrupted.initialize(), /hash mismatch/i);
 });
+
+
+test("read-only reconciliation quarantines an operation with unknown outcome", async (t) => {
+  const env = await fixture(t);
+  const before = await env.gate.beginWork({ allowedPaths: ["src"], commandIds: [] });
+  const file = await env.gate.read("src/value.mjs");
+  const beforeArtifact = await env.store.putArtifact(file.bytes);
+  env.gate.endWork();
+  await env.store.appendEvent({
+    workId: "reconcile-unknown-1",
+    type: "operation.started",
+    payload: {
+      idempotencyKey: "unknown-key",
+      capability: "fs.patch_cas",
+      path: "src/value.mjs",
+      expectedSha256: file.sha256,
+      proposedSha256: "a".repeat(64),
+      beforeArtifact,
+    },
+  });
+  const result = await env.loop.reconcile({ ...work("reconcile-unknown-1"), allowedPaths: ["src"] });
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.equal(result.classification, "OWNER_REVIEW_REQUIRED");
+  assert.match(result.reason, /may or may not have occurred/i);
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\\n");
+});
+
+test("reconciliation verifies settled effects but never resumes a non-terminal Work", async (t) => {
+  const env = await fixture(t);
+  const initial = await env.gate.beginWork({ allowedPaths: ["src"], commandIds: [] });
+  const before = await env.gate.read("src/value.mjs");
+  const beforeArtifact = await env.store.putArtifact(before.bytes);
+  env.gate.endWork();
+  const proposedBytes = Buffer.from("export const value = 2;\\n");
+  const proposedArtifact = await env.store.putArtifact(proposedBytes);
+  await writeFile(path.join(env.workspace, "src/value.mjs"), proposedBytes);
+  await env.store.appendEvent({
+    workId: "reconcile-settled-1",
+    type: "operation.started",
+    payload: {
+      idempotencyKey: "settled-key",
+      capability: "fs.patch_cas",
+      path: "src/value.mjs",
+      expectedSha256: before.sha256,
+      proposedSha256: proposedArtifact.digest,
+      beforeArtifact,
+    },
+  });
+  await env.store.appendEvent({
+    workId: "reconcile-settled-1",
+    type: "operation.settled",
+    payload: {
+      idempotencyKey: "settled-key",
+      outcome: "applied",
+      resultSha256: proposedArtifact.digest,
+      proposedArtifact,
+    },
+  });
+  const result = await env.loop.reconcile({ ...work("reconcile-settled-1"), allowedPaths: ["src"] });
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.equal(result.classification, "EFFECTS_RECONCILED_BUT_WORK_NOT_TERMINAL");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), proposedBytes.toString("utf8"));
+});
+
+test("reconciliation recognizes a completed PASS receipt without rerunning the planner", async (t) => {
+  const env = await fixture(t);
+  const completed = await env.loop.run(work("reconcile-complete-1"), patchDecision());
+  assert.equal(completed.status, "COMPLETED");
+  const reconciled = await env.loop.reconcile(work("reconcile-complete-1"));
+  assert.equal(reconciled.status, "COMPLETED");
+  assert.equal(reconciled.verdict, "PASS");
+  assert.equal(reconciled.classification, "COMPLETED_RECEIPT_RECONCILED");
+});
+
+test("reconciliation fails closed when the workspace diverges from a settled operation", async (t) => {
+  const env = await fixture(t);
+  const started = await env.gate.beginWork({ allowedPaths: ["src"], commandIds: [] });
+  const before = await env.gate.read("src/value.mjs");
+  const beforeArtifact = await env.store.putArtifact(before.bytes);
+  env.gate.endWork();
+  const proposedBytes = Buffer.from("export const value = 2;\\n");
+  const proposedArtifact = await env.store.putArtifact(proposedBytes);
+  await env.store.appendEvent({
+    workId: "reconcile-diverged-1",
+    type: "operation.started",
+    payload: {
+      idempotencyKey: "diverged-key",
+      capability: "fs.patch_cas",
+      path: "src/value.mjs",
+      expectedSha256: before.sha256,
+      proposedSha256: proposedArtifact.digest,
+      beforeArtifact,
+    },
+  });
+  await env.store.appendEvent({
+    workId: "reconcile-diverged-1",
+    type: "operation.settled",
+    payload: {
+      idempotencyKey: "diverged-key",
+      outcome: "applied",
+      resultSha256: proposedArtifact.digest,
+      proposedArtifact,
+    },
+  });
+  await writeFile(path.join(env.workspace, "src/value.mjs"), "external edit\\n");
+  const result = await env.loop.reconcile({ ...work("reconcile-diverged-1"), allowedPaths: ["src"] });
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.match(result.reason, /differs from the last durable operation outcome/i);
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "external edit\\n");
+});
