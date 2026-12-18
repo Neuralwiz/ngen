@@ -70,7 +70,10 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
   if (url.pathname === "/api/chat/status" && request.method === "GET") {
     const supplied = request.headers.get("authorization");
     const authorized = supplied ? await isAuthorizedOperatorRequest(request,env) : false;
-    if (supplied && !authorized) return json({error:"unauthorized"},401);
+    if (supplied && !authorized) {
+      const configured=typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32;
+      return json({error:configured?"unauthorized":"operator_auth_not_configured"},configured?401:503);
+    }
     return json({
       service:"NGEN",
       modelLabel:"Grok · xAI",
