@@ -120,3 +120,16 @@ The next acceptance sequence is: approve the threat/boundary contracts; validate
 - Cloudflare Containers require a Workers Paid plan; the Durable Object scheduling policy is public beta. Account access, quotas, pricing and operational behavior remain unverified.
 - Cloudflare's documented trust model treats all processes within one sandbox as mutually visible and capable; the container is the trust boundary, not a Linux user inside it.
 - Untrusted repository execution remains blocked until the acceptance checklist in ADR-002 passes.
+
+
+## Remote workspace contract proposal (2026-12-18)
+
+A follow-up review of the sandbox provider boundary found that the current gate request includes local `workspaceRoot` and `workingDirectory` paths. Those are valid only for a same-host adapter; they are not a remote workspace protocol and must not be forwarded to a Cloudflare Worker/container.
+
+ADR-003 defines a bounded, digest-verified snapshot-in / observation-out contract. It requires deterministic manifests, safe file traversal, explicit content transfer, trusted command IDs, no host paths or credentials in remote requests, separate verification sandboxes and evidence retained outside execution.
+
+- [ADR-003: Remote workspace snapshot and execution handoff](docs/decisions/ADR-003-REMOTE-WORKSPACE-SNAPSHOT-CONTRACT.md)
+- No remote adapter is implemented.
+- No Cloudflare resources were created or deployed.
+- Existing provider interface remains local-prototype-only until the snapshot contract is implemented.
+- Untrusted repository execution remains blocked.
