@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { createEventStore } from "../kernel/store.mjs";
 import { challengeCompletion, createPhantomObserver, reconstructWorkTimeline } from "../kernel/phantom.mjs";
+import { decideAdversarialStop } from "../kernel/adversarial-policy.mjs";
 
 async function makeStore(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-phantom-"));
