@@ -49,6 +49,27 @@ test("sandbox provider must declare every required isolation capability", async 
   }), /missing required enforced capabilities/i);
 });
 
+test("provider receives no host-configured environment variables", async (t) => {
+  let request;
+  const gate = await gateFixture(t, {
+    commands: { "test.command": {
+      executable: process.execPath,
+      args: ["-e", "process.exit(0)"],
+      env: { API_TOKEN: "must-not-cross-boundary", PRIVATE_KEY: "must-not-cross-boundary", CUSTOM_FLAG: "also-not-forwarded" },
+    } },
+    executionProvider: {
+      identity,
+      capabilities,
+      async execute(input) { request = input; return observation; },
+    },
+  });
+  await gate.beginWork({ allowedPaths: ["src"], commandIds: ["test.command"] });
+  await gate.runAllowlisted("test.command");
+  assert.deepEqual(request.env, { CI: "1" });
+  assert.equal(JSON.stringify(request).includes("must-not-cross-boundary"), false);
+  gate.endWork();
+});
+
 test("provider executes through its adapter with network and credentials denied by default", async (t) => {
   let request;
   const provider = {
