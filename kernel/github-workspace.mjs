@@ -355,7 +355,9 @@ export function createGitHubWorkspaceAdapter({
       throw new TypeError("Candidate recording requires a stable Work ID");
     }
     if (!candidate || candidate.schemaVersion !== "ngen.github-candidate.v1" ||
-        !Array.isArray(candidate.changes) || candidate.changeCount !== candidate.changes.length) {
+        !Array.isArray(candidate.changes) || candidate.changeCount !== candidate.changes.length ||
+        candidate.changes.length > maxFiles || !Number.isSafeInteger(candidate.changedBytes) ||
+        candidate.changedBytes < 0 || candidate.changedBytes > maxCandidateBytes) {
       throw new TypeError("Candidate bundle is malformed");
     }
     const { candidateDigest, ...unsignedBundle } = candidate;

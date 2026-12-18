@@ -42,11 +42,17 @@ const outcome = await github.withRepositoryWorkspace({
   });
   const loop = createBootstrapLoop({ store, gate });
 
-  const mission = await loop.run(work, decide);
+  const workWithSource = { ...work, sourceProvenance: workspace.sourceProvenance };
+  const mission = await loop.run(workWithSource, decide);
   if (mission.verdict !== "PASS") return { mission, candidate: null };
 
   const candidate = await github.createCandidateBundle({ workspace });
-  return { mission, candidate };
+  const candidateReceipt = await github.recordCandidateBundle({
+    store,
+    workId: work.id,
+    candidate,
+  });
+  return { mission, candidate, candidateReceipt };
 });
 ```
 

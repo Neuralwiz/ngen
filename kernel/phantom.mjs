@@ -300,7 +300,15 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
     const candidateEvents = selected.filter((event) => event.type === "github.candidate_prepared");
     for (const event of candidateEvents) {
       const payload = event.payload ?? {};
-      if (payload.baseCommitSha !== acceptedSource.commitSha ||
+      const artifactRef = payload.artifactRef;
+      if (!/^[a-f0-9]{64}$/.test(payload.candidateDigest ?? "") ||
+          !/^[a-f0-9]{40}$/.test(payload.baseCommitSha ?? "") ||
+          !/^[a-f0-9]{40}$/.test(payload.treeSha ?? "") ||
+          !/^[a-f0-9]{64}$/.test(payload.sourceDigest ?? "") ||
+          !Number.isSafeInteger(payload.changeCount) || payload.changeCount < 1 ||
+          !Number.isSafeInteger(payload.changedBytes) || payload.changedBytes < 0 ||
+          artifactRef?.algorithm !== "sha256" || !/^[a-f0-9]{64}$/.test(artifactRef.digest ?? "") ||
+          payload.baseCommitSha !== acceptedSource.commitSha ||
           payload.treeSha !== acceptedSource.treeSha ||
           payload.sourceDigest !== acceptedSource.sourceDigest ||
           payload.verificationTargetPath !== completion.payload.verificationTargetPath ||
