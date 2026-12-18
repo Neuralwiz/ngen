@@ -414,6 +414,21 @@ export function createGitHubWorkspaceAdapter({
     if (!sameSource(acceptedSource) || !sameSource(completedSource)) {
       throw new Error("Candidate base commit does not match the Work's accepted and completed GitHub source");
     }
+    if (events.some((event) => event.type === "github.candidate_prepared")) {
+      throw new Error("A candidate bundle has already been prepared for this Work");
+    }
+    const allowedPaths = acceptance.payload?.allowedPaths;
+    const readOnlyPaths = acceptance.payload?.snapshotReadOnlyPaths ?? [];
+    if (!Array.isArray(allowedPaths) || allowedPaths.length === 0) {
+      throw new Error("Work journal is missing its authorized candidate path scopes");
+    }
+    const withinAny = (filePath, prefixes) => prefixes.some((prefix) => filePath === prefix || filePath.startsWith(prefix + "/"));
+    for (const change of candidate.changes) {
+      const filePath = normalizeRepoPath(change.path);
+      if (!withinAny(filePath, allowedPaths) || withinAny(filePath, readOnlyPaths)) {
+        throw new Error(`Candidate change is outside mutable Work scope: ${filePath}`);
+      }
+    }
     const verifiedTargetPath = completion.payload?.verificationTargetPath;
     const verifiedTargetSha256 = completion.payload?.verificationTargetSha256;
     if (typeof verifiedTargetPath !== "string" || !/^[a-f0-9]{64}$/.test(verifiedTargetSha256 ?? "")) {
