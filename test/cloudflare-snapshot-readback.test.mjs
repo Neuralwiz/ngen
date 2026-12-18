@@ -92,6 +92,11 @@ test("R2 client uploads, reads back and reconstructs the exact committed snapsho
   assert.equal(staged.snapshotSha256, snapshot.snapshotSha256);
 
   const reconstructed = await store.get(staged.snapshotRef, context);
+  const containerSnapshot = await readCommittedSnapshot(bucket, {
+    snapshotRef: staged.snapshotRef,
+    workId: context.workId,
+    attemptId: context.attemptId,
+  });
   const integrity = verifyWorkspaceSnapshot(reconstructed);
   assert.equal(integrity.valid, true);
   assert.equal(reconstructed.snapshotSha256, snapshot.snapshotSha256);
