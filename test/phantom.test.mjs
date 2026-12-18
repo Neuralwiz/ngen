@@ -39,12 +39,12 @@ async function appendVerifiedCompletion(store, workId, digest, key = `attempt-${
   await store.appendEvent({
     workId,
     type: "target.observed",
-    payload: { idempotencyKey: patchKey, path: "src/target.mjs", sha256: digest },
+    payload: { idempotencyKey: key, path: "src/target.mjs", sha256: digest },
   });
   await store.appendEvent({
     workId,
     type: "work.completed",
-    payload: { idempotencyKey: patchKey, status: "verified", targetDigest: digest },
+    payload: { idempotencyKey: key, status: "verified", targetDigest: digest },
   });
 }
 
@@ -318,11 +318,11 @@ async function appendProviderVerifiedCompletion(store, workId, digest, { omitVer
   });
   await store.appendEvent({
     workId, type: "target.observed",
-    payload: { idempotencyKey: key, path: "src/target.mjs", sha256: digest },
+    payload: { idempotencyKey: patchKey, path: "src/target.mjs", sha256: digest },
   });
   await store.appendEvent({
     workId, type: "work.completed",
-    payload: { idempotencyKey: key, status: "verified", targetDigest: digest },
+    payload: { idempotencyKey: patchKey, status: "verified", targetDigest: digest },
   });
 }
 
