@@ -285,6 +285,16 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   const verificationProviderId = verificationProvider?.provider?.id ?? null;
   const acceptedSource = acceptance?.payload?.sourceProvenance ?? null;
   const completedSource = completion.payload?.sourceProvenance ?? null;
+  const candidateEvents = selected.filter((event) => event.type === "github.candidate_prepared");
+  if ((completedSource?.kind === "github" && acceptedSource?.kind !== "github") ||
+      (candidateEvents.length > 0 && acceptedSource?.kind !== "github") ||
+      candidateEvents.some((event) => selected.indexOf(event) < completionIndex)) {
+    return Object.freeze({
+      verdict: "FAIL", finding: "DIVERGENCE",
+      reason: "GitHub candidate or completion provenance is not anchored to an accepted pinned source.",
+      projectionDigest: projection.projectionDigest,
+    });
+  }
   if (acceptedSource?.kind === "github") {
     const sourceMatches = completedSource?.kind === "github" &&
       acceptedSource.owner === completedSource.owner &&
@@ -303,7 +313,6 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
         projectionDigest: projection.projectionDigest,
       });
     }
-    const candidateEvents = selected.filter((event) => event.type === "github.candidate_prepared");
     for (const event of candidateEvents) {
       const payload = event.payload ?? {};
       const artifactRef = payload.artifactRef;
