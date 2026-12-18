@@ -34,7 +34,8 @@ The stacked implementation work is being consolidated in [PR #31](https://github
 - `cloudflare/src/snapshot-materializer.mjs`: verified snapshot reconstruction into a bounded archive for a container.
 - `cloudflare/src/execution-container-do.mjs`: separate execution and verification Durable Object container classes.
 - `kernel/phantom.mjs`: deterministic, read-only reconstruction and challenge over the existing journal, including unresolved Red findings and the required regression-resolution lifecycle.
-- `kernel/adversarial-policy.mjs`: deterministic, bounded stop/continue policy. A Red claim pauses the current experiment; only an authenticated independent-verifier receipt can establish a verified-finding stop.
+- `kernel/adversarial-policy.mjs`: deterministic bounded policy plus `enforceAdversarialStopDecision()`, which journals stop intent/outcome and drives the gate pause/stop path.
+- `kernel/gate.mjs`: cancels the exact active provider attempt, blocks writes/Red execution during independent verification, and resumes Red only after a trusted callback reloads and authenticates the journaled verifier receipt.
 - `kernel/exploit-receipt.mjs`: content-bound ExploitReceipt claims, artifact read-back verification, persistence into the existing Work journal, trusted adjudication and regression-resolution records.
 
 The latest stacked CI run for PR #30 passed the Node test suite and bootstrap demo. PR #31 will run the full chain against `main`.
@@ -45,8 +46,8 @@ The latest stacked CI run for PR #30 passed the Node test suite and bootstrap de
 - The Container provider is exercised through test doubles. No live container isolation, network-denial, cancellation or teardown acceptance run has been completed.
 - Execution and verification have separate Durable Object classes, but the current draft still shares a command registry and Dockerfile recipe. This is not yet a sufficiently independent verifier trust root.
 - The remote registry currently exposes only the NGEN Node test command. A real Red Team probe registry and domain adapters do not exist yet.
-- PHANTOM validates journal consistency and challenges supplied observations. It does not independently observe the live filesystem or runtime.
-- The Blue/Red/Independent-Verifier repair cycle and proof-then-stop orchestration are architecture targets, not completed runtime behavior.
+- PHANTOM validates finding, stop/enforcement and verifier-resume lifecycles in the canonical journal. It does not independently observe the live filesystem or runtime.
+- The policy → gate → Cloudflare provider cancellation path now exists and is covered by contract tests. Durable Mission-level permit revocation, queued-job cancellation, role-bound Blue/Red orchestration, a real Red probe engine and live provider acceptance remain incomplete.
 - The local JSONL journal and local artifact store are prototype storage, not a production multi-process evidence service.
 
 **Do not run untrusted repositories or external security targets.** No production deployment, paid Container allocation, R2 bucket provisioning or secret creation is authorized by this implementation branch.
@@ -60,7 +61,7 @@ The intended cycle is:
 - Blue cannot edit the Red harness, protected test paths or verifier definitions.
 - Red can control test inputs and stress patterns within the exact authorized scope, but cannot rewrite the candidate or evidence.
 - The verifier recomputes candidate/scope digests and reproduces the alleged failure. A model claim or screenshot alone is never a finding.
-- A verified boundary violation stops the current experiment immediately. The runtime revokes its permit, cancels pending work and terminates the isolated container. A repair is a new, separately authorized attempt.
+- A verified boundary violation stops the current experiment immediately. The current gate blocks further Work operations and requests cancellation of the exact provider attempt; production still needs durable Mission-level permit revocation and queued-job cancellation. A repair is a new, separately authorized attempt.
 - Budgets, maximum rounds, repeated-failure detection and explicit INCONCLUSIVE states prevent endless loops.
 
 See [Adversarial Engineering Loop](docs/architecture/ADVERSARIAL_ENGINEERING_LOOP.md) for the architecture, contracts, implementation sequence and acceptance gates.
