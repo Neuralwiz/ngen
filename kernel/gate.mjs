@@ -109,6 +109,9 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       for (const commandId of commandIds) {
         if (!commandRegistry.has(commandId)) throw new Error(`Command is not allowlisted: ${commandId}`);
       }
+      if (commandIds.length > 0 && !executionProvider && !trustedHostExecution?.enabled) {
+        throw new Error("Work denied before effects: command execution requires a sandbox provider or explicit trusted-fixture mode");
+      }
       const root = await realpath(rootInput);
       const requestedOperations = budget.maxOperations ?? maximumOperations;
       const requestedDuration = budget.maxDurationMs ?? maximumDurationMs;
