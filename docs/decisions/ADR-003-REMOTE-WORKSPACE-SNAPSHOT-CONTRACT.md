@@ -39,14 +39,14 @@ The logical manifest envelope contains:
 
 - `schema: "ngen.workspace-snapshot.v1"`
 - `snapshotId`: the derived value `sha256:<manifest digest>`; it is an identity, not an authorization credential
-- `entries`:
-
-The canonical bytes hashed for identity contain only the schema and ordered entries. The derived `snapshotId` is carried in the envelope but is not recursively included in those bytes. This avoids circular identity and ensures identical content produces the same snapshot digest. lexicographically sorted records containing:
+- `entries`: lexicographically sorted records containing:
   - normalized relative POSIX path;
   - byte length;
   - SHA-256 of exact file bytes;
   - normalized executable bit (no arbitrary owner/group permissions);
   - content-addressed blob reference (`sha256:<file digest>`).
+
+The canonical bytes hashed for identity contain only the schema and ordered entries. The derived `snapshotId` is carried in the envelope but is not recursively included in those bytes. This avoids circular identity and ensures identical content produces the same snapshot digest.
 
 The canonical manifest encoding and digest algorithm must be specified in code and covered by cross-runtime test vectors before two implementations are allowed to produce or verify snapshots. JSON object insertion order, locale sorting, platform path separators and implicit Unicode normalization must not affect identity. Version 1 should reject non-canonical or ambiguous paths rather than silently rewrite them.
 
