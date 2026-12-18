@@ -84,43 +84,50 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
   }
   let active = null;
+  let acquiring = false;
 
   async function beginWork({ allowedPaths: requestedPaths, commandIds = [], budget = {} }) {
-    if (active) throw new Error("Gate already has an active Work");
-    if (!Array.isArray(requestedPaths) || requestedPaths.length === 0) throw new TypeError("Work path grants are required");
-    if (!Array.isArray(commandIds)) throw new TypeError("Work command grants must be an array");
-    const scopes = requestedPaths.map(normalizeRelativePath);
-    for (const scope of scopes) {
-      if (!rootAllowedPaths.some((rootScope) => scope === rootScope || scope.startsWith(rootScope + "/"))) {
-        throw new Error(`Requested path scope exceeds gate grant: ${scope}`);
+    // Reserve the gate before the first await. Otherwise two callers can both
+    // pass the active check while the host fencing adapter is acquiring leases.
+    if (active || acquiring) throw new Error("Gate already has an active or acquiring Work");
+    acquiring = true;
+    try {
+      if (!Array.isArray(requestedPaths) || requestedPaths.length === 0) throw new TypeError("Work path grants are required");
+      if (!Array.isArray(commandIds)) throw new TypeError("Work command grants must be an array");
+      const scopes = requestedPaths.map(normalizeRelativePath);
+      for (const scope of scopes) {
+        if (!rootAllowedPaths.some((rootScope) => scope === rootScope || scope.startsWith(rootScope + "/"))) {
+          throw new Error(`Requested path scope exceeds gate grant: ${scope}`);
+        }
       }
+      for (const commandId of commandIds) {
+        if (!commandRegistry.has(commandId)) throw new Error(`Command is not allowlisted: ${commandId}`);
+      }
+      const root = await realpath(rootInput);
+      const requestedOperations = budget.maxOperations ?? maximumOperations;
+      const requestedDuration = budget.maxDurationMs ?? maximumDurationMs;
+      if (!Number.isSafeInteger(requestedOperations) || requestedOperations <= 0 ||
+          !Number.isSafeInteger(requestedDuration) || requestedDuration <= 0) {
+        throw new TypeError("Work budgets must be positive safe integers");
+      }
+      const fencingLease = fencingAdapter ? await fencingAdapter.acquire({ workspaceRoot: root, allowedPaths: [...scopes] }) : null;
+      if (fencingAdapter && (!fencingLease || !Number.isSafeInteger(fencingLease.token) || fencingLease.token <= 0)) {
+        throw new Error("Fencing adapter returned an invalid monotonic token");
+      }
+      active = {
+        fencingToken: fencingLease?.token ?? null,
+        scopes,
+        commandIds: new Set(commandIds),
+        startedAt: Date.now(),
+        deadlineAt: Date.now() + Math.min(requestedDuration, maximumDurationMs),
+        maxOperations: Math.min(requestedOperations, maximumOperations),
+        operations: 0,
+      };
+      return Object.freeze({ workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds], fencing: fencingLease ? { mode: "host-atomic", token: fencingLease.token } : { mode: "unfenced-process-local" } });
+    } finally {
+      acquiring = false;
     }
-    for (const commandId of commandIds) {
-      if (!commandRegistry.has(commandId)) throw new Error(`Command is not allowlisted: ${commandId}`);
-    }
-    const root = await realpath(rootInput);
-    const requestedOperations = budget.maxOperations ?? maximumOperations;
-    const requestedDuration = budget.maxDurationMs ?? maximumDurationMs;
-    if (!Number.isSafeInteger(requestedOperations) || requestedOperations <= 0 ||
-        !Number.isSafeInteger(requestedDuration) || requestedDuration <= 0) {
-      throw new TypeError("Work budgets must be positive safe integers");
-    }
-    const fencingLease = fencingAdapter ? await fencingAdapter.acquire({ workspaceRoot: root, allowedPaths: [...scopes] }) : null;
-    if (fencingAdapter && (!fencingLease || !Number.isSafeInteger(fencingLease.token) || fencingLease.token <= 0)) {
-      throw new Error("Fencing adapter returned an invalid monotonic token");
-    }
-    active = {
-      fencingToken: fencingLease?.token ?? null,
-      scopes,
-      commandIds: new Set(commandIds),
-      startedAt: Date.now(),
-      deadlineAt: Date.now() + Math.min(requestedDuration, maximumDurationMs),
-      maxOperations: Math.min(requestedOperations, maximumOperations),
-      operations: 0,
-    };
-    return Object.freeze({ workspaceRoot: root, allowedPaths: [...scopes], commandIds: [...commandIds], fencing: fencingLease ? { mode: "host-atomic", token: fencingLease.token } : { mode: "unfenced-process-local" } });
   }
-
   function requireActive() {
     if (!active) throw new Error("No active Work grant");
     if (Date.now() > active.deadlineAt) throw new Error("Work time budget exceeded");
