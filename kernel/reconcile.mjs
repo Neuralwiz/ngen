@@ -90,8 +90,11 @@ export async function reconcileWork({ store, gate, work }) {
           expectedCurrentSha256: rollbackKeys.has(key) ? intent.expectedSha256 : intent.proposedSha256,
           operationKey: key,
         });
-        if (rollbackKeys.has(key) && !isDigest(rolledBack.find((event) => event.payload?.idempotencyKey === key)?.payload?.restoredSha256)) {
-          return inconclusive("Rollback receipt is missing its restored digest.", { operationKey: key });
+        if (rollbackKeys.has(key)) {
+          const rollback = rolledBack.find((event) => event.payload?.idempotencyKey === key)?.payload;
+          if (!isDigest(rollback?.restoredSha256) || rollback.restoredSha256 !== intent.expectedSha256) {
+            return inconclusive("Rollback receipt does not prove restoration of the original before-image.", { operationKey: key });
+          }
         }
       } else {
         if (!isDigest(settlement.currentSha256)) {
@@ -109,6 +112,32 @@ export async function reconcileWork({ store, gate, work }) {
           expectedSha256: expected.expectedCurrentSha256,
           currentSha256: current.sha256,
           operationKey: expected.operationKey,
+        });
+      }
+    }
+
+    const latestObservedByPath = new Map();
+    for (const event of events) {
+      if (event.type !== "observation.recorded" || !Array.isArray(event.payload?.observedFiles)) continue;
+      for (const file of event.payload.observedFiles) {
+        if (typeof file.path !== "string" || !isDigest(file.sha256)) {
+          return inconclusive("An observation record is malformed.");
+        }
+        const bytes = await store.getArtifact(file.artifactRef);
+        if (sha256(bytes) !== file.sha256 || bytes.byteLength !== file.byteLength) {
+          return inconclusive("An observation artifact does not match its recorded digest or length.", { path: file.path });
+        }
+        latestObservedByPath.set(file.path, file.sha256);
+      }
+    }
+    for (const [relativePath, expectedSha256] of latestObservedByPath) {
+      if (finalByPath.has(relativePath)) continue;
+      const current = await gate.read(relativePath);
+      if (current.sha256 !== expectedSha256) {
+        return inconclusive("An observed file changed outside the recorded operation history.", {
+          path: relativePath,
+          expectedSha256,
+          currentSha256: current.sha256,
         });
       }
     }
