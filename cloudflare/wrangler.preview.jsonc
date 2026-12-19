@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/wrangler/config-schema.json",
-  "name": "ngen-preview",
+  "name": "ngen",
   "main": "src/index.mjs",
   "compatibility_date": "2026-12-18",
   "workers_dev": true,
@@ -22,65 +22,6 @@
       "head_sampling_rate": 0.1
     }
   },
-  "version_metadata": {
-    "binding": "CF_VERSION_METADATA"
-  },
-  "r2_buckets": [
-    {
-      "binding": "NGEN_SNAPSHOTS",
-      "bucket_name": "ngen-snapshots-preview"
-    }
-  ],
-  "containers": [
-    {
-      "class_name": "NgenExecutionContainer",
-      "scheduling_policy": "durable_object",
-      "images": {
-        "execution": {
-          "dockerfile": "../container/Dockerfile.execution"
-        }
-      }
-    },
-    {
-      "class_name": "NgenVerificationContainer",
-      "scheduling_policy": "durable_object",
-      "images": {
-        "verification": {
-          "dockerfile": "../container/Dockerfile.verification"
-        }
-      }
-    },
-    {
-      "class_name": "NgenWorkRuntime",
-      "scheduling_policy": "durable_object",
-      "images": {
-        "workRuntime": {
-          "dockerfile": "../container/Dockerfile.work-runtime",
-          "build_context": ".."
-        }
-      }
-    }
-  ],
-  "durable_objects": {
-    "bindings": [
-      {
-        "name": "NGEN_EXECUTION",
-        "class_name": "NgenExecutionContainer"
-      },
-      {
-        "name": "NGEN_VERIFICATION",
-        "class_name": "NgenVerificationContainer"
-      },
-      {
-        "name": "NGEN_WORK_JOURNAL",
-        "class_name": "NgenWorkJournal"
-      },
-      {
-        "name": "NGEN_WORK_RUNTIME",
-        "class_name": "NgenWorkRuntime"
-      }
-    ]
-  },
   "exports": {
     "NgenExecutionContainer": {
       "type": "durable-object",
@@ -98,5 +39,50 @@
       "type": "durable-object",
       "storage": "sqlite"
     }
+  },
+  "previews": {
+    "version_metadata": {
+      "binding": "CF_VERSION_METADATA"
+    },
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "NGEN_EXECUTION",
+          "class_name": "NgenExecutionContainer"
+        },
+        {
+          "name": "NGEN_VERIFICATION",
+          "class_name": "NgenVerificationContainer"
+        },
+        {
+          "name": "NGEN_WORK_JOURNAL",
+          "class_name": "NgenWorkJournal"
+        },
+        {
+          "name": "NGEN_WORK_RUNTIME",
+          "class_name": "NgenWorkRuntime"
+        }
+      ]
+    },
+    "containers": [
+      {
+        "class_name": "NgenExecutionContainer",
+        "image": "../container/Dockerfile.execution",
+        "max_instances": 2,
+        "instance_type": "basic"
+      },
+      {
+        "class_name": "NgenVerificationContainer",
+        "image": "../container/Dockerfile.verification",
+        "max_instances": 2,
+        "instance_type": "basic"
+      },
+      {
+        "class_name": "NgenWorkRuntime",
+        "image": "../container/Dockerfile.work-runtime",
+        "max_instances": 2,
+        "instance_type": "basic"
+      }
+    ]
   }
 }
