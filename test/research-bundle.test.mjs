@@ -149,3 +149,9 @@ test("proposed experiments must point to source-linked claims", () => {
   input.proposedExperiments[0].basedOnClaimIds = ["unknown-claim"];
   assert.throws(() => createResearchBundle(input), /unknown claim/i);
 });
+
+test("provider excerpt digest must match the exact retained excerpt bytes", () => {
+  const input = base();
+  input.sources[0].contentDigest = digest("different content");
+  assert.throws(() => createResearchBundle(input), /excerpt digest mismatch/i);
+});
