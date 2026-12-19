@@ -37,9 +37,9 @@ test("takeover surface is isolated and uses existing journaled agent APIs", () =
   assert.match(WEBAGENT_CONTROL_HTML, /Takeover &amp; handoff/);
   assert.match(WEBAGENT_CONTROL_HTML, /Submit as complete/);
   assert.match(WEBAGENT_CONTROL_CSS, /handoff-module/);
-  assert.match(WEBAGENT_CONTROL_JS, /endpoint\\('register'\\)/);
-  assert.match(WEBAGENT_CONTROL_JS, /endpoint\\('lease'\\)/);
-  assert.match(WEBAGENT_CONTROL_JS, /endpoint\\('settle'\\)/);
+  assert.match(WEBAGENT_CONTROL_JS, /endpoint\('register'\)/);
+  assert.match(WEBAGENT_CONTROL_JS, /endpoint\('lease'\)/);
+  assert.match(WEBAGENT_CONTROL_JS, /endpoint\('settle'\)/);
   assert.match(WEBAGENT_CONTROL_JS, /operator-authored-unverified/);
   assert.match(WEBAGENT_CONTROL_JS, /sessionStorage/);
 });
