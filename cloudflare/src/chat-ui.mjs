@@ -39,7 +39,7 @@ export const CHAT_HTML = `<!doctype html>
         <div class="welcome-mark"><span class="welcome-orbit"></span><span class="welcome-core">N</span></div>
         <div class="eyebrow">THE EVIDENCE-FIRST WORKSPACE</div>
         <h1>What are we<br><em>working on?</em></h1>
-        <p>One conversation. A real runtime. Every important action visible, every result backed by evidence.</p>
+        <p>One conversation. A clear view of model responses, runtime state and evidence when connected.</p>
         <div class="prompt-grid">
           <button class="prompt-card" data-prompt="Map the current NGEN architecture and identify the most important missing connections."><span class="prompt-icon">⌘</span><b>Understand the system</b><small>Map architecture, gaps and dependencies</small><span class="prompt-arrow">↗</span></button>
           <button class="prompt-card" data-prompt="Design a rigorous, safe BOLA/IDOR security research workflow using the synthetic benchmark."><span class="prompt-icon">⛨</span><b>Research a vulnerability</b><small>Probe, reproduce and prove safely</small><span class="prompt-arrow">↗</span></button>
@@ -63,7 +63,7 @@ export const CHAT_HTML = `<!doctype html>
   </main>
 
   <aside class="activity-panel" id="activity-panel">
-    <div class="activity-header"><div><div class="panel-eyebrow">OBSERVABILITY</div><h2>Live activity</h2></div><span class="live-badge"><i></i> LIVE</span></div>
+    <div class="activity-header"><div><div class="panel-eyebrow">OBSERVABILITY</div><h2>Activity</h2></div><span class="live-badge"><i></i> REQUEST TRACE</span></div>
     <div class="work-card"><div class="work-card-top"><span class="work-symbol">◈</span><span class="work-state" id="work-state">IDLE</span></div><b id="work-title">No active work</b><p id="work-description">Chat requests are not Work objects. Runtime integration is still pending.</p></div>
     <div class="timeline-heading"><span>REQUEST TRACE</span><span id="event-total">0 events</span></div>
     <div class="timeline" id="timeline"><div class="timeline-empty">Waiting for your first message.</div></div>
