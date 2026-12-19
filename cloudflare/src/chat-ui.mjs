@@ -198,9 +198,9 @@ async function sendMessage(value) {
     while(true) {
       const {done,value}=await reader.read(); if(done) break;
       buffer+=decoder.decode(value,{stream:true});
-      const parts=buffer.split('\n\n'); buffer=parts.pop() || '';
+      const parts=buffer.split('\\n\\n'); buffer=parts.pop() || '';
       for(const part of parts) {
-        for(const line of part.split('\n')) {
+        for(const line of part.split('\\n')) {
           if(!line.startsWith('data:')) continue;
           const data=line.slice(5).trim(); if(!data || data==='[DONE]') continue;
           let packet; try{packet=JSON.parse(data)}catch{continue}
@@ -224,7 +224,7 @@ async function sendMessage(value) {
     $('work-description').textContent='The model responded. No Work object, execution or independent verification was created.';
   } catch(error) {
     if(error.name==='AbortError') {
-      responseNode.textContent += responseNode.textContent ? '\n\n[Response stopped.]' : 'Response stopped.';
+      responseNode.textContent += responseNode.textContent ? '\\n\\n[Response stopped.]' : 'Response stopped.';
       addEvent('Response stopped','The active browser request was cancelled.','done');
     } else {
       responseNode.textContent=responseNode.textContent || 'I could not complete the request: '+error.message;
@@ -312,10 +312,10 @@ async function followWorkStream(workId) {
   while(true) {
     const {done,value}=await reader.read(); if(done) break;
     buffer+=decoder.decode(value,{stream:true});
-    const frames=buffer.split('\n\n'); buffer=frames.pop()||'';
+    const frames=buffer.split('\\n\\n'); buffer=frames.pop()||'';
     for(const frame of frames) {
       let kind='message', data='';
-      for(const line of frame.split('\n')) { if(line.startsWith('event:')) kind=line.slice(6).trim(); else if(line.startsWith('data:')) data+=line.slice(5).trim(); }
+      for(const line of frame.split('\\n')) { if(line.startsWith('event:')) kind=line.slice(6).trim(); else if(line.startsWith('data:')) data+=line.slice(5).trim(); }
       if(!data) continue;
       let payload; try{payload=JSON.parse(data)}catch{continue}
       if(kind==='work') {
