@@ -84,7 +84,7 @@ function makeInspectionPayload(state) {
   };
 }
 
-function makeHarness({ configured = true, journalEvents = [] } = {}) {
+function makeHarness({ configured = true, journalEvents = [], githubConnected = true } = {}) {
   const values = new Map();
   const evidence = new Map();
   const journalReceipts = [];
@@ -96,6 +96,7 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
   let inactivityTimeout;
   let runtimeState = "READY";
   const alarms = [];
+  let githubConnectionReady = githubConnected;
   const container = {
     images: { workRuntime: image },
     running: false,
@@ -191,6 +192,11 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
             }), true);
             if (request.method === "POST") {
               const input = await request.json();
+              if (typeof input.eventId !== "string" || !input.eventId ||
+                  typeof input.type !== "string" || !input.type ||
+                  !input.payload || typeof input.payload !== "object" || Array.isArray(input.payload)) {
+                return Response.json({ error: "invalid_journal_event" }, { status: 400 });
+              }
               const event = {
                 ...input, at: input.at ?? "2026-12-19T00:00:00.000Z",
                 sequence: journalReceipts.length + 1,
@@ -216,7 +222,7 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
     NGEN_SNAPSHOTS: configured ? {
       async put(key, bytes) { evidence.set(key, Buffer.from(bytes)); return { key }; },
       async get(key) {
-        if (key === "connections/github-app/v1.enc") return { async text() { return encryptedGitHubConnection; } };
+        if (key === "connections/github-app/v1.enc") return githubConnectionReady ? { async text() { return encryptedGitHubConnection; } } : null;
         const bytes = evidence.get(key);
         return bytes ? { async arrayBuffer() { return Uint8Array.from(bytes).buffer; } } : null;
       },
@@ -231,6 +237,7 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
     get inactivityTimeout() { return inactivityTimeout; },
     get alarms() { return alarms; },
     set runtimeState(value) { runtimeState = value; },
+    connectGitHub() { githubConnectionReady = true; },
   };
 }
 
