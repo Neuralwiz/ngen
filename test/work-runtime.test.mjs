@@ -132,6 +132,7 @@ test("Work runtime composes the kernel, independent providers, R2 artifacts, jou
 test("Work runtime rejects path, command, budget and request-shape escalation before running", async (t) => {
   const workspaceRoot = await makeWorkspace();
   t.after(() => rm(workspaceRoot, { recursive: true, force: true }));
+  const capture = { events: [] };
   const runtime = createWorkRuntime({
     endpoint: "https://ngen.cryptchat.chat",
     bridgeToken,
@@ -146,7 +147,7 @@ test("Work runtime rejects path, command, budget and request-shape escalation be
     verificationCommandIds: ["fixture.verify"],
     limits: { maxOperations: 8, maxDurationMs: 30_000 },
     fetchAdapters,
-    factories: makeFactories({ events: [] }),
+    factories: makeFactories(capture),
   });
   await assert.rejects(() => runtime.run({
     id: workId, goal: "escape", allowedPaths: ["../secrets"], observePaths: ["../secrets"],
@@ -155,10 +156,11 @@ test("Work runtime rejects path, command, budget and request-shape escalation be
     id: workId, goal: "outside", allowedPaths: ["src"], observePaths: ["src"],
     executionCommandIds: ["shell.exec"],
   }), /unsupported fields/);
-  await assert.rejects(() => runtime.run({
-    id: workId, goal: "overspend", allowedPaths: ["src"], observePaths: ["src"],
-    budget: { maxOperations: 99 },
-  }), /positive safe integer/);
+  await runtime.run({
+    id: workId, goal: "budget clamp", allowedPaths: ["src"], observePaths: ["src"],
+    budget: { maxOperations: 99, maxDurationMs: 900_000 },
+  });
+  assert.deepEqual(capture.work.budget, { maxOperations: 8, maxDurationMs: 30_000 });
 });
 
 test("Work runtime requires all internal gateways and an independent verifier command", async (t) => {
@@ -166,13 +168,15 @@ test("Work runtime requires all internal gateways and an independent verifier co
   t.after(() => rm(workspaceRoot, { recursive: true, force: true }));
   assert.throws(() => createWorkRuntime({
     endpoint: "https://ngen.cryptchat.chat", bridgeToken, workId, workspaceRoot,
-    allowedPaths: ["src"], observePaths: ["src"], commands: {},
-    executionCommandIds: [], verificationCommandIds: ["missing"],
+    allowedPaths: ["src"], observePaths: ["src"],
+    commands: { "fixture.verify": { executable: process.execPath, args: [], timeoutMs: 1000, maxOutputBytes: 1024 } },
+    executionCommandIds: [], verificationCommandIds: ["fixture.verify"],
     fetchAdapters: { ...fetchAdapters, journal: undefined },
   }), /five Worker-intercepted fetch adapters/);
   assert.throws(() => createWorkRuntime({
     endpoint: "https://ngen.cryptchat.chat", bridgeToken, workId, workspaceRoot,
-    allowedPaths: ["src"], observePaths: ["src"], commands: {},
+    allowedPaths: ["src"], observePaths: ["src"],
+    commands: { "fixture.verify": { executable: process.execPath, args: [], timeoutMs: 1000, maxOutputBytes: 1024 } },
     executionCommandIds: [], verificationCommandIds: [],
     fetchAdapters,
   }), /separate verification command allowlist/);
