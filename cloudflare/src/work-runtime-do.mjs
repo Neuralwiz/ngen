@@ -421,11 +421,6 @@ export class NgenWorkRuntime {
     const keys = ["workId","goal","owner","repo","branch","commitSha","allowedPaths","readOnlyPaths","observePaths","budget"];
     const keysWithoutCommit = keys.filter((key) => key !== "commitSha");
     if (!(exactKeys(input, keys) || exactKeys(input, keysWithoutCommit)) || !validWorkId(input.workId) || request.headers.get("x-ngen-work-id") !== input.workId || typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2000 || !validRepoIdentity(input.owner) || !validRepoIdentity(input.repo) || typeof input.branch !== "string" || !input.branch.trim() || input.branch.length > 256 || /[\r\n\0]/.test(input.branch) || (input.commitSha !== undefined && !validGitSha(input.commitSha)) || !Array.isArray(input.allowedPaths) || input.allowedPaths.length < 1 || input.allowedPaths.length > 64 || !Array.isArray(input.readOnlyPaths) || input.readOnlyPaths.length > 64 || !Array.isArray(input.observePaths) || input.observePaths.length < 1 || input.observePaths.length > 64 || !input.budget || typeof input.budget !== "object" || Array.isArray(input.budget) || !exactKeys(input.budget, ["maxOperations","maxDurationMs"]) || !Number.isSafeInteger(input.budget.maxOperations) || input.budget.maxOperations < 1 || input.budget.maxOperations > 32 || !Number.isSafeInteger(input.budget.maxDurationMs) || input.budget.maxDurationMs < 1000 || input.budget.maxDurationMs > 120000) return json({ error: "invalid_github_work_request" }, 400);
-    let githubConnection;
-    try { githubConnection = await readGitHubAppConnection(this.env); } catch {
-      return json({ error: "github_app_connection_unavailable" }, 503);
-    }
-    if (!githubConnection) return json({ error: "github_app_not_configured", missing: ["github_app_installation"] }, 503);
     let allowedPaths, readOnlyPaths, observePaths;
     try {
       allowedPaths = [...new Set(input.allowedPaths.map(normalizeRepoScope))].sort();
@@ -435,6 +430,97 @@ export class NgenWorkRuntime {
       const readable = [...allowedPaths, ...readOnlyPaths];
       if (observePaths.some((o) => !readable.some((s) => withinRepoScope(o, s)))) throw new Error("observed_scope_not_granted");
     } catch (error) { return json({ error: error.message || "invalid_repository_scope" }, 400); }
+
+    let githubConnection;
+    try { githubConnection = await readGitHubAppConnection(this.env); } catch {
+      return json({ error: "github_app_connection_unavailable" }, 503);
+    }
+    if (!githubConnection) {
+      if (!this.env.NGEN_SNAPSHOTS || !this.env.NGEN_WORK_JOURNAL ||
+          typeof this.env.NGEN_OPERATOR_TOKEN !== "string" || this.env.NGEN_OPERATOR_TOKEN.length < 32) {
+        return json({ error: "connection_checkpoint_not_configured" }, 503);
+      }
+      const pendingGitHubRequest = {
+        workId: input.workId,
+        goal: input.goal.trim(),
+        owner: input.owner,
+        repo: input.repo,
+        branch: input.branch,
+        ...(input.commitSha ? { commitSha: input.commitSha } : {}),
+        allowedPaths,
+        readOnlyPaths,
+        observePaths,
+        budget: input.budget,
+      };
+      const pendingGitHubRequestHash = await sha256Hex(canonicalJson(pendingGitHubRequest));
+      const created = {
+        workId: input.workId,
+        sourceKind: "connection",
+        connectionProvider: "github",
+        pendingGitHubRequest,
+        pendingGitHubRequestHash,
+        workSpec: {
+          workId: input.workId,
+          goal: input.goal.trim(),
+          allowedPaths,
+          readOnlyPaths,
+          observePaths,
+          budget: input.budget,
+          sourceProvenance: {
+            kind: "github-pending",
+            owner: input.owner,
+            repo: input.repo,
+            ref: input.branch,
+            requestedCommitSha: input.commitSha ?? null,
+          },
+        },
+        status: "AWAITING_CONNECTION",
+        connection: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      const pending = await this.ctx.blockConcurrencyWhile(async () => {
+        const existing = await this.ctx.storage.get("work-state");
+        if (existing) {
+          if (existing.workId === input.workId && existing.sourceKind === "connection" &&
+              existing.status === "AWAITING_CONNECTION" && existing.pendingGitHubRequestHash === pendingGitHubRequestHash) {
+            return { state: existing, created: false };
+          }
+          throw new Error("work_already_prepared");
+        }
+        await this.ctx.storage.put("work-state", created);
+        return { state: created, created: true };
+      }).catch((error) => error);
+      if (pending instanceof Error) return json({ error: "work_already_prepared" }, 409);
+      if (pending.created) {
+        try {
+          await this.appendJournalEvent({
+            eventId: "connection-required-" + crypto.randomUUID(),
+            type: "connection.required",
+            at: new Date().toISOString(),
+            payload: {
+              provider: "github",
+              owner: input.owner,
+              repo: input.repo,
+              branch: input.branch,
+              goal: input.goal.trim(),
+              reason: "github_app_installation_missing",
+            },
+          });
+        } catch {
+          await this.ctx.storage.delete("work-state");
+          return json({ error: "connection_journal_unavailable" }, 503);
+        }
+      }
+      return json({
+        workId: input.workId,
+        status: "AWAITING_CONNECTION",
+        connectionRequired: true,
+        provider: "github",
+        goal: input.goal.trim(),
+        source: { owner: input.owner, repo: input.repo, branch: input.branch },
+      }, 202);
+    }
     const bridgeToken = randomHex(32);
     const gateway = this.ctx.exports?.GitHubReadGateway?.({ props: { owner: input.owner, repo: input.repo, workId: input.workId, bridgeToken } });
     if (!gateway || typeof gateway.fetch !== "function") return json({ error: "github_gateway_unavailable" }, 503);
