@@ -1,3 +1,4 @@
+import { isAuthorizedInternalCapability } from "../work-journal-protocol.mjs";
 const SNAPSHOT_SCHEMA = "ngen.workspace-snapshot.v1";
 const MAX_ENTRIES = 3_000;
 const MAX_FILE_BYTES = 1_048_576;
@@ -70,14 +71,25 @@ async function validateManifest(manifest) {
   return { canonical, snapshotSha256: actual, totalBytes, blobDigests: [...digests] };
 }
 
+function snapshotCapabilityScope(request) {
+  const url = new URL(request.url);
+  if (url.pathname === "/internal/v1/snapshots" && request.method === "POST") return "snapshot:reserve";
+  if (/^\\/internal\\/v1\\/snapshots\\/ngen1_[a-f0-9]{32}\\/blobs\\/[a-f0-9]{64}$/.test(url.pathname) && request.method === "PUT") return "snapshot:blob:write";
+  if (/^\\/internal\\/v1\\/snapshots\\/ngen1_[a-f0-9]{32}\\/commit$/.test(url.pathname) && request.method === "POST") return "snapshot:commit";
+  if ((/^\\/internal\\/v1\\/snapshots\\/ngen1_[a-f0-9]{32}\\/manifest$/.test(url.pathname) ||
+       /^\\/internal\\/v1\\/snapshots\\/ngen1_[a-f0-9]{32}\\/blobs\\/[a-f0-9]{64}$/.test(url.pathname)) &&
+      request.method === "GET") return "snapshot:read";
+  return null;
+}
+
 export async function isAuthorizedSnapshotRequest(request, env) {
-  const expected = env.NGEN_SNAPSHOT_INGEST_TOKEN;
-  const supplied = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-  if (typeof expected !== "string" || expected.length < 32 || !supplied) return false;
-  const [a, b] = await Promise.all([sha256(encoder.encode(expected)), sha256(encoder.encode(supplied))]);
-  let difference = 0;
-  for (let index = 0; index < a.length; index += 1) difference |= a.charCodeAt(index) ^ b.charCodeAt(index);
-  return difference === 0;
+  const workId = request.headers.get("x-ngen-work-id");
+  const attemptId = request.headers.get("x-ngen-attempt-id");
+  const scope = snapshotCapabilityScope(request);
+  if (!scope || !safeId(workId) || !safeAttemptId(attemptId)) return false;
+  return isAuthorizedInternalCapability(request, env.NGEN_OPERATOR_TOKEN, {
+    audience: "snapshot-store", workId, attemptId, scope,
+  });
 }
 
 async function readBoundedBytes(request, maxBytes) {
