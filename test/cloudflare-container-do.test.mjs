@@ -33,7 +33,7 @@ test("execution and verification use distinct Durable Object classes and digest-
   assert.deepEqual(Object.keys(NgenExecutionContainer.commandRegistry), [
     "ngen.github.node-tests", "ngen.node-tests", "ngen.syntax-check", "ngen.bootstrap-demo", "ngen.bola-readonly-probe",
   ]);
-  assert.deepEqual(Object.keys(NgenVerificationContainer.commandRegistry), ["ngen.verify-node-tests"]);
+  assert.deepEqual(Object.keys(NgenVerificationContainer.commandRegistry), ["ngen.github.node-tests", "ngen.verify-node-tests"]);
   assert.notEqual(NgenExecutionContainer.commandRegistry, NgenVerificationContainer.commandRegistry);
 });
 
