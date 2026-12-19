@@ -2,6 +2,8 @@ const ID = /^[a-zA-Z0-9._:-]{1,128}$/;
 const ROLES = new Set(["mission", "scout", "observer", "builder", "red-team", "experimenter", "verifier"]);
 const TASK_STATES = new Set(["queued", "leased", "completed", "failed", "inconclusive"]);
 const MAX_MESSAGE_BYTES = 32 * 1024;
+const MAX_TASKS = 128;
+const MAX_MESSAGES = 512;
 
 function assertId(value, name) {
   if (typeof value !== "string" || !ID.test(value)) throw new TypeError(name + " must be a stable identifier");
@@ -53,7 +55,7 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
 
   async function createTask({ taskId, title, requiredCapabilities = [], dependencies = [], resourceKeys = [], delegatedScope = [] }) {
     assertId(taskId, "taskId");
-    if (tasks.has(taskId) || typeof title !== "string" || !title.trim() || title.length > 500) throw new Error("Invalid or duplicate task");
+    if (tasks.has(taskId) || tasks.size >= MAX_TASKS || typeof title !== "string" || !title.trim() || title.length > 500) throw new Error("Invalid, duplicate, or over-capacity task");
     assertArray(requiredCapabilities, "requiredCapabilities");
     assertArray(dependencies, "dependencies");
     assertArray(resourceKeys, "resourceKeys");
@@ -108,7 +110,7 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     if (typeof kind !== "string" || !ID.test(kind) || typeof body !== "string" || !body.trim() || Buffer.byteLength(body, "utf8") > MAX_MESSAGE_BYTES) {
       throw new TypeError("Invalid or oversized agent message");
     }
-    if (messages.has(messageId)) throw new Error("Duplicate agent message");
+    if (messages.has(messageId) || messages.size >= MAX_MESSAGES) throw new Error("Duplicate or over-capacity agent message");
     await emit("agent.message.sent", { messageId, from, to, taskId, kind, body, trust: "untrusted-data" });
     messages.add(messageId);
     return Object.freeze({ messageId, from, to, taskId, kind, body, trust: "untrusted-data" });
@@ -170,11 +172,16 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
 
   function contextSnapshot() {
     return Object.freeze({
-      agents: [...agents.values()].map(({ agentId, role, capabilities, trustDomain }) => ({ agentId, role, capabilities: [...capabilities], trustDomain })),
-      tasks: [...tasks.values()].map(({ taskId, title, requiredCapabilities, dependencies, state, lease }) => ({
-        taskId, title, requiredCapabilities: [...requiredCapabilities], dependencies: [...dependencies],
-        state, leasedTo: lease?.agentId ?? null, leaseExpiresAt: lease?.expiresAt ?? null,
+      agents: [...agents.values()].slice(0, 8).map(({ agentId, role, capabilities, trustDomain }) => ({
+        agentId, role, capabilities: capabilities.slice(0, 8), trustDomain,
       })),
+      tasks: [...tasks.values()].slice(-8).map(({ taskId, title, requiredCapabilities, dependencies, state, lease }) => ({
+        taskId, title: title.slice(0, 120), requiredCapabilities: requiredCapabilities.slice(0, 8),
+        dependencies: dependencies.slice(0, 8), state, leasedTo: lease?.agentId ?? null,
+        leaseExpiresAt: lease?.expiresAt ?? null,
+      })),
+      omittedAgentCount: Math.max(0, agents.size - 8),
+      omittedTaskCount: Math.max(0, tasks.size - 8),
     });
   }
 
