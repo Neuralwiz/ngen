@@ -16,6 +16,8 @@ export async function createGitHubWorkspaceBootstrap({
   fetchImpl = globalThis.fetch,
   workspaceParent,
   limits,
+  includePaths,
+  expectedSourceDigest,
 } = {}) {
   if (typeof branch !== "string" || !branch.trim() || branch.length > 256 ||
       /[\r\n\0]/.test(branch)) {
@@ -43,6 +45,7 @@ export async function createGitHubWorkspaceBootstrap({
       repo,
       ref: branch,
       expectedCommitSha: commitSha,
+      ...(includePaths ? { includePaths } : {}),
       ...(workspaceParent ? { workspaceParent } : {}),
     });
     if (workspace.owner !== owner || workspace.repo !== repo ||
@@ -53,10 +56,26 @@ export async function createGitHubWorkspaceBootstrap({
         !/^[a-f0-9]{64}$/.test(workspace.sourceDigest ?? "")) {
       throw new Error("github_workspace_source_identity_mismatch");
     }
+    const manifestFiles = workspace.files.map(({ path: filePath, gitBlobSha, byteLength, mode }) => ({
+      path: filePath, gitBlobSha, byteLength, mode,
+    }));
+    const expectedManifest = {
+      schemaVersion: "ngen.github-source-manifest.v1",
+      owner, repo, ref: branch, commitSha: workspace.commitSha,
+      treeSha: workspace.treeSha, files: manifestFiles, totalBytes: workspace.totalBytes,
+    };
+    const canonicalize = (value) => Array.isArray(value) ? value.map(canonicalize) :
+      value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])])) : value;
+    const { createHash } = await import("node:crypto");
+    const manifestDigest = createHash("sha256").update(JSON.stringify(canonicalize(expectedManifest))).digest("hex");
+    if (expectedSourceDigest && manifestDigest !== expectedSourceDigest) {
+      throw new Error("github_workspace_manifest_digest_mismatch");
+    }
     let disposed = false;
     return Object.freeze({
       workspace,
       sourceProvenance: workspace.sourceProvenance,
+      sourceManifestDigest: manifestDigest,
       async dispose() {
         if (disposed) return false;
         disposed = true;
