@@ -203,7 +203,7 @@ export default {
       let input;
       try { input = await readBoundedJson(request, 16 * 1024); }
       catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
-      if (!exactKeys(input, ["goal","owner","repo","branch","commitSha","allowedPaths","readOnlyPaths","observePaths","budget"])) return json({ error: "invalid_github_work_request" }, 400);
+      if (!(exactKeys(input, ["goal","owner","repo","branch","commitSha","allowedPaths","readOnlyPaths","observePaths","budget"]) || exactKeys(input, ["goal","owner","repo","branch","allowedPaths","readOnlyPaths","observePaths","budget"]))) return json({ error: "invalid_github_work_request" }, 400);
       const workId = crypto.randomUUID();
       const stub = workRuntimeStub(env, workId);
       if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
