@@ -85,7 +85,9 @@ export function createResearchPlan(input) {
 }
 
 export function assertResearchPlan(plan) {
-  if (!plan || typeof plan !== "object") throw new TypeError("ResearchPlan is required");
+  exactKeys(plan, ["schema", "workId", "experimentId", "contractDigest", "provider", "createdAt",
+    "maxParallelTasks", "allowedDomains", "tasks", "digest"], "ResearchPlan");
+  if (plan.schema !== "ngen/research-plan.v1") throw new TypeError("Unsupported ResearchPlan schema");
   const { digest, ...body } = plan;
   assertDigest(digest, "ResearchPlan digest");
   const rebuilt = createResearchPlan({
@@ -177,6 +179,23 @@ export async function runResearchMesh({
             !Array.isArray(response.proposedExperiments) || !Array.isArray(response.limitations)) {
           throw new TypeError("Provider result collections must be arrays");
         }
+        createResearchBundle({
+          schema: "ngen/research-bundle.v1",
+          workId: plan.workId,
+          experimentId: plan.experimentId,
+          contractDigest: plan.contractDigest,
+          provider: plan.provider,
+          createdAt: new Date().toISOString(),
+          tasks: [{
+            taskId: task.taskId, role: task.role, queryDigest: task.queryDigest,
+            status: response.status, sourceIds: response.sources.map((source) => source.sourceId),
+            claimIds: response.claims.map((claim) => claim.claimId), errorCode: null,
+          }],
+          sources: response.sources,
+          claims: response.claims,
+          proposedExperiments: response.proposedExperiments,
+          limitations: response.limitations,
+        });
         results[index] = { task, ...response, errorCode: null };
         await store.appendEvent({ workId: plan.workId, type: "research.task_completed", payload: {
           planDigest: plan.digest, taskId: task.taskId, role: task.role, queryDigest: task.queryDigest,
