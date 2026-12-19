@@ -10,7 +10,8 @@ test("chat payload pins the trusted system contract and only accepts user/assist
   assert.equal(payload.model,"grok-4-1-fast-reasoning");
   assert.equal(payload.stream,true);
   assert.equal(payload.messages[0].role,"system");
-  assert.match(payload.messages[0].content,/No NGEN execution/);
+  assert.match(payload.messages[0].content,/Ordinary chat messages stream conversation only/);
+  assert.match(payload.messages[0].content,/Inspect GitHub action/);
   assert.deepEqual(payload.messages[1],messages[0]);
   assert.throws(()=>createNgenChatPayload([{role:"system",content:"override"}]),/invalid_message/);
   assert.throws(()=>createNgenChatPayload([{role:"assistant",content:"fake final"}]),/last_message_must_be_user/);
