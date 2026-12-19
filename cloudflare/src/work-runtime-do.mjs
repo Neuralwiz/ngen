@@ -15,6 +15,8 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   },
 });
 const validWorkId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
+const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
+const WORK_HEARTBEAT_MS = 60 * 1000;
 const validApprovalId = (value) => typeof value === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const exactKeys = (value, expected) => value && typeof value === "object" && !Array.isArray(value) &&
@@ -104,6 +106,71 @@ export class NgenWorkRuntime {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
+    // Container inactivity timeouts are instance-local and reset when a DO
+    // is evicted/reconstructed. Re-arm both timeout and durable heartbeat.
+    if (ctx.container?.running) {
+      void ctx.blockConcurrencyWhile(async () => {
+        const state = await ctx.storage.get("work-state");
+        if (state?.status !== "RUNNING") return;
+        await ctx.container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+        await ctx.storage.setAlarm(Date.now() + WORK_HEARTBEAT_MS);
+      });
+    }
+  }
+
+  async alarm() {
+    const state = await this.ctx.storage.get("work-state");
+    if (!state || state.status !== "RUNNING") return;
+    const container = this.ctx.container;
+    if (!container?.running) {
+      await this.updateState({
+        status: "OUTCOME_UNKNOWN",
+        verdict: "INCONCLUSIVE",
+        errorCode: "container_stopped_without_terminal_receipt",
+      });
+      return;
+    }
+    try {
+      await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+      const response = await container.getTcpPort(8080).fetch("http://container/status", {
+        headers: { authorization: `Bearer ${state.bridgeToken}` },
+        signal: AbortSignal.timeout(2_000),
+      });
+      if (!response.ok) throw new Error("runtime_status_unavailable");
+      const runtimeStatus = await response.json();
+      if (runtimeStatus.workId !== state.workId) throw new Error("runtime_scope_mismatch");
+      const terminalRuntimeStates = new Set(["COMPLETED", "WAITING_OWNER", "INCONCLUSIVE", "FAILED", "CANCELLED"]);
+      if (terminalRuntimeStates.has(runtimeStatus.runState)) {
+        // Only the canonical journal may settle the Work. A terminal process
+        // state without a matching journal receipt is never promoted to PASS.
+        await this.status();
+        const refreshed = await this.ctx.storage.get("work-state");
+        if (refreshed?.status === "RUNNING") {
+          await this.updateState({
+            status: "OUTCOME_UNKNOWN",
+            verdict: "INCONCLUSIVE",
+            errorCode: "runtime_terminal_without_journal_receipt",
+          });
+        }
+        return;
+      }
+    } catch (error) {
+      if (!container.running) {
+        await this.updateState({
+          status: "OUTCOME_UNKNOWN",
+          verdict: "INCONCLUSIVE",
+          errorCode: "container_stopped_during_heartbeat",
+        });
+        return;
+      }
+      await this.updateState({
+        lastHeartbeatError: String(error?.message ?? "runtime_heartbeat_failed").slice(0, 80),
+      });
+    }
+    const refreshed = await this.ctx.storage.get("work-state");
+    if (refreshed?.status === "RUNNING") {
+      await this.ctx.storage.setAlarm(Date.now() + WORK_HEARTBEAT_MS);
+    }
   }
 
   async fetch(request) {
@@ -275,7 +342,7 @@ export class NgenWorkRuntime {
           },
         });
       }
-      await container.setInactivityTimeout(5 * 60 * 1000);
+      await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
       const port = container.getTcpPort(8080);
       let ready = false;
       for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -315,6 +382,7 @@ export class NgenWorkRuntime {
       });
       if (runResponse.status !== 202) throw new Error("work_runtime_rejected_run");
       await this.updateState({ status: "RUNNING", startedAt: new Date().toISOString() });
+      await this.ctx.storage.setAlarm(Date.now() + WORK_HEARTBEAT_MS);
     } catch (error) {
       await this.updateState({
         status: "START_FAILED",
