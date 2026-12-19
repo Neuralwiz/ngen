@@ -291,6 +291,10 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(plan.scope.networkAccess, false);
   assert.equal(plan.scope.credentialsAccess, false);
   assert.equal(plan.scope.githubWrites, false);
+  assert.equal(plan.scope.testPolicy, "node-test-runner-no-dependency-install");
+  assert.equal(plan.scope.dependencyInstallAllowed, false);
+  assert.equal(plan.scope.packageManagerCommandsAllowed, false);
+  assert.equal(plan.scope.verificationProviderDistinct, true);
 
   const wrongExecutionApproval = await h.runtime.fetch(apiRequest("/approve-execution", "POST", {
     workId, approvalId: plan.approvalId, specHash: "0".repeat(64),
