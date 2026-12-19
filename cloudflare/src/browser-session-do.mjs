@@ -114,7 +114,7 @@ export class NgenBrowserSession {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (!["/start", "/status", "/view", "/handoff", "/resume", "/close"].includes(url.pathname) ||
+    if (!["/start", "/status", "/view", "/handoff", "/resume", "/inspect", "/close"].includes(url.pathname) ||
         url.search || (["/status", "/view"].includes(url.pathname) ? request.method !== "GET" : request.method !== "POST")) {
       return json({ error: "not_found_or_method_not_allowed" }, 404);
     }
@@ -129,6 +129,7 @@ export class NgenBrowserSession {
       try {
         const input = await readJson(request);
         if (url.pathname === "/start") return this.start(workId, input);
+        if (url.pathname === "/inspect") return this.inspect(workId, input);
         if (url.pathname === "/handoff") return this.handoff(workId, input);
         if (url.pathname === "/resume") return this.resume(workId, input);
       } catch (error) {
@@ -342,6 +343,97 @@ export class NgenBrowserSession {
       });
     } catch (error) {
       return json({ error: String(error?.message ?? "browser_resume_failed").slice(0, 96) }, 503);
+    }
+  }
+
+  async inspect(workId, input) {
+    if (!exactKeys(input, [])) return json({ error: "invalid_inspection_request" }, 400);
+    const state = await this.ctx.storage.get("browser-session");
+    if (state && state.workId !== workId) return json({ error: "browser_work_scope_mismatch" }, 403);
+    if (!state || !state.sessionId || !["RUNNING", "WAITING_FOR_HUMAN", "OPERATOR_RETURNED", "NEEDS_REVIEW"].includes(state.state)) {
+      return json({ error: "browser_session_not_available_for_inspection" }, 409);
+    }
+    try {
+      const target = await this.readTarget(state);
+      if (!target) return json({ error: "browser_session_expired" }, 410);
+      const response = await this.env.NGEN_BROWSER.script(
+        `async ({ page }) => await page.evaluate(() => {
+          const clean = (value, limit = 180) => String(value || "").replace(/\\s+/g, " ").trim().slice(0, limit);
+          const safeUrl = (value) => {
+            try { const url = new URL(value); return url.origin + url.pathname; }
+            catch { return null; }
+          };
+          const bodyText = clean(document.body?.innerText || "", 12000);
+          const controls = Array.from(document.querySelectorAll("button,[role=" + JSON.stringify("button") + "],input,textarea,select,a[href]"))
+            .slice(0, 80)
+            .map((element) => {
+              const labels = Array.from(element.labels || []).map((label) => label.innerText || "").join(" ");
+              const label = clean(element.getAttribute("aria-label") || element.getAttribute("title") ||
+                labels || element.innerText || element.getAttribute("placeholder") || "");
+              const item = {
+                kind: element.tagName.toLowerCase(),
+                role: clean(element.getAttribute("role") || ""),
+                label,
+                disabled: Boolean(element.disabled),
+              };
+              if (element.tagName === "A") item.href = safeUrl(element.href);
+              if (element.tagName === "INPUT") item.inputType = clean(element.type || "text", 24);
+              return item;
+            });
+          return {
+            title: clean(document.title, 180),
+            url: location.origin + location.pathname,
+            text: bodyText,
+            controls,
+          };
+        })`,
+        { sessionId: state.sessionId, targetId: state.targetId, library: "playwright", timeout: 15_000 },
+      );
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.success || !payload.result || typeof payload.result.text !== "string") {
+        return json({ error: "browser_observation_failed" }, 503);
+      }
+      const observation = payload.result;
+      const currentUrl = new URL(observation.url);
+      if (currentUrl.protocol !== "https:" || !hostMatches(currentUrl.hostname.toLowerCase(), state.allowedDomains)) {
+        return json({ error: "browser_target_outside_guardrails" }, 403);
+      }
+      const digestBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(observation.text));
+      const textSha256 = [...new Uint8Array(digestBytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      const controls = Array.isArray(observation.controls) ? observation.controls.slice(0, 80) : [];
+      const next = {
+        ...state,
+        lastObservedAt: nowIso(),
+        lastObservedDigest: textSha256,
+        lastObservedTextLength: observation.text.length,
+        lastObservedControlsCount: controls.length,
+      };
+      await this.appendJournal(workId, "browser.page.observed", {
+        provider: "cloudflare.browser-run",
+        hostname: state.hostname,
+        currentHostname: currentUrl.hostname.toLowerCase(),
+        pageOrigin: currentUrl.origin,
+        textSha256,
+        textLength: observation.text.length,
+        controlsCount: controls.length,
+        sourceTrust: "untrusted_page_content",
+        independentVerification: "not_performed",
+      });
+      await this.ctx.storage.put("browser-session", next);
+      return json({
+        state: next.state,
+        observation: {
+          title: typeof observation.title === "string" ? observation.title.slice(0, 180) : "",
+          url: currentUrl.origin + currentUrl.pathname,
+          text: observation.text.slice(0, 12_000),
+          controls,
+          textSha256,
+          trust: "untrusted_page_content",
+          independentVerification: "required",
+        },
+      });
+    } catch (error) {
+      return json({ error: String(error?.message ?? "browser_observation_failed").slice(0, 96) }, 503);
     }
   }
 
