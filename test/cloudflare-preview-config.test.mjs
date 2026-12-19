@@ -10,6 +10,7 @@ test("dedicated staging Worker isolates R2 and Container state from production",
   assert.equal(production.name, "ngen");
   assert.equal(production.workers_dev, false);
   assert.equal(preview.name, "ngen-preview");
+  assert.notEqual(preview.name, production.name);
   assert.equal(preview.workers_dev, true);
   assert.equal(Array.isArray(preview.routes) ? preview.routes.length : 0, 0);
   assert.equal(Object.hasOwn(preview, "previews"), false);
