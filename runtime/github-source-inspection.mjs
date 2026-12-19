@@ -196,7 +196,7 @@ export async function inspectGitHubWorkspace({ workspace, workId, maxFiles = MAX
     throw new TypeError("github_source_inspection_identity_invalid");
   }
   const root = await realpath(path.resolve(workspace.workspaceRoot));
-  const entries = [...workspace.files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const entries = [...workspace.files].sort((a, b) => a.path.localeCompare(b.path));
   let totalBytes = 0;
   const extensions = Object.create(null);
   const languages = Object.create(null);
