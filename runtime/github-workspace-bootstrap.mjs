@@ -71,10 +71,11 @@ export async function createGitHubWorkspaceBootstrap({
     if (expectedSourceDigest && manifestDigest !== expectedSourceDigest) {
       throw new Error("github_workspace_manifest_digest_mismatch");
     }
+    const sourceProvenance = Object.freeze({ ...workspace.sourceProvenance, sourceDigest: manifestDigest });
     let disposed = false;
     return Object.freeze({
       workspace,
-      sourceProvenance: workspace.sourceProvenance,
+      sourceProvenance,
       sourceManifestDigest: manifestDigest,
       async dispose() {
         if (disposed) return false;
