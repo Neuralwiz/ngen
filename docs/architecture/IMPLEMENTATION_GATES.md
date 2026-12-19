@@ -15,6 +15,9 @@ exercised.
 - [x] World projection and observation deduplication rebuilt from journal events.
 - [x] Bounded World Observer context and Agent Collective state injected into canonical planner decisions.
 - [x] Trusted `observeWorld` hook runs before DECIDE and records bounded outputs through the World Observer.
+- [x] Work-scoped file reads, allowlisted terminal results and independent verifier outcomes automatically enter the World Model.
+- [x] Repository/file contents and terminal output are explicitly marked untrusted evidence.
+- [x] Observation and agent mutation APIs close when the Work settles; one Work runtime instance cannot be replayed.
 - [x] Observation envelopes reject unknown fields and validate artifact references.
 - [x] Agent settlements are labeled unverified reports and cannot create Work PASS receipts.
 - [x] Planner decisions journal context/evidence digests and proposed-content digests without copying raw patches into decision receipts.
