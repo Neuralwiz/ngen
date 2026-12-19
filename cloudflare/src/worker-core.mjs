@@ -198,7 +198,8 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
-    if (url.hostname === env.NGEN_PUBLIC_CALLBACK_HOST && !GITHUB_CONNECTION_PUBLIC_PATHS.has(url.pathname)) {
+    if (url.hostname.endsWith(".workers.dev") &&
+        (url.hostname !== env.NGEN_PUBLIC_CALLBACK_HOST || !GITHUB_CONNECTION_PUBLIC_PATHS.has(url.pathname))) {
       return json({ error: "not_found" }, 404);
     }
     const githubConnectionResponse = await handleGitHubConnectionRequest(request, env, {
