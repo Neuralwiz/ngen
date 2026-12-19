@@ -7,7 +7,7 @@ import {
 } from "./github-connection-vault.mjs";
 import { createGitHubAppTokenBroker } from "./github-app-auth.mjs";
 
-const CALLBACK_PATHS = new Set([
+export const GITHUB_CONNECTION_PUBLIC_PATHS = new Set([
   "/api/connections/github/manifest",
   "/api/connections/github/callback",
   "/api/connections/github/setup",
@@ -119,6 +119,7 @@ export async function handleGitHubConnectionRequest(request, env, {
   workRuntimeStub,
   forwardWorkRuntime,
   fetchImpl = globalThis.fetch,
+  ctx,
 } = {}) {
   const url = new URL(request.url);
   const host = env.NGEN_PUBLIC_CALLBACK_HOST;
@@ -126,12 +127,12 @@ export async function handleGitHubConnectionRequest(request, env, {
 
   if (url.pathname === "/api/connections/github/start") {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-    const authError = await authorizeOperator?.(request, env);
+    const authError = await authorizeOperator?.(request, env, ctx);
     if (authError) return authError;
     if (!env.NGEN_WORK_RUNTIME || !env.NGEN_BROWSER_SESSIONS ||
         !env.NGEN_WORK_JOURNAL || !env.NGEN_SNAPSHOTS ||
         typeof env.NGEN_OPERATOR_TOKEN !== "string" || env.NGEN_OPERATOR_TOKEN.length < 32 ||
-        !isCallbackHost) {
+        !validHost(host)) {
       return json({ error: "github_connection_setup_not_configured" }, 503);
     }
     const workId = "connection-github-" + crypto.randomUUID();
@@ -179,7 +180,7 @@ export async function handleGitHubConnectionRequest(request, env, {
     return json({ workId, browserSession }, 201);
   }
 
-  if (!isCallbackHost || !CALLBACK_PATHS.has(url.pathname)) return null;
+  if (!isCallbackHost || !GITHUB_CONNECTION_PUBLIC_PATHS.has(url.pathname)) return null;
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
   if (typeof env.NGEN_OPERATOR_TOKEN !== "string" || env.NGEN_OPERATOR_TOKEN.length < 32 ||
       !env.NGEN_SNAPSHOTS || typeof fetchImpl !== "function") {
