@@ -80,7 +80,7 @@ button:disabled{cursor:not-allowed;opacity:.48}
 .work-approval button:disabled,.fixture-button:disabled{opacity:.5;cursor:wait}
 @media(max-width:720px){.fixture-button{max-width:145px;font-size:10px;padding:8px}.work-approval-actions button{flex:1}}
 
-`;/* Premium visual pass */
+/* Premium visual pass */
 :root{--bg:#070a10;--panel:#0b111b;--panel2:#101a28;--line:#1b2a3d;--line2:#2b405b;--blue:#a8caff;--cyan:#8de5df;--green:#9be2bd}
 body{background:radial-gradient(ellipse at 50% -18%,rgba(73,116,174,.22),transparent 42%),radial-gradient(ellipse at 100% 80%,rgba(48,100,111,.08),transparent 38%),#070a10}
 .app{background:linear-gradient(115deg,rgba(8,13,21,.98),rgba(7,10,16,.96))}
@@ -99,3 +99,4 @@ body{background:radial-gradient(ellipse at 50% -18%,rgba(73,116,174,.22),transpa
 @media(max-width:980px){.app{grid-template-columns:68px minmax(0,1fr)}.sidebar{padding-inline:10px}.sidebar .brand>span:not(.brand-mark),.sidebar .new-work,.sidebar .side-label,.sidebar .nav-item:not(.active),.sidebar .recent-empty,.sidebar .sidebar-bottom .profile-button span:not(.avatar){display:none}.activity-panel{position:fixed;z-index:8;right:0;top:58px;bottom:0;width:min(330px,88vw);transform:translateX(105%);transition:transform .22s ease;box-shadow:-25px 0 60px #0007}.activity-panel.open{transform:translateX(0)}}
 @media(max-width:640px){.app{min-height:100dvh;height:100dvh;grid-template-columns:minmax(0,1fr)}.sidebar{display:none}.main{min-width:0}.topbar{padding-inline:15px}.conversation{padding:24px 16px 12px}.welcome{padding-top:6vh}.welcome h1{font-size:clamp(42px,12vw,58px)}.prompt-grid{grid-template-columns:1fr;gap:8px}.prompt-card{min-height:70px;padding:12px}.composer-wrap{padding:10px 12px calc(10px + env(safe-area-inset-bottom))}.composer-shell{border-radius:15px}.composer-tools{gap:8px}.composer-hint{font-size:8px}.composer-actions{gap:5px}.inspect-button,.fixture-button{padding-inline:7px;font-size:9px}.message{gap:8px}.message-body{max-width:calc(100% - 35px)}.activity-panel{top:52px;width:min(340px,92vw)}}
 @media(prefers-reduced-motion:reduce){.prompt-card,.activity-panel,button{transition:none!important}}
+`;
