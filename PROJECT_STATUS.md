@@ -104,3 +104,14 @@ The default branch remains a preservation/design baseline. The implementation wo
 - Missing, stale, contradictory or unverifiable evidence remains UNKNOWN/INCONCLUSIVE and cannot produce PASS.
 
 This refresh documents the actual branch topology and prevents the default-branch status from implying that development-branch work is already integrated.
+
+
+### Console polish port status (2026-12-19)
+
+The responsive/accessibility layer and truthful activity semantics have also been ported onto the PR #32 runtime branch, so the chat shell and runtime candidate can be reviewed together rather than treating polish as an isolated UI branch. The port:
+- serves `CHAT_CSS + CHAT_POLISH_CSS` from the existing `worker-core.mjs` asset route;
+- adds safe-area, touch, focus-visible, reduced-motion and scroll behavior refinements;
+- labels the activity surface as REQUEST TRACE and removes wording that implies the runtime is already connected to every visible action;
+- adds focused tests and updates the existing control-plane copy assertions.
+
+The current PR #32 branch head has not yet received a completed CI run after these latest commits. The previous completed run remains evidence only for its exact earlier SHA. The console-to-Work event-stream connection is still incomplete: the chat stream remains model transport, while Work prepare/approval/status/events/stream routes exist separately. Do not mark the UI/runtime integration complete until the browser uses those canonical Work routes and renders journal-backed lifecycle receipts.
