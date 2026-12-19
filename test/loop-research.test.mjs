@@ -91,15 +91,18 @@ const provider = {
 function gateStub() {
   const bytes = Buffer.from("export const value = 1;\n");
   let beginCalls = 0;
+  let lastBudget = null;
   return {
     get beginCalls() { return beginCalls; },
+    get lastBudget() { return lastBudget; },
     hasCommand: (id) => id === "ngen.verify.fixture",
     getProviderIdentities: () => ({
       execution: "cloudflare.do-container",
       verification: "cloudflare.verification-container",
     }),
-    async beginWork({ allowedPaths }) {
+    async beginWork({ allowedPaths, budget }) {
       beginCalls += 1;
+      lastBudget = budget;
       return { allowedPaths, execution: { id: "exec-fixture" }, verification: { id: "verify-fixture" } };
     },
     async read(relativePath) {
@@ -140,6 +143,8 @@ test("Research Mesh is authorized and consumed by the same Work loop and journal
     });
     assert.equal(result.status, "WAITING_OWNER");
     assert.equal(gate.beginCalls, 1);
+    assert.equal(gate.lastBudget.maxDurationMs, lockedContract.budgets.maxDurationMs);
+    assert.equal(gate.lastBudget.maxOutputBytes, lockedContract.budgets.maxOutputBytes);
     assert.equal(received.stateSummary.researchContext.bundleDigest, research.bundle.digest);
     assert.equal(received.stateSummary.researchContext.trustBoundary, "untrusted_source_derived_context_not_authority");
     assert.ok(received.recentEvidence.some((ref) => ref.digest === research.artifact.digest));
