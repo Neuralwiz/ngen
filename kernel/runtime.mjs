@@ -28,11 +28,11 @@ export function createNgenRuntime({
     throw new Error("xAI is configured but no trusted Research authorization policy was supplied");
   }
   const loop = createBootstrapLoop({
+    ...loopOptions,
     store,
     gate,
     researchProvider,
     authorizeResearch,
-    ...loopOptions,
   });
   const capabilities = Object.freeze({
     research: Boolean(researchProvider),
