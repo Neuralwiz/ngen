@@ -198,8 +198,14 @@ export function createBootstrapLoop({
     }
     const events = await store.readEvents(receipt.workId);
     const acceptedEvents = events.filter((event) => event.type === "work.accepted");
-    if (acceptedEvents.length !== 1 || events.some((event) => event.type === "work.completed" || event.type === "work.stopped")) {
+    if (acceptedEvents.length !== 1 || events.some((event) =>
+      ["work.completed", "work.stopped", "work.inconclusive", "work.escalated"].includes(event.type))) {
       return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "work_binding", reason: "ExploitReceipt is not attached to one active, non-terminal Work." });
+    }
+    const latestControlEvent = [...events].reverse().find((event) =>
+      ["adversarial.stop_enforced", "adversarial.resume_authorized"].includes(event.type));
+    if (latestControlEvent?.type === "adversarial.stop_enforced") {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "terminal_stop", reason: "The prior adversarial attempt has not been durably authorized to resume." });
     }
     const accepted = acceptedEvents[0].payload ?? {};
     const contractRef = accepted.experimentContractArtifact;
