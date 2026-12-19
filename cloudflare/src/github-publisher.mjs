@@ -1,4 +1,4 @@
-const API_VERSION = "2022-11-28";
+const API_VERSION = "2026-03-10";
 const MAX_CHANGES = 128;
 const MAX_CHANGED_BYTES = 384 * 1024;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
