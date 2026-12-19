@@ -546,6 +546,19 @@ export class NgenWorkRuntime {
         source: { owner: input.owner, repo: input.repo, branch: input.branch },
       }, 202);
     }
+    const pendingRequestForHash = {
+      workId: input.workId,
+      goal: input.goal.trim(),
+      owner: input.owner,
+      repo: input.repo,
+      branch: input.branch,
+      ...(input.commitSha ? { commitSha: input.commitSha } : {}),
+      allowedPaths,
+      readOnlyPaths,
+      observePaths,
+      budget: input.budget,
+    };
+    const pendingGitHubRequestHash = await sha256Hex(canonicalJson(pendingRequestForHash));
     const bridgeToken = randomHex(32);
     const gateway = this.ctx.exports?.GitHubReadGateway?.({ props: { owner: input.owner, repo: input.repo, workId: input.workId, bridgeToken } });
     if (!gateway || typeof gateway.fetch !== "function") return json({ error: "github_gateway_unavailable" }, 503);
@@ -583,9 +596,40 @@ export class NgenWorkRuntime {
     const specHash = await sha256Hex(canonicalJson(approvalSpec));
     const state = await this.ctx.blockConcurrencyWhile(async () => {
       const existing = await this.ctx.storage.get("work-state");
-      if (existing) { if (existing.workId === input.workId && existing.specHash === specHash) return existing; throw new Error("work_already_prepared"); }
-      const created = { workId: input.workId, sourceKind: "github", fixtureId: null, workSpec, approvalSpec, sourceManifest, sourceProvenance, specHash, approvalId: crypto.randomUUID(), bridgeToken, status: "AWAITING_APPROVAL", createdAt: new Date().toISOString() };
-      await this.ctx.storage.put("work-state", created); return created;
+      if (existing) {
+        if (existing.workId === input.workId && existing.specHash === specHash) return existing;
+        if (existing.workId === input.workId && existing.sourceKind === "connection" &&
+            existing.status === "AWAITING_CONNECTION" && existing.pendingGitHubRequestHash === pendingGitHubRequestHash) {
+          const resumed = {
+            workId: input.workId,
+            sourceKind: "github",
+            fixtureId: null,
+            workSpec,
+            approvalSpec,
+            sourceManifest,
+            sourceProvenance,
+            specHash,
+            approvalId: crypto.randomUUID(),
+            bridgeToken,
+            status: "AWAITING_APPROVAL",
+            connection: existing.connection ?? null,
+            connectionCompletedAt: existing.connectionCompletedAt ?? null,
+            createdAt: existing.createdAt ?? new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          await this.ctx.storage.put("work-state", resumed);
+          return resumed;
+        }
+        throw new Error("work_already_prepared");
+      }
+      const created = {
+        workId: input.workId, sourceKind: "github", fixtureId: null,
+        workSpec, approvalSpec, sourceManifest, sourceProvenance, specHash,
+        approvalId: crypto.randomUUID(), bridgeToken, status: "AWAITING_APPROVAL",
+        createdAt: new Date().toISOString(),
+      };
+      await this.ctx.storage.put("work-state", created);
+      return created;
     }).catch((error) => error);
     if (state instanceof Error) return json({ error: "work_already_prepared" }, 409);
     return json(approvalView(state), 201);
