@@ -53,6 +53,17 @@ test("agent collective coordinates capability leases, dependencies and resource 
   assert.equal(collective.contextSnapshot().tasks.every((task) => task.state === "completed"), true);
 });
 
+test("human operator can acquire and settle a task under an explicit trust domain", async () => {
+  const j = journal();
+  const collective = createAgentCollective({ workId: "work-human", ...j });
+  await collective.registerAgent({ agentId: "operator-1", role: "operator", capabilities: ["review"], trustDomain: "human" });
+  await collective.createTask({ taskId: "review-task", title: "Review handoff", requiredCapabilities: ["review"] });
+  const lease = await collective.leaseTask({ taskId: "review-task", agentId: "operator-1" });
+  assert.equal(lease.agentId, "operator-1");
+  await collective.settleTask({ taskId: "review-task", agentId: "operator-1", leaseId: lease.leaseId, fence: lease.fence, status: "completed", report: "Owner review completed." });
+  assert.equal(collective.snapshot().tasks[0].result.trust, "unverified-agent-report");
+});
+
 test("agent messages are journaled as untrusted data and duplicate IDs are rejected", async () => {
   const j = journal(), collective = createAgentCollective({ workId: "work-1", appendEvent: j.appendEvent });
   await collective.registerAgent({ agentId: "red-1", role: "red-team" });

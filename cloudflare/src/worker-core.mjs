@@ -6,11 +6,13 @@ import { handleChatRequest } from "./chat-api.mjs";
 import { isAuthorizedAccessRequest } from "./access-auth.mjs";
 import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 import { CHAT_POLISH_CSS } from "./chat-polish.mjs";
+import { WEBAGENT_CONTROL_HTML, WEBAGENT_CONTROL_CSS, WEBAGENT_CONTROL_JS } from "./webagent-control-surface.mjs";
 import { isAuthorizedGatewayRequest, isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
 
 export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, NgenWorkRuntime };
 
 const VERSION = "0.2.0-chat-console";
+const WEBAGENT_CHAT_HTML = CHAT_HTML.replace('<div class="proof-card">', WEBAGENT_CONTROL_HTML + '<div class="proof-card">');
 
 const securityHeaders = Object.freeze({
   "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -181,10 +183,10 @@ export default {
     const chatResponse = await handleChatRequest(request, env);
     if (chatResponse) return chatResponse;
     if (request.method === "GET" && url.pathname === "/assets/app.css") {
-      return new Response(CHAT_CSS + CHAT_POLISH_CSS, { headers: { "content-type": "text/css; charset=utf-8", ...securityHeaders } });
+      return new Response(CHAT_CSS + CHAT_POLISH_CSS + WEBAGENT_CONTROL_CSS, { headers: { "content-type": "text/css; charset=utf-8", ...securityHeaders } });
     }
     if (request.method === "GET" && url.pathname === "/assets/app.js") {
-      return new Response(CHAT_JS, { headers: { "content-type": "text/javascript; charset=utf-8", ...securityHeaders } });
+      return new Response(CHAT_JS + "\n" + WEBAGENT_CONTROL_JS, { headers: { "content-type": "text/javascript; charset=utf-8", ...securityHeaders } });
     }
     // Binding presence alone is not enough: reject empty/placeholder-length
     // credentials before advertising the Work gateway as configured.
@@ -440,7 +442,7 @@ export default {
     if (url.pathname === "/" || url.pathname === "/index.html") {
       return request.method === "HEAD"
         ? new Response(null, { headers: { "content-type": "text/html; charset=utf-8", ...securityHeaders } })
-        : new Response(CHAT_HTML, { headers: { "content-type": "text/html; charset=utf-8", ...securityHeaders } });
+        : new Response(WEBAGENT_CHAT_HTML, { headers: { "content-type": "text/html; charset=utf-8", ...securityHeaders } });
     }
 
     return json({ error: "not_found" }, 404);
