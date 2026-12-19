@@ -126,7 +126,7 @@ export function createBootstrapLoop({
       }
       try {
         const bytes = await store.getArtifact(researchArtifact);
-        researchBundle = JSON.parse(bytes.toString("utf8"));
+        researchBundle = JSON.parse(Buffer.from(bytes).toString("utf8"));
         assertResearchBundle(researchBundle);
       } catch (error) {
         return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: `ResearchBundle read-back or integrity check failed: ${String(error.message ?? error)}` };
