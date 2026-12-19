@@ -638,5 +638,12 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     return commandRegistry.get(commandId)?.terminalMode ?? null;
   }
 
-  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, resumeAfterAdversarialAdjudication, endWork, hasCommand, getCommandMode });
+  function getProviderIdentities() {
+    return Object.freeze({
+      execution: providerIdentity?.id ?? (trustedHostExecution?.enabled ? "trusted-host" : null),
+      verification: verificationProviderIdentity?.id ?? (trustedHostExecution?.enabled ? "trusted-host" : null),
+    });
+  }
+
+  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, resumeAfterAdversarialAdjudication, endWork, hasCommand, getCommandMode, getProviderIdentities });
 }
