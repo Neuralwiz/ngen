@@ -652,3 +652,10 @@ The contract's holdout identifiers are currently reserved for the upcoming Missi
 - Missing cells are explicitly `no_observed_samples_not_proven_safe`; samples outside bounds are counted separately; mixed coordinate systems and mixed world snapshots are rejected.
 
 This is a deterministic projection and journal integration tested with synthetic observations. It is not yet connected to a live game engine's physics, collision, navigation, AI or rendering telemetry, and no heatmap UI has been deployed. The next step is to wire real game instrumentation to these event contracts, then let the chat/Reality Map panel render the stored projection artifact with drill-down to source events. The map is a diagnostic view, never an independent verifier or safety oracle.
+
+
+## 25. Runtime composition
+
+`kernel/runtime.mjs` is the composition root for a host that owns the shared Event/Artifact Store and Execution Gate. It reads `XAI_API_KEY` only from a server-side environment binding, constructs the xAI Research provider, and injects it into the same Work loop alongside the trusted `authorizeResearch` policy. A configured key without a trusted authorization policy is rejected. The capability summary exposes provider identity/model but never the key.
+
+This module does not itself create a Worker route, read secrets from NyaNinja, or issue a provider request during startup. The host still needs to provide the real store, Gate, authorization policy and server-side secret binding. No live xAI request is implied by runtime composition tests.
