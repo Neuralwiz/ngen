@@ -121,6 +121,10 @@ test("handoff issues a short-lived Live View URL and records explicit human retu
     method: "POST",
     body: { url: "https://example.com/login", allowedDomains: ["example.com"], instructions: "Sign in manually." },
   }));
+  const view = await h.instance.fetch(request("/view"));
+  assert.equal(view.status, 200);
+  assert.equal((await view.json()).liveViewUrl, "https://live.browser.run/ui/view?jwt=secret");
+  assert.equal(h.events.length, 1);
   const handoff = await h.instance.fetch(request("/handoff", {
     method: "POST",
     body: { instructions: "Complete login, then return here." },
@@ -129,6 +133,8 @@ test("handoff issues a short-lived Live View URL and records explicit human retu
   const data = await handoff.json();
   assert.equal(data.state, "WAITING_FOR_HUMAN");
   assert.equal(data.liveViewUrl.includes("jwt=secret"), true);
+  assert.equal(h.events.at(-1).payload.instructionProvided, true);
+  assert.equal(JSON.stringify(h.events).includes("Complete login"), false);
   const resumed = await h.instance.fetch(request("/resume", {
     method: "POST", body: { outcome: "done" },
   }));
