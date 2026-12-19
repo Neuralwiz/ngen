@@ -107,7 +107,7 @@ function createRuntime() {
       fixtureId: "bola-api",
       target: "in-memory-bola-api",
     },
-    limits: { maxOperations: 8, maxDurationMs: 120_000 },
+    limits: { maxOperations: 16, maxDurationMs: 120_000 },
     maxAttempts: 3,
     maxDecisions: 6,
     model: MODEL,
