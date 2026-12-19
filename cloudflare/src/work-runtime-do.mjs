@@ -439,6 +439,9 @@ export class NgenWorkRuntime {
         verificationCommandIds: [...input.verificationCommandIds],
         sourceProvenance: state.sourceProvenance,
         policy: {
+          testPolicy: "node-test-runner-no-dependency-install",
+          dependencyInstallAllowed: false,
+          packageManagerCommandsAllowed: false,
           executionMode: "separate-ephemeral-containers",
           networkAccess: false,
           credentialsAccess: false,
@@ -482,6 +485,10 @@ export class NgenWorkRuntime {
         credentialsAccess: false,
         githubWrites: false,
         productionMutations: false,
+        testPolicy: state.executionSpec.policy.testPolicy,
+        dependencyInstallAllowed: state.executionSpec.policy.dependencyInstallAllowed,
+        packageManagerCommandsAllowed: state.executionSpec.policy.packageManagerCommandsAllowed,
+        verificationProviderDistinct: state.executionSpec.policy.verificationProviderDistinct,
       },
       duplicate: transition.duplicate === true,
     }, transition.duplicate ? 200 : 201);
