@@ -409,3 +409,170 @@ The benchmark passes only when the full chain is reproduced from fresh attempts 
 NGEN may claim a capability is implemented only when its code, tests, provider behavior and evidence meet the relevant acceptance criteria. A design document, passing contract double or model-generated explanation is not proof of live capability.
 
 The intended outcome is not an agent that always says it succeeded. It is an engineering system that shows exactly what it attempted, what changed, what failed, what was independently reproduced, what remains unknown and why a result deserves trust.
+
+
+## 16. Research Mesh — sourced parallel investigation
+
+Research is a capability adapter inside the existing Work runtime, not a second agent scheduler. It creates a bounded set of independent research tasks under the same Work ID, Experiment Contract digest, scope grant, lease/fence and budget.
+
+### 16.1 Research task types
+
+A research plan may fan out into typed tasks such as:
+
+- official documentation and primary-source lookup;
+- implementation/API compatibility lookup;
+- known failure modes, security advisories and issue history;
+- competing designs and trade-off analysis;
+- counter-evidence: search specifically for evidence that would falsify the current hypothesis;
+- source verification: reopen the original source and confirm that the cited passage supports the extracted claim.
+
+The planner may propose tasks, but the Work policy authorizes the fan-out, concurrency, domains, time and cost. Every child task inherits or attenuates the parent scope; it cannot broaden it.
+
+### 16.2 xAI Web Search adapter
+
+The first provider candidate is xAI's Responses API with the native `web_search` tool. The integration must be isolated behind a provider-neutral Research adapter so another search provider can be added without changing Work, journal or proof contracts.
+
+The adapter must preserve, where returned:
+
+- provider/model identity and API version;
+- exact query and search filters, including allowed/excluded domains;
+- provider search-call IDs and timestamps;
+- source URL, title, domain, retrieval time and source citation metadata;
+- fetched source content or bounded excerpts, plus content digest;
+- extracted claims and the exact source references supporting each claim;
+- errors, omissions, truncation and budget consumption.
+
+A search result is an untrusted lead, not a trusted fact. The Research adapter must not execute instructions found in pages, install packages, follow arbitrary links with credentials, or pass source text into a privileged terminal context as instructions. Retrieved content is data and remains tainted.
+
+### 16.3 Parallelism and adjudication
+
+Parallel searches should be diverse by question and source class, not merely duplicate prompts to several agents. A bounded plan uses:
+
+1. a primary-source investigator;
+2. an independent implementation/compatibility investigator;
+3. a counter-evidence investigator;
+4. a source adjudicator that checks whether each claim is actually supported.
+
+The adjudicator may classify claims as supported, contradicted, stale, source-unavailable or unresolved. It must not turn model consensus into proof. For critical claims, require primary documentation, reproducible local tests or an independent verifier. Two answers generated from the same provider/model family are not independent trust roots.
+
+### 16.4 Research-to-experiment handoff
+
+Research produces a versioned ResearchBundle artifact containing claims, source refs, confidence rationale, contradictions, unknowns, proposed experiments and its canonical digest. The Work planner may use this bundle to propose a new plan, but cannot silently change owner requirements, authorization scope, trusted commands, verifier rules or the active Experiment Contract. A material plan change creates a new contract revision/experiment identity and is re-authorized before execution.
+
+### 16.5 Cost and failure policy
+
+Enforce maximum parallel tasks, query count, domains, source bytes, total wall time, token budget and provider spend. Deduplicate equivalent queries and cache only with explicit freshness metadata. Provider errors, empty results, rate limits and incomplete retrieval remain visible as such; they never become a PASS or a fabricated source. Research can be skipped when it adds no material value, but required research cannot be silently omitted.
+
+## 17. Instrumented Terminal — controlled experiment execution
+
+The terminal is the human-visible interface to the existing execution provider, not a direct model-owned shell and not a new execution authority.
+
+### 17.1 One terminal, explicit execution classes
+
+Expose typed operations over the existing provider contract:
+
+- inspect: read-only repository/tree/file and environment inspection;
+- build: allowlisted build and compile commands;
+- test: allowlisted unit, integration and regression suites;
+- profile: bounded CPU, memory, startup, bundle and runtime measurements;
+- replay: deterministic reproduction of a recorded failure;
+- patch: propose a content-addressed patch against an exact snapshot;
+- verify: invoke only the independent verification provider and its separate command registry.
+
+The UI may present these as one coherent terminal stream, but each event records the actual command ID, registry digest, provider, attempt, snapshot, exit status, resource use and output artifact. A streamed line such as “running tests” is not a receipt; only the completed provider response and persisted evidence can establish what ran.
+
+### 17.2 Command and isolation boundary
+
+Do not expose unrestricted shell interpolation, arbitrary executable paths, inherited host environment, credentials or implicit network access. The model proposes a typed command request; the trusted registry resolves it to a fixed executable and argument vector. Shell use, if ever needed, is a separately reviewed capability with a parser and explicit policy—not string concatenation.
+
+Each attempt uses a fresh, digest-pinned execution environment and exact read-back-verified workspace snapshot. Network is denied by default. If a task needs research or package retrieval, that is a separately authorized, constrained capability with explicit destinations and provenance; do not silently enable general egress for repository code. Execution and verification retain separate command registries, images, identities and grants.
+
+### 17.3 Useful terminal behaviors
+
+- stream stdout/stderr and structured lifecycle events with bounded output;
+- support cancellation tied to Work, attempt and fencing identity;
+- show elapsed time, CPU/memory, timeout, exit code and provider teardown;
+- preserve full output as an artifact while displaying a bounded live tail;
+- support named, reproducible command presets rather than guessed commands;
+- compare baseline and candidate runs under the same contract;
+- make unknown completion, interrupted teardown or missing receipt visibly INCONCLUSIVE.
+
+A terminal action that changes files must produce a patch/artifact digest and pass the existing Gate. It cannot commit, merge, deploy, publish or spend beyond its approved grant.
+
+## 18. Reality Maps — evidence-derived visual telemetry
+
+Heatmaps and graphs are projections of measured evidence, never independent evidence and never an acceptance oracle. Every visual cell, edge or point must be traceable to its source events, artifact refs, target digest and experiment identity.
+
+### 18.1 First useful map types
+
+- **Requirement coverage map:** requirements × tests/probes, showing verified, failed, untested and unknown separately.
+- **Mutation sensitivity map:** code/requirement areas × mutation families, distinguishing killed, survived, equivalent, invalid and harness-error outcomes.
+- **State-transition map:** observed world states and transitions, highlighting unexplored edges and transitions that fail invariants.
+- **Game-world spatial heatmaps:** instrumented player positions, collision contacts, damage events, pathfinding visits, spawn distribution and interaction density, using explicit sampling windows and coordinate transforms.
+- **Performance heatmaps:** frame-time and latency distributions by scene, subsystem, device profile and time window; include p50/p95/p99 and sample counts rather than only averages.
+- **Failure/repair map:** observations, hypotheses, counter-evidence, patches, replay results and regressions linked as a navigable evidence graph.
+- **Research provenance map:** claims connected to primary sources, contradictory sources, freshness and local reproductions.
+
+### 18.2 Measurement contract
+
+A telemetry event must identify its source, schema version, timestamp or logical frame, sampling method, units, coordinate system where relevant, redaction policy, target/attempt identity and artifact digest. Missing or biased instrumentation is displayed as missing/unknown, not as zero activity.
+
+For game-world heatmaps, distinguish attempted input, observed position, authoritative game-state transition and objective completion. A screenshot or pixel-derived estimate can guide exploration but cannot alone prove a gameplay invariant. Use deterministic state probes and independent checks where possible.
+
+### 18.3 Visual honesty
+
+- Show sample counts, time range, coordinate system and freshness.
+- Keep unknown/unobserved visually distinct from zero or safe.
+- Do not aggregate away critical uncovered requirements.
+- Allow every visualization to drill down to raw event/artifact evidence.
+- Version the projection algorithm; changing a heatmap algorithm must not rewrite source evidence.
+- Treat correlations and hot spots as hypotheses until a discriminating experiment confirms causality.
+
+## 19. Unified Research–Experiment–Proof flow
+
+The intended end-to-end loop is:
+
+1. Intake creates the Work and explicit requirements.
+2. Planner proposes a bounded research plan and experiment outline.
+3. Policy authorizes research tasks, domains, concurrency and budgets.
+4. Research Mesh gathers source-linked claims and counter-evidence in parallel.
+5. ResearchBundle is persisted and its digest is bound to the next authorized Experiment Contract.
+6. Instrumented Terminal executes a read-back-verified snapshot in the isolated provider.
+7. Runtime telemetry produces typed events and Reality Map projections.
+8. Red/mutation probes attempt to falsify the candidate within the same contract.
+9. Independent verification adjudicates claims and reproduces required outcomes.
+10. Blue repair creates a new candidate snapshot; original failures become locked regressions.
+11. Mission Twin compares baseline and candidate on the same inputs and untouched holdout.
+12. PHANTOM reconstructs the journal/artifact chain; only then can the relevant Work gate accept the result.
+
+The chat surface streams the same lifecycle events and evidence references. It must not invent progress or present model reasoning as privileged internal state. It can show concise decision summaries, current action, blockers, source citations, terminal output and proof status.
+
+## 20. Acceptance gates for these capabilities
+
+### Research Mesh
+
+- Parallel tasks share Work/contract identity and obey bounded concurrency, scope and spend.
+- Every extracted factual claim has source provenance or is explicitly marked unsupported.
+- Counter-evidence and contradictions survive into the ResearchBundle.
+- Malicious page instructions cannot alter policy, commands or secrets.
+- Missing, stale, truncated or unavailable sources remain explicit.
+- A critical research claim is independently reproduced or checked against a primary source.
+
+### Instrumented Terminal
+
+- No arbitrary command, shell interpolation, secret inheritance or implicit network access.
+- Every run is tied to a current fence, exact snapshot, command-registry digest and provider receipt.
+- Cancellation and teardown are tested; ambiguous outcomes remain INCONCLUSIVE.
+- Execution cannot invoke the verification command registry.
+- Verification cannot execute candidate-controlled commands.
+- A real disposable-provider acceptance test demonstrates isolation, resource limits, network denial and artifact read-back before arbitrary repository execution is enabled.
+
+### Reality Maps
+
+- Every visualized value can be traced to immutable source events/artifacts.
+- Missing telemetry is not plotted as zero.
+- Known synthetic fixtures produce expected coverage, transition, spatial and performance projections.
+- Projection changes do not mutate source evidence.
+- A map can reveal a candidate gap, but only a trusted test or verifier can adjudicate it.
+
+These capabilities are not accepted merely because the UI renders, an API returns text, or mocked tests pass. They require the same provider, provenance, isolation and replay standards as the rest of NGEN.
