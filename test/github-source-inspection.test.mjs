@@ -1,0 +1,77 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { inspectGitHubWorkspace } from "../runtime/github-source-inspection.mjs";
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const gitBlobSha = (bytes) => createHash("sha1").update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes])).digest("hex");
+
+async function fixture(t, files = {
+  "package.json": JSON.stringify({ name: "sample", version: "1.2.3", scripts: { test: "node --test", build: "node build.mjs" }, dependencies: { a: "1" } }),
+  "src/index.mjs": "export const answer = 42;\n",
+  "test/index.test.mjs": "import test from 'node:test';\n",
+  "README.md": "# Sample\n",
+}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-inspection-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const entries = [];
+  for (const [filePath, value] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
+    const bytes = Buffer.from(value);
+    const target = path.join(root, ...filePath.split("/"));
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, bytes);
+    entries.push({
+      path: filePath, byteLength: bytes.length, sha256: sha256(bytes),
+      gitBlobSha: gitBlobSha(bytes), mode: "100644",
+    });
+  }
+  return {
+    workspace: {
+      workspaceRoot: root, files: entries, owner: "acme", repo: "sample",
+      ref: "main", commitSha: "a".repeat(40), treeSha: "b".repeat(40),
+      sourceDigest: "c".repeat(64),
+    },
+    workId: "inspection-test",
+    root,
+  };
+}
+
+test("read-only inspection inventories pinned files without executing repository code", async (t) => {
+  const input = await fixture(t);
+  const result = await inspectGitHubWorkspace(input);
+  assert.equal(result.report.schemaVersion, "ngen.github-source-inspection.v1");
+  assert.equal(result.report.workId, input.workId);
+  assert.equal(result.report.policy.readOnly, true);
+  assert.equal(result.report.policy.repositoryCodeExecuted, false);
+  assert.equal(result.report.summary.fileCount, 4);
+  assert.equal(result.report.summary.totalBytes, input.workspace.files.reduce((sum, file) => sum + file.byteLength, 0));
+  assert.deepEqual(result.report.summary.languageCounts, { javascript: 2, json: 1, markdown: 1 });
+  assert.equal(result.report.summary.packageManifests[0].name, "sample");
+  assert.deepEqual(result.report.summary.packageManifests[0].scriptNames, ["build", "test"]);
+  assert.equal(result.report.files.length, 4);
+  assert.match(result.reportDigest, /^[a-f0-9]{64}$/);
+});
+
+test("inspection fails closed when a materialized file changes after source pinning", async (t) => {
+  const input = await fixture(t);
+  await writeFile(path.join(input.root, "src/index.mjs"), "tampered");
+  await assert.rejects(inspectGitHubWorkspace(input), /source_workspace_content_integrity_failed/);
+});
+
+test("inspection rejects symlinks, sensitive paths and malformed work identity", async (t) => {
+  const input = await fixture(t);
+  await rm(path.join(input.root, "src/index.mjs"));
+  await symlink(path.join(input.root, "README.md"), path.join(input.root, "src/index.mjs"));
+  await assert.rejects(inspectGitHubWorkspace(input), /source_workspace_symlink_denied/);
+  await assert.rejects(inspectGitHubWorkspace({ ...input, workId: "../other" }), /github_source_inspection_identity_invalid/);
+  const sensitive = await fixture(t, { ".env": "DO_NOT_READ" });
+  await assert.rejects(inspectGitHubWorkspace(sensitive), /source_manifest_entry_invalid/);
+});
+
+test("inspection enforces the declared aggregate byte budget", async (t) => {
+  const input = await fixture(t);
+  await assert.rejects(inspectGitHubWorkspace({ ...input, maxTotalBytes: 1 }), /source_inspection_byte_budget_exceeded/);
+});
