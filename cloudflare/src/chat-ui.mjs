@@ -368,8 +368,10 @@ function openGitHubModal() {
 }
 function closeGitHubModal() { $('repo-modal').hidden=true; }
 function addGitHubApprovalCard(result, paths) {
+  if(Array.from(document.querySelectorAll('.work-approval')).some(existing=>existing.dataset.workId===result.workId)) return;
   const card=document.createElement('section');
   card.className='work-approval';
+  card.dataset.workId=result.workId;
   const heading=document.createElement('b'); heading.textContent='Approval required · pinned GitHub source';
   const detail=document.createElement('p');
   detail.textContent='Repository: '+result.source.owner+'/'+result.source.repo+' · Branch: '+result.source.branch+' · Commit: '+result.source.commitSha+' · Files: '+result.source.fileCount+' · Bytes: '+result.source.totalBytes+'. Potential repair paths: '+paths.allowed.join(', ')+'. Read-only: '+paths.readOnly.join(', ')+'. No repository code will run in this phase.';
@@ -401,6 +403,34 @@ function addGitHubApprovalCard(result, paths) {
       addEvent('GitHub inspection not verified',error.message,'done');
     }
   });
+}
+async function showResumedGitHubApproval(workId) {
+  try {
+    const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{cache:'no-store'});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(result.error||result.journal||'github_work_status_unavailable');
+    if(result.status==='AWAITING_APPROVAL'&&result.approvalRequired===true&&result.approvalId&&result.specHash&&result.source?.commitSha) {
+      sessionStorage.removeItem('ngen.pendingGithubWorkId');
+      $('work-state').textContent='AWAITING APPROVAL';
+      $('work-title').textContent=result.source.owner+'/'+result.source.repo;
+      $('work-description').textContent='GitHub is connected. Review the pinned commit and approve the read-only inspection.';
+      $('proof-state').textContent='NOT STARTED';
+      addGitHubApprovalCard(result,{
+        allowed:result.scope?.writablePaths||[],
+        readOnly:result.scope?.readOnlyPaths||[],
+      });
+      addEvent('GitHub task resumed','The same repository task resumed on commit '+result.source.commitSha+' and is waiting for your approval.','done');
+      return true;
+    }
+    if(result.status==='AWAITING_CONNECTION') {
+      addEvent('GitHub task still waiting','The original task remains checkpointed and is waiting for GitHub authorization.','active');
+      return false;
+    }
+    addEvent('GitHub task resume needs review','NGEN connected GitHub, but the original task did not return an approval preview. Current state: '+result.status+'.','done');
+  } catch(error) {
+    addEvent('GitHub task resume unavailable',error.message,'done');
+  }
+  return false;
 }
 async function followGitHubInspection(workId, source) {
   let lastStatus='';
@@ -468,6 +498,16 @@ async function startGitHubInspection(event) {
       })
     });
     const result=await response.json().catch(()=>({}));
+    if(response.status===202&&result.status==='AWAITING_CONNECTION'&&result.connectionRequired===true&&result.provider==='github'&&result.workId) {
+      closeGitHubModal();
+      sessionStorage.setItem('ngen.pendingGithubWorkId',result.workId);
+      $('work-state').textContent='AWAITING GITHUB';
+      $('work-title').textContent=owner+'/'+repo;
+      $('work-description').textContent='Your repository request is safely checkpointed. Connect GitHub once; NGEN will resume this same task automatically.';
+      addEvent('GitHub authorization required','The original task is saved. Opening the secure GitHub browser; no need to submit the repository request again.','active');
+      await startGitHubConnection(result.workId);
+      return;
+    }
     if(!response.ok) throw new Error(result.error||'github_source_prepare_failed');
     if(result.status!=='AWAITING_APPROVAL'||!result.approvalRequired||!result.approvalId||!result.specHash||!result.source?.commitSha) {
       throw new Error('github_source_approval_preview_incomplete');
@@ -493,11 +533,11 @@ function closeMenu(){const layer=$('menu-layer');layer.hidden=true;$('menu-toggl
 function openMenu(){const layer=$('menu-layer');layer.hidden=false;$('menu-toggle').setAttribute('aria-expanded','true')}
 function showMenuPage(name){$('menu-home').hidden=name!=='home';$('menu-connections').hidden=name!=='connections';$('menu-settings').hidden=name!=='settings';}
 function refreshConnectionStatus(){fetch('/api/chat/status',{cache:'no-store'}).then(r=>r.json()).then(s=>{const gh=s.connections?.github;const cf=s.connections?.cloudflare;$('model-api-state').textContent=s.xaiConfigured?'Connected':'Setup required';$('github-connection-state').textContent=gh?.ready?'Connected':'Connect required';$('github-connect-button').hidden=!!gh?.ready;$('github-connection-detail').textContent=gh?.ready?('Connected to '+(gh.accountLogin||'GitHub')+' · '+(gh.repositorySelection||'selected')+' repositories'):'Approve NGEN Agent and choose repositories.';$('cloudflare-connection-state').textContent=cf?.deployReady?'Connected':'Not configured';$('cloudflare-connection-detail').textContent=cf?.deployReady?'main → production · automatic':'Deployment pipeline unavailable';}).catch(()=>{$('github-connection-state').textContent='Unavailable';$('cloudflare-connection-state').textContent='Unavailable'})}
-async function startGitHubConnection(){const button=$('github-connect-button');button.disabled=true;button.textContent='Opening…';$('github-connection-detail').textContent='Preparing secure browser…';try{const response=await fetch('/api/connections/github/start',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});const data=await response.json().catch(()=>({}));if(!response.ok||!data.workId)throw new Error(data.error||'Could not start GitHub authorization.');closeMenu();window.dispatchEvent(new CustomEvent('ngen:open-browser-session',{detail:{workId:data.workId,connectionMode:true,provider:'github'}}));$('github-connection-detail').textContent='Secure browser ready · sign in and approve on GitHub.';addEvent('GitHub authorization','Secure browser session started. Review app permissions and repository selection.','active');}catch(error){$('github-connection-detail').textContent='Could not connect: '+error.message;}finally{button.disabled=false;button.textContent='Connect';}}
+async function startGitHubConnection(resumeWorkId=null){const button=$('github-connect-button');if(button){button.disabled=true;button.textContent='Opening…';}$('github-connection-detail').textContent='Preparing secure browser…';try{const response=await fetch('/api/connections/github/start',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(resumeWorkId?{workId:resumeWorkId}:{})});const data=await response.json().catch(()=>({}));if(!response.ok||!data.workId)throw new Error(data.error||'Could not start GitHub authorization.');closeMenu();window.dispatchEvent(new CustomEvent('ngen:open-browser-session',{detail:{workId:data.workId,connectionMode:true,provider:'github',pendingWork:!!resumeWorkId}}));$('github-connection-detail').textContent='Secure browser ready · sign in and approve on GitHub.';addEvent('GitHub authorization','Secure browser session started. Review app permissions and repository selection.','active');}catch(error){$('github-connection-detail').textContent='Could not connect: '+error.message;addEvent('GitHub connection could not start',error.message,'done');}finally{if(button){button.disabled=false;button.textContent='Connect';}}}
 $('menu-toggle').addEventListener('click',()=>{if($('menu-layer').hidden){openMenu();showMenuPage('home');refreshConnectionStatus()}else closeMenu()});
 $('menu-close').addEventListener('click',closeMenu);$('menu-scrim').addEventListener('click',closeMenu);
 $('github-connect-button').addEventListener('click',startGitHubConnection);
-window.addEventListener('ngen:browser-session-returned',refreshConnectionStatus);
+window.addEventListener('ngen:browser-session-returned',async()=>{refreshConnectionStatus();const pendingWorkId=sessionStorage.getItem('ngen.pendingGithubWorkId');if(pendingWorkId)await showResumedGitHubApproval(pendingWorkId);});
 document.querySelectorAll('[data-menu-page]').forEach(button=>button.addEventListener('click',()=>showMenuPage(button.dataset.menuPage)));
 document.querySelectorAll('[data-menu-back]').forEach(button=>button.addEventListener('click',()=>showMenuPage('home')));
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('menu-layer').hidden)closeMenu()});
@@ -506,4 +546,6 @@ $('settings-button').addEventListener('click',()=>{location.href='/cdn-cgi/acces
 document.querySelectorAll('[data-prompt]').forEach(button=>button.addEventListener('click',()=>sendMessage(button.dataset.prompt)));
 checkStatus();
 refreshConnectionStatus();
+const pendingGithubWorkId=sessionStorage.getItem('ngen.pendingGithubWorkId');
+if(pendingGithubWorkId) showResumedGitHubApproval(pendingGithubWorkId);
 `;
