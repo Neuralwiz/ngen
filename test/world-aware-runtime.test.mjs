@@ -56,3 +56,32 @@ test("agent messages are journaled as untrusted data and duplicate IDs are rejec
   assert.equal(j.events.at(-1).payload.trust, "untrusted-data");
   await assert.rejects(collective.sendMessage({ messageId: "msg-1", from: "red-1", to: "blue-1", body: "duplicate" }), /Duplicate/);
 });
+
+
+test("world observer rebuilds its state projection and deduplication index from journal events", async () => {
+  const j = journal();
+  const first = createWorldObserver({ workId: "work-restore", ...j, now: () => "2026-12-19T00:00:00.000Z" });
+  const input = { observationId: "obs-1", kind: "browser.dom", source: "browser-session", subject: "app-home", confidence: 0.9, trust: "untrusted", payload: { title: "Dashboard" } };
+  const recorded = await first.record(input);
+  const restored = createWorldObserver({ workId: "work-restore", ...j }).restore(j.events);
+  assert.equal(restored.getSubject("app-home").stateDigest, first.getSubject("app-home").stateDigest);
+  const duplicate = await restored.record(input);
+  assert.equal(duplicate.eventSequence, recorded.eventSequence);
+  assert.equal(j.events.filter((event) => event.type === "world.observation.recorded").length, 1);
+});
+
+test("agent collective rebuilds agents, tasks, leases and settlements from journal events", async () => {
+  const j = journal();
+  const first = createAgentCollective({ workId: "work-restore", appendEvent: j.appendEvent });
+  await first.registerAgent({ agentId: "scout-1", role: "scout", capabilities: ["web.read"] });
+  await first.createTask({ taskId: "inspect", title: "Inspect target", requiredCapabilities: ["web.read"], resourceKeys: ["browser:session"] });
+  const lease = await first.leaseTask({ taskId: "inspect", agentId: "scout-1" });
+  const restored = createAgentCollective({ workId: "work-restore", appendEvent: j.appendEvent }).restore(j.events);
+  assert.equal(restored.snapshot().agents.length, 1);
+  assert.equal(restored.snapshot().tasks[0].state, "leased");
+  await assert.rejects(restored.leaseTask({ taskId: "inspect", agentId: "scout-1" }), /active lease/);
+  await restored.settleTask({ taskId: "inspect", agentId: "scout-1", leaseId: lease.leaseId, fence: lease.fence, status: "completed", report: "Verified." });
+  const again = createAgentCollective({ workId: "work-restore", appendEvent: j.appendEvent }).restore(j.events);
+  assert.equal(again.snapshot().tasks[0].state, "completed");
+  assert.equal(again.snapshot().tasks[0].result.report, "Verified.");
+});
