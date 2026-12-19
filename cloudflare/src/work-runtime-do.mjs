@@ -438,7 +438,6 @@ export class NgenWorkRuntime {
       headers: {
         "content-type": "text/event-stream; charset=utf-8",
         "cache-control": "no-store, no-transform",
-        "connection": "keep-alive",
         "x-content-type-options": "nosniff",
       },
     });
