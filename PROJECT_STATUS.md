@@ -305,3 +305,6 @@ This is synthetic telemetry contract/projection coverage only. No live game engi
 Added `kernel/runtime.mjs` as a server-side composition root. It constructs the xAI Research provider only from `env.XAI_API_KEY`, requires a trusted `authorizeResearch` policy, and injects it into the same Work loop that owns terminal and Reality Maps. The secret is not included in capability summaries or journal payloads. A key without an authorization policy is rejected.
 
 This is composition-level integration only. The NGEN Cloudflare Worker still does not expose a live Research route or instantiate this Node-oriented Work loop; the host must provide the real Event/Artifact Store, Execution Gate, policy and secret binding. No live xAI API request has been made.
+
+
+Research trust boundary: every provider-extracted claim now carries `verificationStatus: "unverified"`. Provider status labels are assessments, not proof. The bundle validator rejects provider self-attestation as independently verified. A separate source adjudicator and its journaled artifact remain future work.
