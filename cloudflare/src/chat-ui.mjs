@@ -300,7 +300,7 @@ async function startFixtureWork() {
           $('work-state').textContent='APPROVAL FAILED'; $('work-description').textContent=error.message;
         }
       } finally { button.disabled=false; }
-    },{once:true});
+    });
   } catch(error) {
     button.disabled=false; $('work-state').textContent='NOT STARTED'; $('work-title').textContent='Work preparation unavailable'; $('work-description').textContent=error.message; $('proof-state').textContent='NOT STARTED'; addEvent('Work not prepared',error.message,'done');
   }
