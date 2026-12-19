@@ -175,7 +175,7 @@ export const WEBAGENT_CONTROL_JS = `
   }
   function packet() {
     if (!activeLease) return '';
-    return JSON.stringify({protocol:'ngen.operator-handoff.v1',workId,task:{taskId:activeLease.task.taskId,title:activeLease.task.title,state:'leased',requiredCapabilities:activeLease.task.requiredCapabilities||[],dependencies:activeLease.task.dependencies||[]},lease:{leaseId:activeLease.leaseId,fence:activeLease.fence,expiresAt:activeLease.expiresAt},report:$('handoff-report').value.trim(),trust:'operator-authored-unverified',verification:'required'},null,2);
+    return JSON.stringify({protocol:'ngen.operator-handoff.v1',workId,task:{taskId:activeLease.task.taskId,title:activeLease.task.title,state:'leased',requiredCapabilities:activeLease.task.requiredCapabilities||[],dependencies:activeLease.task.dependencies||[]},handoff:{mode:'context-only',leaseCredentials:'not-exported'},report:$('handoff-report').value.trim(),trust:'operator-authored-unverified',verification:'required'},null,2);
   }
   async function settle(status) {
     if (!activeLease) return;
