@@ -186,6 +186,13 @@ function analyzeVerificationProvenance(events, {
   verificationProviderId,
 }) {
   const payload = completion.payload ?? {};
+  if (verificationProviderId !== "cloudflare.verification-container") {
+    return {
+      valid: false,
+      inconclusive: true,
+      reason: "The independent verifier provider is not in the trusted provider allowlist.",
+    };
+  }
   const observations = events.filter((event) =>
     event.type === "verification.command_observed" &&
     event.payload?.idempotencyKey === operationKey
@@ -972,8 +979,8 @@ export function challengeCompletion({ events, workId, observedTargetDigest } = {
   });
   if (!provenance.valid) {
     return Object.freeze({
-      verdict: "FAIL",
-      finding: "VERIFIER_PROVENANCE_DIVERGENCE",
+      verdict: provenance.inconclusive ? "INCONCLUSIVE" : "FAIL",
+      finding: provenance.inconclusive ? "VERIFIER_PROVENANCE_UNAVAILABLE" : "VERIFIER_PROVENANCE_DIVERGENCE",
       reason: provenance.reason,
       projectionDigest: projection.projectionDigest,
     });
