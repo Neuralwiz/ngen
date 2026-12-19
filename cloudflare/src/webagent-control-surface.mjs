@@ -35,7 +35,7 @@ export function projectWorkStatus(snapshot) {
   return {state:"unknown",label:"Unrecognized state"};
 }
 export function projectWorkEvents(events) {
-  const labels={"work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
+  const labels={"browser.session.started":"Browser session started","browser.handoff.requested":"Human browser takeover requested","browser.handoff.returned":"Browser control returned","browser.handoff.blocked":"Human step needs review","browser.session.closed":"Browser session closed","work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
   const seen=new Set();
   return (Array.isArray(events)?events:[]).filter(e=>e&&Number.isSafeInteger(e.sequence)&&typeof e.type==="string"&&labels[e.type]&&!seen.has(e.sequence)&&seen.add(e.sequence)).slice(-8).map(e=>({sequence:e.sequence,label:labels[e.type],at:typeof e.at==="string"?e.at:null}));
 }
@@ -124,8 +124,8 @@ export const WEBAGENT_CONTROL_JS = `
   const leaseKey = (taskId) => 'ngen.operatorLease.' + workId + '.' + taskId;
   function switchWorkId(next) {
     if (typeof next !== 'string' || !next) return;
-    if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); }
-    workId = next; sessionStorage.setItem('ngen.activeWorkId', workId); refreshBrowser();
+    if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); browserLiveViewUrl = ''; }
+    workId = next; sessionStorage.setItem('ngen.activeWorkId', workId);
   }
   function message(value, error) { summary.textContent = value; summary.style.color = error ? '#e2a39b' : ''; }
   async function api(url, options = {}) {
@@ -172,11 +172,12 @@ export const WEBAGENT_CONTROL_JS = `
     if (!workId) { browserMessage('Start a Work session to attach a real browser.'); return; }
     try {
       const data = await api(browserEndpoint('status'));
+      if (['IDLE', 'CLOSED', 'EXPIRED', 'FAILED'].includes(data.state)) browserLiveViewUrl = '';
       renderBrowserState(data);
-      if (data.state === 'WAITING_FOR_HUMAN' && !browserLiveViewUrl) {
-        const view = await api(browserEndpoint('handoff'), { method: 'POST', body: JSON.stringify({ instructions: 'Continue the requested human step, then return to NGEN.' }) });
+      if (!['IDLE', 'CLOSED', 'EXPIRED', 'FAILED'].includes(data.state)) {
+        const view = await api(browserEndpoint('view'));
         browserLiveViewUrl = view.liveViewUrl || '';
-        renderBrowserState(view);
+        renderBrowserState(data);
       }
     } catch (error) {
       browserMessage('Browser status unavailable: ' + error.message, 'error');
@@ -339,7 +340,7 @@ export const WEBAGENT_CONTROL_JS = `
       const url=typeof args[0]==='string'?args[0]:args[0]?.url;
       if(typeof url==='string') {
         if(url.includes('/api/work/prepare')) {
-          response.clone().json().then(data=>{if(data.workId){switchWorkId(data.workId);refresh();}}).catch(()=>{});
+          response.clone().json().then(data=>{if(data.workId){switchWorkId(data.workId);refresh();refreshBrowser();}}).catch(()=>{});
         } else {
           const rest=url.split('/api/work/')[1];
           const parts=rest?rest.split('/'): [];
