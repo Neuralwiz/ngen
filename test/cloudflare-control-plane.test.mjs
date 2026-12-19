@@ -31,7 +31,8 @@ test("homepage renders a clear bootstrap state and security headers", async () =
   const html = await response.text();
   assert.match(html, /NGEN/);
   assert.match(html, /What are we/);
-  assert.match(html, /Live activity/);
+  assert.match(html, /Request trace/);
+  assert.doesNotMatch(html, /<i><\\/i> LIVE/);
   assert.match(html, /PROOF STATUS/);
   assert.doesNotMatch(html, /Disabled — not yet isolated/);
   assert.match(html, /One conversation\. A real runtime/);
