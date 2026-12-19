@@ -8,6 +8,7 @@ import {
   ExecutionGateway,
   VerificationGateway,
 } from "../cloudflare/src/internal-gateways.mjs";
+import { isAuthorizedInternalCapability } from "../cloudflare/work-journal-protocol.mjs";
 import {
   XAI_DECISION_DEFAULT_MODEL,
   XAI_DECISION_SYSTEM_PROMPT,
