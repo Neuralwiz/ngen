@@ -14,6 +14,9 @@ exercised.
 - [x] Observation and state transition committed as one canonical journal event.
 - [x] World projection and observation deduplication rebuilt from journal events.
 - [x] Bounded World Observer context and Agent Collective state injected into canonical planner decisions.
+- [x] Trusted `observeWorld` hook runs before DECIDE and records bounded outputs through the World Observer.
+- [x] Observation envelopes reject unknown fields and validate artifact references.
+- [x] Agent settlements are labeled unverified reports and cannot create Work PASS receipts.
 - [x] Specialist registry, dependency-aware tasks, leases, fencing and resource locks.
 - [x] Agent mutations serialized; journal append succeeds before in-memory state changes.
 - [x] Agent/task/lease/message projections rebuilt from the canonical journal.
