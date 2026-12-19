@@ -90,6 +90,8 @@ export function assertResearchPlan(plan) {
   if (plan.schema !== "ngen/research-plan.v1") throw new TypeError("Unsupported ResearchPlan schema");
   const { digest, ...body } = plan;
   assertDigest(digest, "ResearchPlan digest");
+  if (!Array.isArray(body.tasks)) throw new TypeError("ResearchPlan tasks are required");
+  body.tasks.forEach((task, index) => exactKeys(task, ["taskId", "role", "query", "queryDigest"], `ResearchPlan.tasks[${index}]`));
   const rebuilt = createResearchPlan({
     workId: body.workId,
     experimentId: body.experimentId,
@@ -155,7 +157,7 @@ export async function runResearchMesh({
       if (index >= plan.tasks.length) return;
       const task = plan.tasks[index];
       if (signal?.aborted) {
-        results[index] = { task, status: "failed", errorCode: "ABORTED", sources: [], claims: [], proposedExperiments: [] };
+        results[index] = { task, status: "failed", errorCode: "ABORTED", sources: [], claims: [], proposedExperiments: [], limitations: [] };
         await store.appendEvent({ workId: plan.workId, type: "research.task_failed", payload: {
           planDigest: plan.digest, taskId: task.taskId, queryDigest: task.queryDigest, errorCode: "ABORTED",
         } });
