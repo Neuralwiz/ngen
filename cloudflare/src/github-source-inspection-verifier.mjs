@@ -50,8 +50,9 @@ export function verifyGitHubSourceInspection({ report, expectedManifest, expecte
         (previousPath && file.path <= previousPath) || file.path !== expected.path ||
         file.gitBlobSha !== expected.gitBlobSha || file.byteLength !== expected.byteLength ||
         file.mode !== expected.mode || !/^[a-f0-9]{64}$/.test(file.sha256 ?? "") ||
-        typeof file.extension !== "string" || typeof file.language !== "string" ||
-        typeof file.category !== "string") return fail("inspection_file_manifest_mismatch");
+        file.extension !== extensionOf(file.path) ||
+        file.language !== languageOf(extensionOf(file.path)) ||
+        file.category !== categoryOf(file.path)) return fail("inspection_file_manifest_mismatch");
     previousPath = file.path;
     totalBytes += file.byteLength;
     if (!Number.isSafeInteger(totalBytes) || totalBytes > 16_777_216) return fail("inspection_byte_budget_exceeded");
@@ -67,6 +68,25 @@ export function verifyGitHubSourceInspection({ report, expectedManifest, expecte
       JSON.stringify(summary.categoryCounts) !== JSON.stringify(sorted(categories)) ||
       JSON.stringify(summary.topLevelEntries) !== JSON.stringify([...topLevel].sort())) {
     return fail("inspection_summary_mismatch");
+  }
+  const analysis = report.analysis;
+  if (!analysis || analysis.method !== "bounded-static-pattern-scan.v1" ||
+      analysis.status !== "HEURISTIC_NOT_EXECUTED" || !Array.isArray(analysis.importEdges) ||
+      !Array.isArray(analysis.entrypointCandidates) || !Array.isArray(analysis.limitations)) {
+    return fail("inspection_analysis_envelope_invalid");
+  }
+  const knownPaths = new Set(report.files.map((file) => file.path));
+  for (const edge of analysis.importEdges) {
+    if (!edge || !knownPaths.has(edge.from) || typeof edge.specifier !== "string" ||
+        !["static-import", "re-export", "dynamic-import-literal", "commonjs-require", "python-import", "go-import"].includes(edge.kind) ||
+        !Array.isArray(edge.resolvedPaths) || edge.resolvedPaths.some((target) => !knownPaths.has(target))) {
+      return fail("inspection_analysis_reference_invalid");
+    }
+  }
+  for (const candidate of analysis.entrypointCandidates) {
+    if (!candidate || !knownPaths.has(candidate.path) || !Array.isArray(candidate.reasons)) {
+      return fail("inspection_entrypoint_reference_invalid");
+    }
   }
   return {
     valid: true,
