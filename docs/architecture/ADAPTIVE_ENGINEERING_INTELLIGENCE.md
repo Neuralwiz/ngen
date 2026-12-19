@@ -599,3 +599,24 @@ The xAI adapter deliberately stores only bounded provider excerpts, labeled `pro
 3. Add a source-adjudication stage that independently reopens primary sources and classifies stale, contradicted and unresolved claims.
 4. Implement the Experiment Contract as the single immutable authority binding research, terminal runs, artifacts and verifier receipts.
 5. Only then add terminal execution presets and Reality Map projections as consumers of the same journaled evidence.
+
+
+## 22. Terminal command slice — current branch
+
+The first typed terminal path is now routed through the existing Work gate and execution provider:
+
+- `terminal.run` is a typed Work capability, not a free-form shell command.
+- The requested mode must match trusted registry metadata: `inspect`, `test` or `replay`.
+- Initial fixed presets are `ngen.syntax-check`, `ngen.node-tests` and `ngen.bootstrap-demo`.
+- The execution provider still runs fixed executable/argument vectors in a fresh container with network and credentials denied by default.
+- Terminal start/completion/failure lifecycle events are journaled alongside the existing operation receipt; full output is retained as a content-addressed artifact and only a bounded preview is passed back to the planner.
+- Timeout, nonzero exit, output truncation, missing receipt or failed artifact persistence cannot be presented as a verified success.
+
+This is a fixed-preset terminal capability, not a general interactive shell, persistent terminal session, build system or arbitrary command executor. The UI has not yet been connected to a live streamed terminal panel, and no live Cloudflare container run has validated these presets.
+
+### Next terminal gates
+
+1. Prove the three presets in a disposable live container with the exact snapshot read-back and provider teardown evidence.
+2. Add further build/profile commands only as reviewed, fixed registry entries with explicit mode, timeout, output and resource budgets.
+3. Add a stream projection over the existing Work journal; do not create a second terminal log or event store.
+4. Bind command definitions and mode metadata to the same experiment contract and portable proof package.
