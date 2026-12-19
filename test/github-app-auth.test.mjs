@@ -46,6 +46,20 @@ function mockGitHub(publicKey, { permissions = { contents: "read" }, expectedPer
       assert.equal(verify("RSA-SHA256", Buffer.from(jwt.signingInput), publicKey, jwt.signature), true);
       return new Response(JSON.stringify({ id: 987654 }), { status: 200 });
     }
+    if (method === "GET" && url.pathname === "/app/installations/" + installationId) {
+      const auth = headers.get("authorization");
+      assert.match(auth, /^Bearer /);
+      const jwt = decodeJwt(auth.slice("Bearer ".length));
+      assert.equal(jwt.payload.iss, appId);
+      assert.equal(verify("RSA-SHA256", Buffer.from(jwt.signingInput), publicKey, jwt.signature), true);
+      return new Response(JSON.stringify({
+        id: Number(installationId),
+        app_id: Number(appId),
+        account: { login: "acme", type: "Organization" },
+        repository_selection: "selected",
+        permissions: { contents: "write", pull_requests: "write" },
+      }), { status: 200 });
+    }
     if (method === "POST" && url.pathname === "/app/installations/" + installationId + "/access_tokens") {
       assert.match(headers.get("authorization"), /^Bearer /);
       assert.deepEqual(body.repository_ids, [987654]);
@@ -213,4 +227,24 @@ test("publisher token cannot be requested without the explicit github-publish sc
     /github-publish approval scope/i,
   );
   assert.equal(calls.length, 0);
+});
+
+
+test("GitHub App broker verifies the installation identity and repository selection", async () => {
+  const pair = keys("pkcs8");
+  const { calls, fetchImpl } = mockGitHub(pair.publicKey);
+  const broker = createGitHubAppTokenBroker({
+    appId,
+    installationId,
+    privateKeyPem: pair.privateKey,
+    fetchImpl,
+    now: () => now,
+  });
+  const result = await broker.getInstallationInfo();
+  assert.equal(result.id, Number(installationId));
+  assert.equal(result.appId, Number(appId));
+  assert.equal(result.accountLogin, "acme");
+  assert.equal(result.repositorySelection, "selected");
+  assert.deepEqual(result.permissions, { contents: "write", pull_requests: "write" });
+  assert.equal(calls.length, 1);
 });

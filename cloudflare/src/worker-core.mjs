@@ -3,6 +3,7 @@ import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-c
 import { NgenWorkJournal } from "./work-journal-do.mjs";
 import { NgenWorkRuntime } from "./work-runtime-do.mjs";
 import { handleChatRequest } from "./chat-api.mjs";
+import { GITHUB_CONNECTION_PUBLIC_PATHS, handleGitHubConnectionRequest } from "./github-connection-api.mjs";
 import { isAuthorizedAccessRequest } from "./access-auth.mjs";
 import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 import { CHAT_POLISH_CSS } from "./chat-polish.mjs";
@@ -197,6 +198,17 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
+    if (url.hostname.endsWith(".workers.dev") &&
+        (url.hostname !== env.NGEN_PUBLIC_CALLBACK_HOST || !GITHUB_CONNECTION_PUBLIC_PATHS.has(url.pathname))) {
+      return json({ error: "not_found" }, 404);
+    }
+    const githubConnectionResponse = await handleGitHubConnectionRequest(request, env, {
+      authorizeOperator,
+      workRuntimeStub,
+      forwardWorkRuntime,
+      ctx,
+    });
+    if (githubConnectionResponse) return githubConnectionResponse;
     const chatResponse = await handleChatRequest(request, env);
     if (chatResponse) return chatResponse;
     if (request.method === "GET" && url.pathname === "/assets/app.css") {

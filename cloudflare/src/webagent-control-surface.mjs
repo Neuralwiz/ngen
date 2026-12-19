@@ -21,6 +21,11 @@ export function createOperatorHandoffPacket({ workId, task, report = "", created
 export function projectWorkStatus(snapshot) {
   if (!snapshot || typeof snapshot !== "object" || typeof snapshot.status !== "string") return { state: "unknown", label: "Status unknown" };
   const status=snapshot.status;
+  if(snapshot.source?.kind==="connection"&&snapshot.source?.provider==="github"){
+    if(status==="COMPLETED"&&snapshot.connection?.provider==="github")return {state:"verified",label:"GitHub connected"};
+    if(status==="AWAITING_CONNECTION")return {state:"waiting",label:"Waiting for GitHub approval"};
+    return {state:"unknown",label:"GitHub connection needs review"};
+  }
   if(status==="SOURCE_INSPECTED"){
     const verified=snapshot.integrity?.valid===true&&snapshot.source?.inspection?.verificationStatus==="PASS"&&snapshot.source?.inspection?.evidenceReadBackVerified===true;
     return verified?{state:"verified",label:"Inspection verified"}:{state:"unknown",label:"Inspection reported · proof incomplete"};
@@ -36,6 +41,7 @@ export function projectWorkStatus(snapshot) {
 }
 export function projectWorkEvents(events) {
   const labels={"browser.session.started":"Browser session started","browser.handoff.requested":"Human browser takeover requested","browser.handoff.returned":"Browser control returned","browser.handoff.blocked":"Human step needs review","browser.session.closed":"Browser session closed","browser.session.failed":"Browser session failed","browser.page.observed":"Browser page observed","work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
+  labels["connection.started"]="GitHub connection started";labels["connection.completed"]="GitHub connected";
   const seen=new Set();
   return (Array.isArray(events)?events:[]).filter(e=>e&&Number.isSafeInteger(e.sequence)&&typeof e.type==="string"&&labels[e.type]&&!seen.has(e.sequence)&&seen.add(e.sequence)).slice(-8).map(e=>({sequence:e.sequence,label:labels[e.type],at:typeof e.at==="string"?e.at:null}));
 }
@@ -44,14 +50,16 @@ export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handof
   <div class="handoff-summary" id="handoff-summary" role="status">Waiting for an active Work session.</div>
   <section class="browser-session" id="browser-session" aria-labelledby="browser-session-title">
     <div class="browser-session-heading"><div><div class="handoff-eyebrow">CLOUDFLARE BROWSER RUN</div><h4 id="browser-session-title">Live browser handoff</h4></div><span class="browser-session-provider">SAME SESSION</span></div>
-    <label class="browser-session-label" for="browser-url">Website URL</label>
-    <input id="browser-url" type="url" inputmode="url" autocomplete="url" placeholder="https://example.com" maxlength="2048">
-    <label class="browser-session-label" for="browser-allowed-domains">Additional allowed hostnames (optional)</label>
-    <input id="browser-allowed-domains" type="text" maxlength="2048" placeholder="login.example.com, *.example.net">
-    <label class="browser-session-label" for="browser-instructions">What needs your attention?</label>
-    <input id="browser-instructions" type="text" maxlength="500" placeholder="Sign in, complete MFA, or inspect a page…">
+    <div id="browser-manual-controls">
+      <label class="browser-session-label" for="browser-url">Website URL</label>
+      <input id="browser-url" type="url" inputmode="url" autocomplete="url" placeholder="https://example.com" maxlength="2048">
+      <label class="browser-session-label" for="browser-allowed-domains">Additional allowed hostnames (optional)</label>
+      <input id="browser-allowed-domains" type="text" maxlength="2048" placeholder="login.example.com, *.example.net">
+      <label class="browser-session-label" for="browser-instructions">What needs your attention?</label>
+      <input id="browser-instructions" type="text" maxlength="500" placeholder="Sign in, complete MFA, or inspect a page…">
+      <div class="browser-session-actions"><button id="browser-start" type="button" class="browser-primary">Start browser</button></div>
+    </div>
     <div class="browser-session-actions">
-      <button id="browser-start" type="button" class="browser-primary">Start browser</button>
       <button id="browser-takeover" type="button" class="browser-secondary" hidden>Take over live browser</button>
       <a id="browser-live-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open live browser ↗</a>
       <button id="browser-return" type="button" class="browser-primary" hidden>I’m done — return to NGEN</button>
@@ -61,7 +69,7 @@ export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handof
     </div>
     <div class="browser-session-status" id="browser-session-status" role="status">Start a Work session to attach a real browser.</div>
     <pre class="browser-inspection" id="browser-inspection" hidden></pre>
-    <p class="browser-session-note">This starts an isolated browser for this Work; it does not run agent steps by itself. Only explicitly allowed HTTPS hostnames are reachable. Choose Done or Failed in Live View first, then confirm the same outcome here. Your return is not proof.</p>
+    <p class="browser-session-note" id="browser-session-note">This starts an isolated browser for this Work; it does not run agent steps by itself. Only explicitly allowed HTTPS hostnames are reachable. Choose Done or Failed in Live View first, then confirm the same outcome here. Your return is not proof.</p>
   </section>
   <div class="handoff-work-state" id="handoff-work-state"><div class="handoff-work-state-top"><span>WORK STATUS</span><b id="handoff-work-label">No active work</b></div><p id="handoff-work-detail">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class="handoff-work-events" id="handoff-work-events"></div></div>
   <div class="handoff-task-list" id="handoff-task-list"><div class="handoff-empty">Delegated tasks appear here when the runtime creates them.</div></div>
@@ -106,6 +114,7 @@ export const WEBAGENT_CONTROL_CSS = `
 #handoff-report:focus{border-color:#a6bd94;box-shadow:0 0 0 2px #a6bd9422}.handoff-active-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
 .handoff-active-actions .handoff-secondary{background:transparent;color:#d2ddca}.handoff-trust-note{margin-top:9px;color:#9da991;font-size:8px;line-height:1.55}
 .handoff-footnote{margin-top:11px;color:#879381;font-size:8px;line-height:1.55}
+.ngen-connection-mode #handoff-refresh,.ngen-connection-mode #browser-manual-controls,.ngen-connection-mode #browser-live-link,.ngen-connection-mode #browser-blocked,.ngen-connection-mode #browser-inspect,.ngen-connection-mode #handoff-task-list,.ngen-connection-mode #handoff-active,.ngen-connection-mode .handoff-footnote{display:none!important}.ngen-connection-mode #handoff-title{font-size:14px}.ngen-connection-mode .browser-session{margin-top:10px}
 @media(max-width:760px){.handoff-module{padding:13px}.handoff-active-actions button{flex:1}}
 `;
 export const WEBAGENT_CONTROL_JS = `
@@ -121,7 +130,7 @@ export const WEBAGENT_CONTROL_JS = `
   }
   const $ = (id) => document.getElementById(id);
   const taskList = $('handoff-task-list'), summary = $('handoff-summary'), active = $('handoff-active');
-  let workId = sessionStorage.getItem('ngen.activeWorkId') || '', tasks = [], activeLease = null, busy = false;
+  let workId = sessionStorage.getItem('ngen.activeWorkId') || '', tasks = [], activeLease = null, busy = false, connectionMode = false;
   const operatorId = sessionStorage.getItem('ngen.operatorAgentId') || ('operator-' + crypto.randomUUID());
   sessionStorage.setItem('ngen.operatorAgentId', operatorId);
   const endpoint = (suffix) => '/api/work/' + encodeURIComponent(workId) + '/agents' + (suffix ? '/' + suffix : '');
@@ -129,6 +138,7 @@ export const WEBAGENT_CONTROL_JS = `
   function switchWorkId(next) {
     if (typeof next !== 'string' || !next) return;
     if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); browserLiveViewUrl = ''; browserLiveViewExpiresAt = 0; $('browser-inspection').hidden = true; $('browser-inspection').textContent = ''; }
+    if (!String(next).startsWith('connection-github-')) { connectionMode = false; document.body.classList.remove('ngen-connection-mode'); }
     workId = next; sessionStorage.setItem('ngen.activeWorkId', workId);
   }
   function message(value, error) { summary.textContent = value; summary.style.color = error ? '#e2a39b' : ''; }
@@ -154,10 +164,10 @@ export const WEBAGENT_CONTROL_JS = `
     $('browser-instructions').disabled = activeSession;
     $('browser-takeover').hidden = !['RUNNING', 'OPERATOR_RETURNED'].includes(state);
     $('browser-return').hidden = state !== 'WAITING_FOR_HUMAN';
-    $('browser-blocked').hidden = state !== 'WAITING_FOR_HUMAN';
+    $('browser-blocked').hidden = connectionMode || state !== 'WAITING_FOR_HUMAN';
     $('browser-close').hidden = !activeSession;
-    $('browser-inspect').hidden = !activeSession;
-    $('browser-live-link').hidden = !browserLiveViewUrl || !['RUNNING', 'WAITING_FOR_HUMAN'].includes(state);
+    $('browser-inspect').hidden = connectionMode || !activeSession;
+    $('browser-live-link').hidden = connectionMode || !browserLiveViewUrl || !['RUNNING', 'WAITING_FOR_HUMAN'].includes(state);
     $('browser-live-link').href = browserLiveViewUrl || '#';
     const labels = {
       IDLE: 'No browser session is attached to this Work.',
@@ -232,6 +242,7 @@ export const WEBAGENT_CONTROL_JS = `
       renderBrowserState(data);
       browserMessage(data.message || 'Operator return recorded. Independent verification is still required.', outcome === 'done' ? 'verified' : 'normal');
       await refresh();
+      window.dispatchEvent(new CustomEvent('ngen:browser-session-returned'));
     } catch (error) { browserMessage('Could not return browser control: ' + error.message, 'error'); }
     finally { $('browser-return').disabled = false; $('browser-blocked').disabled = false; }
   }
@@ -242,6 +253,7 @@ export const WEBAGENT_CONTROL_JS = `
       browserLiveViewUrl = ''; browserLiveViewExpiresAt = 0;
       renderBrowserState(data);
       if (!data.closureVerified) browserMessage('Close requested, but remote closure is not yet verified. The session remains reserved.', 'error');
+      else window.dispatchEvent(new CustomEvent('ngen:browser-session-returned'));
     } catch (error) { browserMessage('Browser closure could not be verified: ' + error.message, 'error'); }
     finally { $('browser-close').disabled = false; }
   }
@@ -303,7 +315,11 @@ export const WEBAGENT_CONTROL_JS = `
       const stateNode=$('handoff-work-state');
       if(statusResult.status==='fulfilled'){
         const status=statusResult.value;const label=status.status;let state='unknown',title='Status unknown',detail='No trustworthy runtime status is available.';
-        if(label==='SOURCE_INSPECTED'){
+        if(status.source?.kind==='connection'&&status.source?.provider==='github'){
+          if(label==='COMPLETED'&&status.connection?.provider==='github'){state='verified';title='GitHub connected';detail='Connected to '+(status.connection.accountLogin||'GitHub')+' · repository selection: '+(status.connection.repositorySelection||'unknown')+'.'}
+          else if(label==='AWAITING_CONNECTION'){state='waiting';title='Waiting for GitHub approval';detail='Complete the GitHub App installation in the secure browser. NGEN never receives your password or cookies.';}
+          else {state='unknown';title='GitHub connection needs review';detail='The authorization checkpoint is not in a confirmed connected state.';}
+        }else if(label==='SOURCE_INSPECTED'){
           const verified=status.integrity?.valid===true&&status.source?.inspection?.verificationStatus==='PASS'&&status.source?.inspection?.evidenceReadBackVerified===true;
           state=verified?'verified':'unknown';title=verified?'Inspection verified':'Inspection reported · proof incomplete';detail=verified?'Pinned source inspection passed and evidence read-back was verified.':'Integrity and evidence read-back are not both confirmed.';
         }else if(label==='COMPLETED'&&status.verdict==='PASS'&&status.integrity?.valid===true){state='verified';title='Verified complete';detail='Runtime verdict is PASS and journal integrity is valid.';}
@@ -317,7 +333,7 @@ export const WEBAGENT_CONTROL_JS = `
       }else{$('handoff-work-label').textContent='Status unavailable';$('handoff-work-detail').textContent='Runtime status could not be read. No completion claim is made.';stateNode.dataset.state='unknown';}
       const eventNode=$('handoff-work-events');eventNode.replaceChildren();
       if(eventResult.status==='fulfilled'){
-        const labels={"work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
+        const labels={"work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent","connection.started":"GitHub connection started","connection.completed":"GitHub connected"};
         const seen=new Set();const rows=(Array.isArray(eventResult.value.events)?eventResult.value.events:[]).filter(e=>e&&Number.isSafeInteger(e.sequence)&&labels[e.type]&&!seen.has(e.sequence)&&seen.add(e.sequence)).slice(-6);
         for(const event of rows){const row=document.createElement('div');row.className='handoff-work-event';const name=document.createElement('span');name.textContent=labels[event.type];const time=document.createElement('span');time.textContent=event.at?new Date(event.at).toLocaleTimeString():'—';row.append(name,time);eventNode.append(row);}
       }
@@ -351,6 +367,25 @@ export const WEBAGENT_CONTROL_JS = `
     } catch(e) { message('Handoff was not accepted: '+e.message+'. Refresh task state before retrying.',true); }
     finally { buttons.forEach(b=>b.disabled=false); }
   }
+  window.addEventListener('ngen:open-browser-session', async (event) => {
+    const detail = event.detail || {};
+    if (!detail.workId) return;
+    connectionMode = detail.connectionMode === true && detail.provider === 'github';
+    switchWorkId(detail.workId);
+    if (connectionMode) {
+      document.body.classList.add('ngen-connection-mode');
+      $('handoff-title').textContent = 'GitHub authorization';
+      $('handoff-summary').textContent = 'Sign in to GitHub and approve the NGEN Agent installation. NGEN never receives your password or browser cookies.';
+      $('browser-session-title').textContent = 'Connect GitHub';
+      document.querySelector('.browser-session-provider').textContent = 'GITHUB';
+      $('browser-session-note').textContent = 'Your password, recovery codes and browser cookies stay inside GitHub. NGEN receives only the app installation authorization. Review the requested permissions and repository selection before approving.';
+      $('browser-instructions').value = 'Sign in to GitHub, review the NGEN Agent permissions and selected repositories, then complete installation.';
+    }
+    $('activity-panel')?.classList.add('open');
+    await refresh();
+    await refreshBrowser();
+    if (connectionMode) message('GitHub connection · sign in and approve in the secure browser.');
+  });
   $('handoff-refresh').addEventListener('click',refresh);
   $('browser-start').addEventListener('click',startBrowser);
   $('browser-takeover').addEventListener('click',takeOverBrowser);

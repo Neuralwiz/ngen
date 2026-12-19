@@ -3,7 +3,7 @@
   "name": "ngen",
   "main": "src/index.mjs",
   "compatibility_date": "2026-12-18",
-  "workers_dev": false,
+  "workers_dev": true,
   "preview_urls": false,
   "routes": [
     {
@@ -14,7 +14,9 @@
   "vars": {
     "NGEN_ACCESS_ISSUER": "https://blue-paper-daba.cloudflareaccess.com",
     "NGEN_ACCESS_AUD": "12439bbd95c7c44f3d21c0a3889671fb11158108142f1a16b8a88fcde97b1e1b",
-    "NGEN_ACCESS_EMAIL": "Neuralviz@outlook.com"
+    "NGEN_ACCESS_EMAIL": "Neuralviz@outlook.com",
+    "NGEN_PUBLIC_CALLBACK_HOST": "ngen.planka.workers.dev",
+    "NGEN_CLOUDFLARE_BUILDS_CONFIGURED": "true"
   },
   "limits": {
     "cpu_ms": 30000

@@ -3,12 +3,31 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { NgenWorkRuntime } from "../cloudflare/src/work-runtime-do.mjs";
 import { isAuthorizedInternalCapability } from "../cloudflare/work-journal-protocol.mjs";
+import { writeGitHubAppConnection, writeGitHubAppRegistration } from "../cloudflare/src/github-connection-vault.mjs";
 
 const workId = "work-runtime-do-test";
 const operatorToken = "test-operator-token-0123456789abcdef";
 const xaiKey = "test-xai-api-key-0123456789abcdef";
 const bridgeHeader = `Bearer ${operatorToken}`;
 const image = `registry.example/ngen/work-runtime@sha256:${"a".repeat(64)}`;
+
+const vaultObjects = new Map();
+const vaultBucket = {
+  async get(key) {
+    const value = vaultObjects.get(key);
+    return value === undefined ? null : { async text() { return value; } };
+  },
+  async put(key, value) { vaultObjects.set(key, String(value)); },
+};
+const vaultEnv = { NGEN_OPERATOR_TOKEN: operatorToken, NGEN_SNAPSHOTS: vaultBucket };
+await writeGitHubAppRegistration(vaultEnv, {
+  appId: "123456", slug: "ngen-test", privateKeyPem: "x".repeat(120),
+});
+await writeGitHubAppConnection(vaultEnv, {
+  installationId: "654321", accountLogin: "acme", repositorySelection: "selected",
+  permissions: { contents: "write", pull_requests: "write" },
+});
+const encryptedGitHubConnection = vaultObjects.get("connections/github-app/v1.enc");
 
 function makeInspectionPayload(state) {
   const files = state.sourceManifest.files.map((entry) => {
@@ -194,12 +213,10 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
         };
       },
     } : undefined,
-    NGEN_GITHUB_APP_ID: configured ? "app-id" : undefined,
-    NGEN_GITHUB_INSTALLATION_ID: configured ? "installation-id" : undefined,
-    NGEN_GITHUB_APP_PRIVATE_KEY: configured ? "x".repeat(120) : undefined,
     NGEN_SNAPSHOTS: configured ? {
       async put(key, bytes) { evidence.set(key, Buffer.from(bytes)); return { key }; },
       async get(key) {
+        if (key === "connections/github-app/v1.enc") return { async text() { return encryptedGitHubConnection; } };
         const bytes = evidence.get(key);
         return bytes ? { async arrayBuffer() { return Uint8Array.from(bytes).buffer; } } : null;
       },
@@ -594,4 +611,61 @@ test("GitHub execution refuses zero-test snapshots and writable test suites", as
   }));
   assert.equal(writablePlan.status, 400);
   assert.equal((await writablePlan.json()).error, "github_test_files_must_be_read_only");
+});
+
+
+test("GitHub connection work persists a checkpoint and consumes manifest/install state only once", async () => {
+  const h = makeHarness();
+  const connectionWorkId = "connection-github-test-1";
+  const request = (path, method, body) => new Request("https://work.internal" + path, {
+    method,
+    headers: {
+      authorization: bridgeHeader,
+      "x-ngen-work-id": connectionWorkId,
+      ...(body ? { "content-type": "application/json" } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+
+  const prepared = await h.runtime.fetch(request("/prepare-connection", "POST", {
+    workId: connectionWorkId, provider: "github", goal: "Connect GitHub",
+  }));
+  assert.equal(prepared.status, 201);
+  assert.equal((await prepared.json()).status, "AWAITING_CONNECTION");
+
+  const manifestState = {
+    workId: connectionWorkId,
+    nonce: "123e4567-e89b-42d3-a456-426614174000",
+    stage: "manifest",
+  };
+  const consumed = await h.runtime.fetch(request("/consume-connection-state", "POST", manifestState));
+  assert.equal(consumed.status, 200);
+  const replay = await h.runtime.fetch(request("/consume-connection-state", "POST", manifestState));
+  assert.equal(replay.status, 409);
+
+  const installState = {
+    workId: connectionWorkId,
+    nonce: "123e4567-e89b-42d3-a456-426614174001",
+    stage: "install",
+  };
+  assert.equal((await h.runtime.fetch(request("/consume-connection-state", "POST", installState))).status, 200);
+
+  const completed = await h.runtime.fetch(request("/connection-complete", "POST", {
+    workId: connectionWorkId,
+    provider: "github",
+    accountLogin: "acme",
+    appSlug: "ngen-agent",
+    installationId: "654321",
+    repositorySelection: "selected",
+  }));
+  assert.equal(completed.status, 200);
+  const result = await completed.json();
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(result.connection.accountLogin, "acme");
+
+  const status = await h.runtime.fetch(request("/status", "GET"));
+  const statusBody = await status.json();
+  assert.equal(statusBody.status, "COMPLETED");
+  assert.equal(statusBody.goal, "Connect GitHub");
+  assert.equal(statusBody.eventCount, 2);
 });

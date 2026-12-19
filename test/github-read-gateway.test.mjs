@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { GitHubReadGateway } from "../cloudflare/src/github-read-gateway.mjs";
+import { writeGitHubAppConnection, writeGitHubAppRegistration } from "../cloudflare/src/github-connection-vault.mjs";
+
+const operatorToken = "b".repeat(64);
+const vaultObjects = new Map();
+const vaultBucket = {
+  async get(key) {
+    const value = vaultObjects.get(key);
+    return value === undefined ? null : { async text() { return value; } };
+  },
+  async put(key, value) { vaultObjects.set(key, String(value)); },
+};
+const vaultEnv = { NGEN_OPERATOR_TOKEN: operatorToken, NGEN_SNAPSHOTS: vaultBucket };
+await writeGitHubAppRegistration(vaultEnv, {
+  appId: "12345",
+  slug: "ngen-test",
+  privateKeyPem: "-----BEGIN PRIVATE KEY-----" + "A".repeat(120) + "-----END PRIVATE KEY-----",
+});
+await writeGitHubAppConnection(vaultEnv, {
+  installationId: "67890",
+  accountLogin: "acme",
+  repositorySelection: "selected",
+  permissions: { contents: "write", pull_requests: "write" },
+});
+const encryptedConnection = vaultObjects.get("connections/github-app/v1.enc");
 
 function request(path, { method = "GET", token = "b".repeat(64), workId = "work-1" } = {}) {
   return new Request("https://github.internal" + path, {
@@ -12,15 +36,19 @@ function request(path, { method = "GET", token = "b".repeat(64), workId = "work-
   });
 }
 
-function fixture({ upstreamStatus = 200 } = {}) {
+function fixture({ upstreamStatus = 200, connected = true } = {}) {
   const calls = [];
   const ctx = { props: {
     owner: "acme", repo: "demo", workId: "work-1", bridgeToken: "b".repeat(64),
   } };
   const env = {
-    NGEN_GITHUB_APP_ID: "12345",
-    NGEN_GITHUB_INSTALLATION_ID: "67890",
-    NGEN_GITHUB_APP_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----" + "A".repeat(120) + "-----END PRIVATE KEY-----",
+    NGEN_OPERATOR_TOKEN: operatorToken,
+    ...(connected ? { NGEN_SNAPSHOTS: {
+      async get(key) {
+        return key === "connections/github-app/v1.enc" ? { async text() { return encryptedConnection; } } : null;
+      },
+      async put() {},
+    } } : {}),
   };
   const gateway = new GitHubReadGateway(ctx, env, {
     tokenBrokerFactory: () => ({
@@ -76,8 +104,8 @@ test("GitHub read gateway requires the per-Work bridge credential and matching W
 
 test("GitHub read gateway fails closed without App credentials", async () => {
   const { gateway } = fixture();
-  gateway.env.NGEN_GITHUB_APP_PRIVATE_KEY = "";
-  const response = await gateway.fetch(request("/repos/acme/demo/commits/main"));
+  const missing = fixture({ connected: false });
+  const response = await missing.gateway.fetch(request("/repos/acme/demo/commits/main"));
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, "github_app_credentials_not_configured");
 });

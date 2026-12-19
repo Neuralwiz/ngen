@@ -1,4 +1,5 @@
 import { isAuthorizedAccessRequest } from "./access-auth.mjs";
+import { readGitHubAppConnection } from "./github-connection-vault.mjs";
 
 const MAX_REQUEST_BYTES = 64_000;
 const MAX_MESSAGES = 24;
@@ -61,6 +62,9 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch, acces
     if (!authorized && request.headers.has("cf-access-jwt-assertion")) {
       return json({error:"unauthorized"},401);
     }
+    let githubConnection = null;
+    try { githubConnection = await readGitHubAppConnection(env); } catch {}
+    const cloudflareDeployReady = env.NGEN_CLOUDFLARE_BUILDS_CONFIGURED === "true";
     return json({
       service:"NGEN",
       modelLabel:"Grok · xAI",
@@ -68,12 +72,18 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch, acces
       xaiConfigured:typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length >= 16,
       connections:{
         github:{
-          ready:typeof env.NGEN_GITHUB_APP_ID==="string"&&!!env.NGEN_GITHUB_APP_ID&&
-            typeof env.NGEN_GITHUB_INSTALLATION_ID==="string"&&!!env.NGEN_GITHUB_INSTALLATION_ID&&
-            typeof env.NGEN_GITHUB_APP_PRIVATE_KEY==="string"&&env.NGEN_GITHUB_APP_PRIVATE_KEY.length>=100,
+          ready:Boolean(githubConnection),
+          accountLogin:githubConnection?.accountLogin ?? null,
+          repositorySelection:githubConnection?.repositorySelection ?? null,
+          appSlug:githubConnection?.slug ?? null,
         },
         cloudflare:{
-          ready:env.NGEN_CLOUDFLARE_OAUTH_CONFIGURED==="true",
+          ready:cloudflareDeployReady,
+          deployReady:cloudflareDeployReady,
+          apiReady:env.NGEN_CLOUDFLARE_OAUTH_CONFIGURED==="true",
+          mode:cloudflareDeployReady ? "workers-builds" : "not-configured",
+          branch:cloudflareDeployReady ? "main" : null,
+          target:cloudflareDeployReady ? "production" : null,
         },
       },
       authenticated:authorized,

@@ -7,6 +7,7 @@ import {
 import { INTERNAL_GATEWAY_HOSTS } from "./internal-gateways.mjs";
 import { XAI_DECISION_DEFAULT_MODEL } from "../../kernel/xai-decision-adapter.mjs";
 import { verifyGitHubSourceInspection } from "./github-source-inspection-verifier.mjs";
+import { readGitHubAppConnection } from "./github-connection-vault.mjs";
 import { REMOTE_EXECUTION_COMMANDS } from "./remote-command-registry.mjs";
 import { REMOTE_VERIFICATION_COMMANDS } from "./verification-command-registry.mjs";
 
@@ -19,6 +20,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   },
 });
 const validWorkId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
+const validConnectionNonce = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
 const WORK_HEARTBEAT_MS = 60 * 1000;
 const GITHUB_EXECUTION_COMMAND_IDS = ["ngen.github.node-tests"];
@@ -95,11 +97,13 @@ function missingRuntimeConfiguration(env, ctx) {
   return missing;
 }
 
-function missingGitHubSourceConfiguration(env, ctx) {
+async function missingGitHubSourceConfiguration(env, ctx) {
   const missing = [];
-  if (typeof env.NGEN_GITHUB_APP_ID !== "string" || !env.NGEN_GITHUB_APP_ID) missing.push("NGEN_GITHUB_APP_ID");
-  if (typeof env.NGEN_GITHUB_INSTALLATION_ID !== "string" || !env.NGEN_GITHUB_INSTALLATION_ID) missing.push("NGEN_GITHUB_INSTALLATION_ID");
-  if (typeof env.NGEN_GITHUB_APP_PRIVATE_KEY !== "string" || env.NGEN_GITHUB_APP_PRIVATE_KEY.length < 100) missing.push("NGEN_GITHUB_APP_PRIVATE_KEY");
+  try {
+    if (!await readGitHubAppConnection(env)) missing.push("github_app_installation");
+  } catch {
+    missing.push("github_app_installation");
+  }
   if (!env.NGEN_WORK_JOURNAL) missing.push("NGEN_WORK_JOURNAL");
   if (!env.NGEN_SNAPSHOTS) missing.push("NGEN_SNAPSHOTS");
   if (!ctx.container?.images?.workRuntime || !/@sha256:[a-f0-9]{64}$/i.test(String(ctx.container.images.workRuntime))) missing.push("pinned_work_runtime_image");
@@ -200,7 +204,7 @@ export class NgenWorkRuntime {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (!["/prepare", "/prepare-github", "/approve", "/prepare-execution", "/approve-execution", "/status", "/events", "/stream", "/evidence", "/observe", "/world", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
+    if (!["/prepare", "/prepare-github", "/prepare-connection", "/consume-connection-state", "/connection-complete", "/approve", "/prepare-execution", "/approve-execution", "/status", "/events", "/stream", "/evidence", "/observe", "/world", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
       return json({ error: "not_found" }, 404);
     }
     if (url.search) return json({ error: "unexpected_query" }, 400);
@@ -210,7 +214,7 @@ export class NgenWorkRuntime {
     if (!await isAuthorizedGatewayRequest(request, this.env.NGEN_OPERATOR_TOKEN)) {
       return json({ error: "unauthorized" }, 401);
     }
-    if (url.pathname !== "/prepare" && url.pathname !== "/prepare-github") {
+    if (url.pathname !== "/prepare" && url.pathname !== "/prepare-github" && url.pathname !== "/prepare-connection") {
       const state = await this.ctx.storage.get("work-state");
       if (!state) return json({ error: "work_not_found" }, 404);
       if (request.headers.get("x-ngen-work-id") !== state.workId) return json({ error: "work_scope_mismatch" }, 403);
@@ -218,6 +222,9 @@ export class NgenWorkRuntime {
 
     if (url.pathname === "/prepare" && request.method === "POST") return this.prepare(request);
     if (url.pathname === "/prepare-github" && request.method === "POST") return this.prepareGitHub(request);
+    if (url.pathname === "/prepare-connection" && request.method === "POST") return this.prepareConnection(request);
+    if (url.pathname === "/consume-connection-state" && request.method === "POST") return this.consumeConnectionState(request);
+    if (url.pathname === "/connection-complete" && request.method === "POST") return this.completeConnection(request);
     if (url.pathname === "/approve" && request.method === "POST") return this.approve(request);
     if (url.pathname === "/prepare-execution" && request.method === "POST") return this.prepareExecution(request);
     if (url.pathname === "/approve-execution" && request.method === "POST") return this.approveExecution(request);
@@ -228,6 +235,107 @@ export class NgenWorkRuntime {
     if ((url.pathname === "/agents" || url.pathname === "/world") && request.method === "GET") return this.proxyRuntime(request);
     if (["/observe", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname) && request.method === "POST") return this.proxyRuntime(request);
     return json({ error: "method_not_allowed" }, 405);
+  }
+
+  async prepareConnection(request) {
+    let input;
+    try { input = await readJson(request, 8 * 1024); }
+    catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+    if (!exactKeys(input, ["workId", "provider", "goal"]) ||
+        !validWorkId(input.workId) || request.headers.get("x-ngen-work-id") !== input.workId ||
+        input.provider !== "github" || input.goal !== "Connect GitHub" ||
+        !this.env.NGEN_WORK_JOURNAL || !this.env.NGEN_SNAPSHOTS) {
+      return json({ error: "invalid_connection_work_request" }, 400);
+    }
+    const created = {
+      workId: input.workId,
+      status: "AWAITING_CONNECTION",
+      sourceKind: "connection",
+      connectionProvider: "github",
+      connection: null,
+      workSpec: { workId: input.workId, goal: input.goal, sourceKind: "connection", provider: "github" },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const result = await this.ctx.blockConcurrencyWhile(async () => {
+      if (await this.ctx.storage.get("work-state")) return new Error("work_already_prepared");
+      await this.ctx.storage.put("work-state", created);
+      return created;
+    }).catch((error) => error);
+    if (result instanceof Error) return json({ error: "work_already_prepared" }, 409);
+    try {
+      await this.appendJournalEvent("connection.started", {
+        provider: "github",
+        status: "AWAITING_CONNECTION",
+      });
+    } catch {
+      await this.ctx.storage.delete("work-state");
+      return json({ error: "connection_journal_unavailable" }, 503);
+    }
+    return json({ workId: input.workId, status: created.status, source: { kind: "connection", provider: "github" } }, 201);
+  }
+
+  async consumeConnectionState(request) {
+    let input;
+    try { input = await readJson(request, 8 * 1024); }
+    catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+    if (!exactKeys(input, ["workId", "nonce", "stage"]) ||
+        !validWorkId(input.workId) || request.headers.get("x-ngen-work-id") !== input.workId ||
+        !validConnectionNonce(input.nonce) || !["manifest", "install"].includes(input.stage)) {
+      return json({ error: "invalid_connection_state" }, 400);
+    }
+    const state = await this.ctx.storage.get("work-state");
+    if (!state || state.workId !== input.workId || state.sourceKind !== "connection" ||
+        state.connectionProvider !== "github") return json({ error: "connection_work_not_found" }, 404);
+    const key = "connection-state-used:" + input.stage + ":" + input.nonce;
+    const consumed = await this.ctx.blockConcurrencyWhile(async () => {
+      if (await this.ctx.storage.get(key)) return false;
+      await this.ctx.storage.put(key, { consumedAt: new Date().toISOString() });
+      return true;
+    });
+    return consumed ? json({ ok: true }) : json({ error: "connection_state_already_used" }, 409);
+  }
+
+  async completeConnection(request) {
+    let input;
+    try { input = await readJson(request, 8 * 1024); }
+    catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+    if (!exactKeys(input, ["workId", "provider", "accountLogin", "appSlug", "installationId", "repositorySelection"]) ||
+        !validWorkId(input.workId) || request.headers.get("x-ngen-work-id") !== input.workId ||
+        input.provider !== "github" ||
+        typeof input.accountLogin !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(input.accountLogin) ||
+        typeof input.appSlug !== "string" || !/^[a-z0-9-]{1,100}$/.test(input.appSlug) ||
+        typeof input.installationId !== "string" || !/^[0-9]{1,20}$/.test(input.installationId) ||
+        !["selected", "all"].includes(input.repositorySelection)) {
+      return json({ error: "invalid_connection_completion" }, 400);
+    }
+    const state = await this.ctx.storage.get("work-state");
+    if (!state || state.workId !== input.workId || state.sourceKind !== "connection" ||
+        state.connectionProvider !== "github") return json({ error: "connection_work_not_found" }, 404);
+    if (state.status === "COMPLETED" && state.connection?.provider === "github") {
+      return json({ workId: input.workId, status: "COMPLETED", connection: state.connection });
+    }
+    if (state.status !== "AWAITING_CONNECTION") return json({ error: "connection_work_not_waiting" }, 409);
+    const connection = {
+      provider: "github",
+      accountLogin: input.accountLogin,
+      appSlug: input.appSlug,
+      installationId: input.installationId,
+      repositorySelection: input.repositorySelection,
+      connectedAt: new Date().toISOString(),
+    };
+    try {
+      await this.appendJournalEvent("connection.completed", {
+        provider: "github",
+        accountLogin: input.accountLogin,
+        appSlug: input.appSlug,
+        repositorySelection: input.repositorySelection,
+      });
+    } catch {
+      return json({ error: "connection_journal_unavailable" }, 503);
+    }
+    await this.updateState({ status: "COMPLETED", connection, updatedAt: new Date().toISOString() });
+    return json({ workId: input.workId, status: "COMPLETED", connection });
   }
 
   async prepare(request) {
@@ -306,11 +414,11 @@ export class NgenWorkRuntime {
     const keys = ["workId","goal","owner","repo","branch","commitSha","allowedPaths","readOnlyPaths","observePaths","budget"];
     const keysWithoutCommit = keys.filter((key) => key !== "commitSha");
     if (!(exactKeys(input, keys) || exactKeys(input, keysWithoutCommit)) || !validWorkId(input.workId) || request.headers.get("x-ngen-work-id") !== input.workId || typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2000 || !validRepoIdentity(input.owner) || !validRepoIdentity(input.repo) || typeof input.branch !== "string" || !input.branch.trim() || input.branch.length > 256 || /[\r\n\0]/.test(input.branch) || (input.commitSha !== undefined && !validGitSha(input.commitSha)) || !Array.isArray(input.allowedPaths) || input.allowedPaths.length < 1 || input.allowedPaths.length > 64 || !Array.isArray(input.readOnlyPaths) || input.readOnlyPaths.length > 64 || !Array.isArray(input.observePaths) || input.observePaths.length < 1 || input.observePaths.length > 64 || !input.budget || typeof input.budget !== "object" || Array.isArray(input.budget) || !exactKeys(input.budget, ["maxOperations","maxDurationMs"]) || !Number.isSafeInteger(input.budget.maxOperations) || input.budget.maxOperations < 1 || input.budget.maxOperations > 32 || !Number.isSafeInteger(input.budget.maxDurationMs) || input.budget.maxDurationMs < 1000 || input.budget.maxDurationMs > 120000) return json({ error: "invalid_github_work_request" }, 400);
-    const missing = [];
-    if (!this.env.NGEN_GITHUB_APP_ID) missing.push("NGEN_GITHUB_APP_ID");
-    if (!this.env.NGEN_GITHUB_INSTALLATION_ID) missing.push("NGEN_GITHUB_INSTALLATION_ID");
-    if (typeof this.env.NGEN_GITHUB_APP_PRIVATE_KEY !== "string" || this.env.NGEN_GITHUB_APP_PRIVATE_KEY.length < 100) missing.push("NGEN_GITHUB_APP_PRIVATE_KEY");
-    if (missing.length) return json({ error: "github_app_not_configured", missing }, 503);
+    let githubConnection;
+    try { githubConnection = await readGitHubAppConnection(this.env); } catch {
+      return json({ error: "github_app_connection_unavailable" }, 503);
+    }
+    if (!githubConnection) return json({ error: "github_app_not_configured", missing: ["github_app_installation"] }, 503);
     let allowedPaths, readOnlyPaths, observePaths;
     try {
       allowedPaths = [...new Set(input.allowedPaths.map(normalizeRepoScope))].sort();
@@ -542,7 +650,7 @@ export class NgenWorkRuntime {
         return { error: "approval_not_found", status: 404 };
       }
       if (state.status !== "AWAITING_APPROVAL") return { state, duplicate: true };
-      const missing = state.sourceKind === "github" ? missingGitHubSourceConfiguration(this.env, this.ctx) : missingRuntimeConfiguration(this.env, this.ctx);
+      const missing = state.sourceKind === "github" ? await missingGitHubSourceConfiguration(this.env, this.ctx) : missingRuntimeConfiguration(this.env, this.ctx);
       if (missing.length) return { error: "runtime_not_configured", status: 503, missing };
       state.status = "APPROVED_STARTING";
       state.approvedAt = new Date().toISOString();
@@ -1168,6 +1276,10 @@ export class NgenWorkRuntime {
       verdict,
       approvalRequired: status === "AWAITING_APPROVAL",
       goal: state.workSpec.goal,
+      source: state.sourceKind === "connection"
+        ? { kind: "connection", provider: state.connectionProvider }
+        : { kind: state.sourceKind || "fixture" },
+      connection: state.connection ?? null,
       fixtureId: state.fixtureId,
       eventCount: events.length,
       lastEvent: events.at(-1)?.type ?? null,
