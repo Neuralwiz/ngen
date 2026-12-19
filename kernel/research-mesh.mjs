@@ -28,7 +28,7 @@ function normalizeDomain(value) {
   let parsed;
   try { parsed = new URL(`https://${value}`); } catch { throw new TypeError("Research domain is invalid"); }
   if (parsed.hostname !== value ||
-      !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value) ||
+      !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value) ||
       parsed.pathname !== "/" || parsed.search || parsed.hash) {
     throw new TypeError("Research domain must be a hostname, not a URL or path");
   }
