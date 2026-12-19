@@ -659,3 +659,8 @@ This is a deterministic projection and journal integration tested with synthetic
 `kernel/runtime.mjs` is the composition root for a host that owns the shared Event/Artifact Store and Execution Gate. It reads `XAI_API_KEY` only from a server-side environment binding, constructs the xAI Research provider, and injects it into the same Work loop alongside the trusted `authorizeResearch` policy. A configured key without a trusted authorization policy is rejected. The capability summary exposes provider identity/model but never the key.
 
 This module does not itself create a Worker route, read secrets from NyaNinja, or issue a provider request during startup. The host still needs to provide the real store, Gate, authorization policy and server-side secret binding. No live xAI request is implied by runtime composition tests.
+
+
+### Research claim trust boundary
+
+Every ResearchBundle claim carries `verificationStatus: "unverified"`. Its `status` is only the provider's assessment of supporting/contradicting material. The xAI provider cannot self-attest a claim as independently verified; the bundle validator rejects any other verification status. A future source adjudicator must reopen/check the cited source and produce a separate, journaled adjudication artifact before critical claims can be treated as verified. Citation presence alone is not proof that the cited page supports the claim.
