@@ -4,9 +4,11 @@ import { verifyWork } from "./verify.mjs";
 import { reconcileWork } from "./reconcile.mjs";
 import { createExecutionProvenance } from "./provenance.mjs";
 import { createPhantomObserver } from "./phantom.mjs";
+import { assertResearchPlan, runResearchMesh } from "./research-mesh.mjs";
+import { assertResearchBundle } from "./research-bundle.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
-const STATES = Object.freeze(["INTAKE", "OBSERVE", "DECIDE", "GATE_EXECUTE", "VERIFY", "COMMIT_OR_ROLLBACK"]);
+const STATES = Object.freeze(["INTAKE", "RESEARCH", "OBSERVE", "DECIDE", "GATE_EXECUTE", "VERIFY", "COMMIT_OR_ROLLBACK"]);
 
 function assertOnlyKeys(value, allowed, label) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError(`${label} must be an object`);
@@ -45,10 +47,21 @@ function assertWork(work) {
        !work.executionCommandIds.every((id) => typeof id === "string") || new Set(work.executionCommandIds).size !== work.executionCommandIds.length)) {
     throw new TypeError("Execution command IDs must be a bounded trusted allowlist");
   }
+  if ((work.experimentId === undefined) !== (work.experimentContractDigest === undefined)) {
+    throw new TypeError("Research-bound Work must provide both experimentId and experimentContractDigest");
+  }
+  if (work.experimentId !== undefined &&
+      (typeof work.experimentId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(work.experimentId) ||
+       typeof work.experimentContractDigest !== "string" || !/^[a-f0-9]{64}$/.test(work.experimentContractDigest))) {
+    throw new TypeError("Research-bound Work requires a stable experiment ID and SHA-256 contract digest");
+  }
 }
 
 
-export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576, hostReportedProvenance = {} }) {
+export function createBootstrapLoop({
+  store, gate, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576,
+  hostReportedProvenance = {}, researchProvider = null, authorizeResearch = null,
+}) {
   if (!store || !gate) throw new TypeError("A durable store and trusted execution gate are required");
   for (const [name, value] of Object.entries({ maxAttempts, maxDecisions, maxObservedBytes })) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
@@ -57,15 +70,83 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
   const executionProvenance = createExecutionProvenance({ hostReported: hostReportedProvenance });
   const phantomObserver = createPhantomObserver({ store });
 
+  async function research(work, plan, { signal } = {}) {
+    assertWork(work);
+    if (!researchProvider || typeof authorizeResearch !== "function") {
+      throw new Error("Research Mesh is not configured with a trusted provider and authorization policy");
+    }
+    assertResearchPlan(plan);
+    if (!work.experimentId || plan.workId !== work.id ||
+        plan.experimentId !== work.experimentId ||
+        plan.contractDigest !== work.experimentContractDigest) {
+      throw new Error("Research plan is not bound to this Work and its locked Experiment Contract");
+    }
+    const previous = await store.readEvents(work.id);
+    if (previous.length) throw new Error("Research cannot start after Work journal activity; use a new Work ID");
+    const authorization = await authorizeResearch({
+      work,
+      plan,
+      taskCount: plan.tasks.length,
+      requestedMaxParallelTasks: plan.maxParallelTasks,
+      requestedAllowedDomains: plan.allowedDomains,
+    });
+    if (!authorization || authorization.status !== "authorized" ||
+        !Number.isSafeInteger(authorization.maxParallelTasks) ||
+        !Array.isArray(authorization.allowedDomains)) {
+      throw new Error("Trusted policy did not authorize this research plan");
+    }
+    const authorizedDomains = authorization.allowedDomains;
+    if (plan.allowedDomains.length === 0 && authorizedDomains.length > 0) {
+      throw new Error("Research plan requests unrestricted domains beyond the authorized scope");
+    }
+    if (plan.allowedDomains.some((domain) => !authorizedDomains.includes(domain))) {
+      throw new Error("Research plan contains a domain outside the authorized scope");
+    }
+    return runResearchMesh({
+      plan, provider: researchProvider, store,
+      authorizedMaxParallelTasks: authorization.maxParallelTasks,
+      signal,
+    });
+  }
+
   async function transition(workId, state, payload = {}) {
     return store.appendEvent({ workId, type: "work.transition", payload: { state, ...payload } });
   }
 
-  async function run(work, decide) {
+  async function run(work, decide, { researchArtifact = null } = {}) {
     assertWork(work);
     if (typeof decide !== "function") throw new TypeError("A structured decision adapter is required");
     const previousEvents = await store.readEvents(work.id);
-    if (previousEvents.some((event) => event.type === "work.completed")) {
+    const researchEvents = previousEvents.filter((event) => event.type.startsWith("research."));
+    const nonResearchEvents = previousEvents.filter((event) => !event.type.startsWith("research."));
+    let researchBundle = null;
+    if (researchArtifact !== null) {
+      if (!work.experimentId || !/^[a-f0-9]{64}$/.test(researchArtifact.digest ?? "")) {
+        return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "Research artifact is not bound to a locked Experiment Contract." };
+      }
+      try {
+        const bytes = await store.getArtifact(researchArtifact);
+        researchBundle = JSON.parse(bytes.toString("utf8"));
+        assertResearchBundle(researchBundle);
+      } catch (error) {
+        return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: `ResearchBundle read-back or integrity check failed: ${String(error.message ?? error)}` };
+      }
+      const persisted = researchEvents.some((event) =>
+        event.type === "research.bundle_persisted" &&
+        event.payload.bundleDigest === researchBundle.digest &&
+        event.payload.artifactDigest === researchArtifact.digest);
+      if (!persisted || researchBundle.workId !== work.id ||
+          researchBundle.experimentId !== work.experimentId ||
+          researchBundle.contractDigest !== work.experimentContractDigest) {
+        return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "ResearchBundle does not match the journaled Work and Experiment Contract." };
+      }
+      if (researchBundle.tasks.some((task) => task.status !== "completed")) {
+        return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "Required research is incomplete; failed or partial research cannot silently authorize execution." };
+      }
+    } else if (researchEvents.length > 0) {
+      return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "Work has prior research journal activity but no verified ResearchBundle reference was supplied." };
+    }
+    if (nonResearchEvents.some((event) => event.type === "work.completed")) {
       // A historical completion receipt is not proof that the workspace still
       // matches it. Reconcile current bytes and artifacts before reporting PASS.
       const reconciled = await reconcileWork({ store, gate, work });
@@ -81,11 +162,11 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
         events: previousEvents,
       };
     }
-    if (previousEvents.length > 0) {
+    if (nonResearchEvents.length > 0) {
       return {
         status: "INCONCLUSIVE",
         verdict: "INCONCLUSIVE",
-        reason: "This Work ID already has journal history but no completed receipt. Explicit recovery is required; no operation was replayed.",
+        reason: "This Work ID already has non-research journal history but no completed receipt. Explicit recovery is required; no operation was replayed.",
         events: previousEvents,
       };
     }
@@ -127,12 +208,23 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             snapshotLimits: grant.snapshotLimits ?? {},
             sourceProvenance: work.sourceProvenance ?? null,
             budget: work.budget ?? {},
+            researchPlanDigest: researchEvents.find((event) => event.type === "research.plan_locked")?.payload.planDigest ?? null,
+            researchBundleDigest: researchBundle?.digest ?? null,
+            researchArtifact: researchArtifact ?? null,
             verificationLockedAtIntake: true,
             executionProvenance: executionProvenance.manifest,
             executionProvenanceDigest: executionProvenance.digest,
           },
         });
       await transition(work.id, "INTAKE", { goal: work.goal });
+      if (researchBundle) {
+        await transition(work.id, "RESEARCH", {
+          status: "reused_verified_bundle",
+          bundleDigest: researchBundle.digest,
+          sourceCount: researchBundle.sources.length,
+          claimCount: researchBundle.claims.length,
+        });
+      }
 
       while (decisions < maxDecisions && attempts < maxAttempts) {
         await transition(work.id, "OBSERVE", { attempt: attempts + 1 });
@@ -177,6 +269,14 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           sourceProvenance: work.sourceProvenance ?? null,
           previousVerdict: lastResult?.verdict ?? null,
           lastExecutionResult,
+          researchContext: researchBundle ? {
+            trustBoundary: "untrusted_source_derived_context_not_authority",
+            bundleDigest: researchBundle.digest,
+            sources: researchBundle.sources,
+            claims: researchBundle.claims,
+            proposedExperiments: researchBundle.proposedExperiments,
+            limitations: researchBundle.limitations,
+          } : null,
         };
 
         await transition(work.id, "DECIDE", { decisionNumber: decisions + 1 });
@@ -185,6 +285,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           recentEvidence: [
             ...(lastResult?.evidenceRefs ?? []),
             ...(lastExecutionResult?.evidenceRef ? [lastExecutionResult.evidenceRef] : []),
+            ...(researchArtifact ? [researchArtifact] : []),
           ],
           allowedCapabilities: [
             "fs.patch_cas",
@@ -495,6 +596,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
 
   return Object.freeze({
     run,
+    research,
     reconcile: (work) => reconcileWork({ store, gate, work }),
     inspect: ({ workId, observedTargetDigest } = {}) =>
       phantomObserver.inspectWork({ workId, observedTargetDigest }),
