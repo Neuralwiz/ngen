@@ -1,0 +1,46 @@
+name: NGEN production smoke check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ngen-production-smoke-check
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: NGEN / production smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check live Worker health with bounded retries
+        run: |
+          node --input-type=module <<'NODE'
+          const url = "https://ngen.cryptchat.chat/api/status";
+          let lastError;
+          for (let attempt = 1; attempt <= 10; attempt += 1) {
+            try {
+              const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              const status = await response.json();
+              if (status.service !== "NGEN" || typeof status.version !== "string" || !status.version) {
+                throw new Error("Unexpected health response: " + JSON.stringify(status));
+              }
+              console.log(JSON.stringify({
+                result: "PASS",
+                service: status.service,
+                version: status.version,
+                controlPlane: status.planes?.control ?? "unknown",
+                attempt
+              }));
+              process.exit(0);
+            } catch (error) {
+              lastError = error;
+              if (attempt < 10) await new Promise(resolve => setTimeout(resolve, 6000));
+            }
+          }
+          throw new Error("Production smoke check failed after 10 attempts: " + String(lastError));
+          NODE

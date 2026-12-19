@@ -1,0 +1,23 @@
+{
+  "name": "ngen",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "NGEN — evidence-first intelligent work runtime",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "test": "node --test $(find test -type f -name '*.test.mjs' ! -path 'test/security/bola-api.test.mjs' -print)",
+    "test:bootstrap": "node --test test/bootstrap-loop.test.mjs test/bootstrap-fixture.test.mjs",
+    "demo:bootstrap": "node examples/run-bootstrap-fixture.mjs",
+    "test:security": "node --test test/security/bola-api.test.mjs",
+    "test:ci": "npm test && npm run test:security && npm run demo:bootstrap",
+    "cloudflare:dev": "npx --yes wrangler@4.172.1 dev --config cloudflare/wrangler.jsonc",
+    "cloudflare:dry-run": "npx --yes wrangler@4.172.1 deploy --dry-run --outdir .wrangler/deploy-dry-run --config cloudflare/wrangler.jsonc",
+    "cloudflare:deploy": "npx --yes wrangler@4.172.1 deploy --config cloudflare/wrangler.jsonc",
+    "cloudflare:preview-dry-run": "npx --yes wrangler@4.172.1 deploy --dry-run --outdir .wrangler/preview-dry-run --config cloudflare/wrangler.preview.jsonc",
+    "cloudflare:deploy-preview": "npx --yes wrangler@4.172.1 deploy --config cloudflare/wrangler.preview.jsonc",
+    "cloudflare:smoke-preview": "node scripts/smoke-preview.mjs"
+  }
+}
