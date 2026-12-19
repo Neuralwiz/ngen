@@ -18,6 +18,7 @@ exercised.
 - [x] Observation envelopes reject unknown fields and validate artifact references.
 - [x] Agent settlements are labeled unverified reports and cannot create Work PASS receipts.
 - [x] Planner decisions journal context/evidence digests and proposed-content digests without copying raw patches into decision receipts.
+- [x] Canonical completion is blocked by unresolved independently verified Red findings; safe CAS rollback is attempted and failure remains INCONCLUSIVE.
 - [x] Specialist registry, dependency-aware tasks, leases, fencing and resource locks.
 - [x] Agent mutations serialized; journal append succeeds before in-memory state changes.
 - [x] Agent/task/lease/message projections rebuilt from the canonical journal.
