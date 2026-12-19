@@ -1,3 +1,5 @@
+import { isAuthorizedAccessRequest } from "./access-auth.mjs";
+
 const MAX_REQUEST_BYTES = 64_000;
 const MAX_MESSAGES = 24;
 const MAX_MESSAGE_CHARS = 16_000;
@@ -17,21 +19,8 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
 });
 
-async function digest(value) {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
-}
-
-async function equalSecret(expected, supplied) {
-  if (typeof expected !== "string" || expected.length < 32 || typeof supplied !== "string" || !supplied) return false;
-  const [a,b] = await Promise.all([digest(expected),digest(supplied)]);
-  let diff=0;
-  for(let i=0;i<a.length;i++) diff |= a[i] ^ b[i];
-  return diff === 0;
-}
-
 export async function isAuthorizedOperatorRequest(request, env) {
-  const supplied = request.headers.get("authorization")?.replace(/^Bearer\s+/i,"") ?? "";
-  return equalSecret(env.NGEN_OPERATOR_TOKEN,supplied);
+  return isAuthorizedAccessRequest(request, env);
 }
 
 export function validateChatMessages(messages) {
