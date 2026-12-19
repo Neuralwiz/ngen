@@ -6,7 +6,7 @@ import { isAuthorizedGatewayRequest, isAuthorizedJournalRequest } from "../work-
 
 export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, NgenWorkRuntime };
 
-const VERSION = "0.1.0-edge-bootstrap";
+const VERSION = "0.3.0-approval-gated-work-runtime";
 
 const securityHeaders = Object.freeze({
   "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -175,6 +175,12 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
+    const workRuntimeConfigured = Boolean(
+      env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL && env.NGEN_SNAPSHOTS &&
+      env.NGEN_EXECUTION && env.NGEN_VERIFICATION &&
+      env.NGEN_OPERATOR_TOKEN && env.XAI_API_KEY &&
+      env.NGEN_WORK_JOURNAL_TOKEN && env.NGEN_SNAPSHOT_INGEST_TOKEN
+    );
 
     if (url.pathname === "/api/work/prepare" && request.method === "POST") {
       const authError = await authorizeOperator(request, env);
@@ -312,8 +318,7 @@ export default {
         service: "ngen",
         version,
         state: "edge-online",
-        executionEnabled: Boolean(env.NGEN_WORK_RUNTIME && env.NGEN_OPERATOR_TOKEN &&
-          env.XAI_API_KEY && env.NGEN_WORK_JOURNAL_TOKEN && env.NGEN_SNAPSHOT_INGEST_TOKEN),
+        executionEnabled: workRuntimeConfigured,
       });
     }
 
@@ -326,18 +331,18 @@ export default {
           control: "edge-bootstrap-online",
           execution: env.NGEN_EXECUTION ? "container-provider-configured" : "not-configured",
           verification: env.NGEN_VERIFICATION ? "container-provider-configured" : "local-prototype",
-          workKernel: env.NGEN_WORK_RUNTIME
-            ? (env.NGEN_OPERATOR_TOKEN && env.XAI_API_KEY && env.NGEN_WORK_JOURNAL_TOKEN && env.NGEN_SNAPSHOT_INGEST_TOKEN
-              ? "approval-gated-container-runtime-configured"
-              : "container-runtime-awaiting-secrets")
-            : "not-configured",
+          workKernel: workRuntimeConfigured
+            ? "approval-gated-container-runtime-configured"
+            : env.NGEN_WORK_RUNTIME
+              ? "container-runtime-awaiting-secrets-or-bindings"
+              : "not-configured",
           journal: env.NGEN_WORK_JOURNAL && env.NGEN_WORK_JOURNAL_TOKEN ? "durable-object-sqlite-configured" : "not-configured",
           evidence: env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
         },
         safety: {
           untrustedRepositoryExecution: "blocked",
-          remoteSandbox: env.NGEN_EXECUTION && env.NGEN_VERIFICATION && env.NGEN_WORK_RUNTIME
-            ? "separate-execution-verification-plus-approval-gated-work-runtime"
+          remoteSandbox: env.NGEN_EXECUTION && env.NGEN_VERIFICATION
+            ? "separate-execution-and-verification-containers"
             : "not-configured",
           productionMutations: "not-enabled",
         },
