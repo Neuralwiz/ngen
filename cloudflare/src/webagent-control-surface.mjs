@@ -41,7 +41,7 @@ export function projectWorkStatus(snapshot) {
 }
 export function projectWorkEvents(events) {
   const labels={"browser.session.started":"Browser session started","browser.handoff.requested":"Human browser takeover requested","browser.handoff.returned":"Browser control returned","browser.handoff.blocked":"Human step needs review","browser.session.closed":"Browser session closed","browser.session.failed":"Browser session failed","browser.page.observed":"Browser page observed","work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
-  labels["connection.started"]="GitHub connection started";labels["connection.completed"]="GitHub connected";
+  labels["connection.required"]="GitHub connection required";labels["connection.started"]="GitHub connection started";labels["connection.completed"]="GitHub connected";
   const seen=new Set();
   return (Array.isArray(events)?events:[]).filter(e=>e&&Number.isSafeInteger(e.sequence)&&typeof e.type==="string"&&labels[e.type]&&!seen.has(e.sequence)&&seen.add(e.sequence)).slice(-8).map(e=>({sequence:e.sequence,label:labels[e.type],at:typeof e.at==="string"?e.at:null}));
 }
@@ -317,7 +317,7 @@ export const WEBAGENT_CONTROL_JS = `
         const status=statusResult.value;const label=status.status;let state='unknown',title='Status unknown',detail='No trustworthy runtime status is available.';
         if(status.source?.kind==='connection'&&status.source?.provider==='github'){
           if(label==='COMPLETED'&&status.connection?.provider==='github'){state='verified';title='GitHub connected';detail='Connected to '+(status.connection.accountLogin||'GitHub')+' · repository selection: '+(status.connection.repositorySelection||'unknown')+'.'}
-          else if(label==='AWAITING_CONNECTION'){state='waiting';title='Waiting for GitHub approval';detail='Complete the GitHub App installation in the secure browser. NGEN never receives your password or cookies.';}
+          else if(label==='AWAITING_CONNECTION'){state='waiting';title='Waiting for GitHub approval';detail=(status.source?.pending?('Connect GitHub to resume '+status.source.owner+'/'+status.source.repo+'. '):'Complete the GitHub App installation. ')+'NGEN never receives your password or cookies.';}
           else {state='unknown';title='GitHub connection needs review';detail='The authorization checkpoint is not in a confirmed connected state.';}
         }else if(label==='SOURCE_INSPECTED'){
           const verified=status.integrity?.valid===true&&status.source?.inspection?.verificationStatus==='PASS'&&status.source?.inspection?.evidenceReadBackVerified===true;
