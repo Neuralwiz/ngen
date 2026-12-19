@@ -90,10 +90,7 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch, acces
     });
   }
   if (url.pathname !== "/api/chat" || request.method !== "POST") return null;
-  if (!await accessAuth(request,env)) {
-    const configured=typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32;
-    return json({error:configured?"unauthorized":"operator_auth_not_configured"},configured?401:503);
-  }
+  if (!await accessAuth(request,env)) return json({error:"access_session_required"},401);
   if (typeof env.XAI_API_KEY !== "string" || !env.XAI_API_KEY) return json({error:"model_not_configured"},503);
   const declared=Number(request.headers.get("content-length"));
   if(Number.isFinite(declared)&&declared>MAX_REQUEST_BYTES) return json({error:"request_too_large"},413);
