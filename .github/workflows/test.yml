@@ -20,7 +20,7 @@ jobs:
           node-version: "22.16.0"
       - name: Run tests
         run: npm test
-      - name: Run BOLA regression suite
+      - name: Run BOLA challenge fixture suite
         run: npm run test:security
       - name: Run end-to-end bootstrap demo
         run: npm run demo:bootstrap
