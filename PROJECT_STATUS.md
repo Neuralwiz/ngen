@@ -284,3 +284,17 @@ The Work loop now:
 - requires terminal commands to be in the contract execution grant.
 
 The holdout IDs are only reserved for future Mission Twin work; no holdout evaluation has been implemented. The contract does not itself prove container isolation. Live xAI and Cloudflare provider acceptance remains outstanding.
+
+
+## Reality Maps telemetry update (2026-12-19)
+
+Added `kernel/reality-maps.mjs` with journal-backed spatial and performance projections:
+- Spatial heatmap bins world observations by explicit coordinate system, bounds and grid; each cell retains source event sequence/hash/sample references.
+- Performance heatmap groups scene/subsystem/device samples and reports p50/p95/p99/max frame time with sample counts and source references.
+- Telemetry is bound to the locked Experiment Contract and world snapshot digest. Projections are content-addressed artifacts with `reality_map.projected` journal events.
+- The Work loop exposes a Reality Maps API only after the Work has accepted the contract and the contract artifact has passed read-back verification.
+- Empty cells are explicitly unknown/unobserved, not safe; mixed coordinate systems and world snapshots are rejected.
+
+Verification: GitHub Actions run [#50417660353](https://github.com/Neuralwiz/ngen/actions/runs/50417660353) passed **212 tests, 0 failures**, plus the end-to-end bootstrap demo.
+
+This is synthetic telemetry contract/projection coverage only. No live game engine is yet emitting player, collision, navigation, AI or rendering samples; no heatmap UI is deployed. The maps are diagnostic projections and are not an independent verification oracle.
