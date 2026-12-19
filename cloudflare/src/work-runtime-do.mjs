@@ -803,7 +803,8 @@ export class NgenWorkRuntime {
               verification: {
                 status: "PASS",
                 verifier: "worker-independent-source-manifest-consistency.v1",
-                checks: ["approved_commit_and_tree", "exact_file_manifest", "file_hash_shape", "read_only_policy", "recomputed_inventory_totals", "r2_readback_digest"],
+                checks: ["approved_commit_and_tree", "exact_file_manifest", "file_hash_shape", "independent_path_classification", "read_only_policy", "recomputed_inventory_totals", "bounded_analysis_references", "r2_readback_digest"],
+                analysisStatus: readBackReport.analysis?.status ?? "missing",
               },
             },
           }),
