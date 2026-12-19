@@ -55,7 +55,7 @@ async function resolveWorkspaceFile(root, relativePath, { mustExist = true } = {
   return { normalized, candidate };
 }
 
-export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, verificationProvider = null, workspaceSnapshotStore = null, snapshotLimits = {}, snapshotReadOnlyPaths = [], trustedHostExecution = null, verifyAdversarialDecision = null }) {
+export function createExecutionGate({ workspaceRoot, allowedPaths, readOnlyPaths = [], protectedPaths = [], commands = {}, limits = {}, fencingAdapter = null, requireFencing = false, executionProvider = null, verificationProvider = null, workspaceSnapshotStore = null, snapshotLimits = {}, snapshotReadOnlyPaths = [], trustedHostExecution = null, verifyAdversarialDecision = null }) {
   if (!Array.isArray(allowedPaths) || allowedPaths.length === 0) throw new TypeError("Trusted root path grants are required");
   if (typeof requireFencing !== "boolean") throw new TypeError("requireFencing must be boolean");
   if (verifyAdversarialDecision !== null && typeof verifyAdversarialDecision !== "function") {
@@ -91,6 +91,14 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   }
   const rootInput = path.resolve(workspaceRoot);
   const rootAllowedPaths = allowedPaths.map(normalizeRelativePath);
+  if (!Array.isArray(readOnlyPaths)) throw new TypeError("readOnlyPaths must be an array");
+  const rootReadOnlyPaths = readOnlyPaths.map(normalizeRelativePath);
+  for (const readScope of rootReadOnlyPaths) {
+    if (rootAllowedPaths.some((writeScope) =>
+      readScope === writeScope || readScope.startsWith(writeScope + "/") || writeScope.startsWith(readScope + "/"))) {
+      throw new Error(`Read-only path grant overlaps a writable root grant: ${readScope}`);
+    }
+  }
   const protectedPathScopes = protectedPaths.map(normalizeRelativePath);
   if (!Array.isArray(snapshotReadOnlyPaths)) throw new TypeError("snapshotReadOnlyPaths must be an array");
   const snapshotReadOnlyPathScopes = snapshotReadOnlyPaths.map(normalizeRelativePath);
@@ -124,7 +132,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   let active = null;
   let acquiring = false;
 
-  async function beginWork({ workId = randomUUID(), allowedPaths: requestedPaths, commandIds = [], executionCommandIds = null, verificationCommandIds = null, budget = {} }) {
+  async function beginWork({ workId = randomUUID(), allowedPaths: requestedPaths, readOnlyPaths: requestedReadOnlyPaths = [], commandIds = [], executionCommandIds = null, verificationCommandIds = null, budget = {} }) {
     if (typeof workId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(workId)) {
       throw new TypeError("Work requires a stable, safe ID");
     }
@@ -134,6 +142,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     acquiring = true;
     try {
       if (!Array.isArray(requestedPaths) || requestedPaths.length === 0) throw new TypeError("Work path grants are required");
+      if (!Array.isArray(requestedReadOnlyPaths)) throw new TypeError("Work read-only path grants must be an array");
       if (!Array.isArray(commandIds)) throw new TypeError("Work command grants must be an array");
       const executionIds = executionCommandIds ?? (executionProvider || trustedHostExecution?.enabled ? commandIds : []);
       const verificationIds = verificationCommandIds ?? (verificationProvider || trustedHostExecution?.enabled ? commandIds : []);
@@ -142,6 +151,16 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       }
       const allCommandIds = [...new Set([...commandIds, ...executionIds, ...verificationIds])];
       const scopes = requestedPaths.map(normalizeRelativePath);
+      const readOnlyScopes = requestedReadOnlyPaths.map(normalizeRelativePath);
+      for (const readScope of readOnlyScopes) {
+        if (!rootReadOnlyPaths.some((rootScope) => readScope === rootScope || readScope.startsWith(rootScope + "/"))) {
+          throw new Error(`Requested read-only path exceeds gate grant: ${readScope}`);
+        }
+        if (scopes.some((writeScope) =>
+          readScope === writeScope || readScope.startsWith(writeScope + "/") || writeScope.startsWith(readScope + "/"))) {
+          throw new Error(`Work read-only scope overlaps a writable scope: ${readScope}`);
+        }
+      }
       for (const scope of scopes) {
         if (snapshotReadOnlyPathScopes.some((readOnlyScope) =>
           scope === readOnlyScope || scope.startsWith(readOnlyScope + "/") || readOnlyScope.startsWith(scope + "/"))) {
@@ -179,6 +198,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         executionAttempts: 0,
         fencingToken: fencingLease?.token ?? null,
         scopes,
+        readOnlyScopes,
         commandIds: new Set(allCommandIds),
         executionCommandIds: new Set(executionIds),
         verificationCommandIds: new Set(verificationIds),
@@ -194,7 +214,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         lastCancelledAttempt: null,
       };
       return Object.freeze({
-        workId, workspaceRoot: root, allowedPaths: [...scopes], commandIds: allCommandIds,
+        workId, workspaceRoot: root, allowedPaths: [...scopes], readOnlyPaths: [...readOnlyScopes], commandIds: allCommandIds,
         snapshotReadOnlyPaths: [...snapshotReadOnlyPathScopes],
         protectedPaths: [...protectedPathScopes],
         snapshotLimits: { ...snapshotLimits },
@@ -224,7 +244,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     grant.operations += 1;
   }
 
-  function assertPathGranted(relativePath) {
+  function assertPathGranted(relativePath, { readOnly = false } = {}) {
     const normalized = normalizeRelativePath(relativePath);
     const segments = normalized.split("/");
     const sensitive = segments.some((segment) =>
@@ -234,7 +254,9 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       /\\.(pem|key|p12|pfx)$/i.test(segment)
     );
     if (sensitive) throw new Error("Sensitive paths are denied by the default read/write policy");
-    if (!scopeAllows(requireActive().scopes, normalized)) throw new Error(`Path is outside the Work grant: ${normalized}`);
+    const grant = requireActive();
+    const grantedScopes = readOnly ? [...grant.scopes, ...grant.readOnlyScopes] : grant.scopes;
+    if (!scopeAllows(grantedScopes, normalized)) throw new Error(`Path is outside the Work grant: ${normalized}`);
     return normalized;
   }
 
@@ -248,7 +270,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   }
 
   async function read(relativePath) {
-    const normalized = assertPathGranted(relativePath);
+    const normalized = assertPathGranted(relativePath, { readOnly: true });
     consumeOperation();
     const root = await realpath(rootInput);
     const resolved = await resolveWorkspaceFile(root, normalized);
