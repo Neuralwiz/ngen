@@ -34,7 +34,7 @@ test("status exposes configuration booleans, never secret material",async()=>{
   assert.equal(body.xaiConfigured,true);
   assert.equal(body.operatorConfigured,true);
   assert.equal(body.authenticated,false);
-  assert.equal(body.runtime.workKernelConnected,false);
+  assert.equal(body.runtime.workGatewayConfigured,false);
   assert.equal(body.runtime.executionProviderConfigured,false);
   assert.equal(JSON.stringify(body).includes("secret"),false);
 });
