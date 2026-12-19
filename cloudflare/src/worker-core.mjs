@@ -5,8 +5,6 @@ import { NgenWorkRuntime } from "./work-runtime-do.mjs";
 import { handleChatRequest } from "./chat-api.mjs";
 import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 import { isAuthorizedGatewayRequest, isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
-import { handleChatRequest } from "./chat-api.mjs";
-import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 
 export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, NgenWorkRuntime };
 
