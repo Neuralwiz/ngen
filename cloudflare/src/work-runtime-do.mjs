@@ -6,6 +6,8 @@ import {
 import { INTERNAL_GATEWAY_HOSTS } from "./internal-gateways.mjs";
 import { XAI_DECISION_DEFAULT_MODEL } from "../../kernel/xai-decision-adapter.mjs";
 import { verifyGitHubSourceInspection } from "./github-source-inspection-verifier.mjs";
+import { REMOTE_EXECUTION_COMMANDS } from "./remote-command-registry.mjs";
+import { REMOTE_VERIFICATION_COMMANDS } from "./verification-command-registry.mjs";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -435,6 +437,22 @@ export class NgenWorkRuntime {
           throw new Error("github_package_manifest_must_be_read_only");
         }
       } catch (error) { return { error: error.message || "invalid_execution_scope", status: 400 }; }
+      const executionCommandId = GITHUB_EXECUTION_COMMAND_IDS[0];
+      const executionDefinition = REMOTE_EXECUTION_COMMANDS[executionCommandId];
+      const verificationDefinition = REMOTE_VERIFICATION_COMMANDS[executionCommandId];
+      if (!executionDefinition || !verificationDefinition) return { error: "github_command_contract_unavailable", status: 503 };
+      const commandContracts = {
+        execution: {
+          id: executionCommandId,
+          definition: executionDefinition,
+          digest: await sha256Hex(canonicalJson(executionDefinition)),
+        },
+        verification: {
+          id: executionCommandId,
+          definition: verificationDefinition,
+          digest: await sha256Hex(canonicalJson(verificationDefinition)),
+        },
+      };
       const executionSpec = {
         workId: state.workId,
         goal: state.workSpec.goal,
@@ -444,6 +462,7 @@ export class NgenWorkRuntime {
         budget: { maxOperations: input.budget.maxOperations, maxDurationMs: input.budget.maxDurationMs },
         executionCommandIds: [...input.executionCommandIds],
         verificationCommandIds: [...input.verificationCommandIds],
+        commandContracts,
         sourceProvenance: state.sourceProvenance,
         policy: {
           testPolicy: "node-test-runner-no-dependency-install",
@@ -488,6 +507,7 @@ export class NgenWorkRuntime {
         observePaths: state.executionSpec.observePaths,
         executionCommands: state.executionSpec.executionCommandIds,
         verificationCommands: state.executionSpec.verificationCommandIds,
+        commandContracts: state.executionSpec.commandContracts,
         budget: state.executionSpec.budget,
         networkAccess: false,
         credentialsAccess: false,
@@ -573,6 +593,7 @@ export class NgenWorkRuntime {
           observePaths: transition.state.executionSpec.observePaths,
           executionCommandIds: transition.state.executionSpec.executionCommandIds,
           verificationCommandIds: transition.state.executionSpec.verificationCommandIds,
+          commandContracts: transition.state.executionSpec.commandContracts,
           budget: transition.state.executionSpec.budget,
           policy: transition.state.executionSpec.policy,
         },
@@ -893,6 +914,7 @@ export class NgenWorkRuntime {
           budget: spec.budget,
           executionCommandIds: spec.executionCommandIds,
           verificationCommandIds: spec.verificationCommandIds,
+          commandContracts: spec.commandContracts,
         }),
         signal: AbortSignal.timeout(30_000),
       });
@@ -901,7 +923,8 @@ export class NgenWorkRuntime {
       if (prepared.workId !== state.workId || prepared.ready !== true || prepared.executionEnabled !== true ||
           prepared.networkAccess !== false || prepared.credentialsAccess !== false ||
           JSON.stringify(prepared.executionCommandIds) !== JSON.stringify(spec.executionCommandIds) ||
-          JSON.stringify(prepared.verificationCommandIds) !== JSON.stringify(spec.verificationCommandIds)) {
+          JSON.stringify(prepared.verificationCommandIds) !== JSON.stringify(spec.verificationCommandIds) ||
+          JSON.stringify(prepared.commandContracts) !== JSON.stringify(spec.commandContracts)) {
         throw new Error("github_execution_runtime_prepare_mismatch");
       }
       await this.appendJournalEvent({
