@@ -99,7 +99,7 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
       !ref || ref.algorithm !== "sha256" || !/^[a-f0-9]{64}$/.test(ref.digest ?? ""))) throw new TypeError("Invalid task artifact references");
     await emit("agent.task.settled", { taskId, agentId, leaseId, fence, status, report, artifactRefs });
     task.state = status;
-    task.result = Object.freeze({ report, artifactRefs: [...artifactRefs], settledAt: at });
+    task.result = Object.freeze({ report, artifactRefs: [...artifactRefs], settledAt: at, trust: "unverified-agent-report" });
     for (const key of task.resourceKeys) if (locks.get(key)?.leaseId === leaseId) locks.delete(key);
     return Object.freeze({ ...task, lease: null });
   }
@@ -159,7 +159,7 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
           throw new Error("Invalid task settlement event in journal");
         }
         task.state = p.status;
-        task.result = Object.freeze({ report: p.report, artifactRefs: [...(p.artifactRefs ?? [])], settledAt: Date.parse(event.at) || now() });
+        task.result = Object.freeze({ report: p.report, artifactRefs: [...(p.artifactRefs ?? [])], settledAt: Date.parse(event.at) || now(), trust: "unverified-agent-report" });
         for (const key of task.resourceKeys) if (locks.get(key)?.leaseId === p.leaseId) locks.delete(key);
         task.lease = null;
       } else if (event.type === "agent.message.sent") {
