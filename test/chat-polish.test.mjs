@@ -30,7 +30,7 @@ test("console exposes explicit synthetic and GitHub source approval paths", () =
   assert.match(CHAT_JS, /\/api\/work\//);
   assert.match(CHAT_JS, /status\.integrity\?\.valid===true&&status\.status==='COMPLETED'&&status\.verdict==='PASS'/);
   assert.match(CHAT_JS, /No external target or repository is accessed/);
-  assert.match(CHAT_JS, /api\\/work\\/prepare-github/);
+  assert.ok(CHAT_JS.includes('/api/work/prepare-github'));
   assert.match(CHAT_JS, /followGitHubInspection/);
   assert.match(CHAT_JS, /SOURCE_INSPECTED/);
   assert.match(CHAT_JS, /R2 SHA-256/);
