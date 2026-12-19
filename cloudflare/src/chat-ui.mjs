@@ -99,9 +99,9 @@ export const CHAT_HTML = `<!doctype html>
       <button class="menu-back" type="button" data-menu-back>‹ Menu</button>
       <div class="menu-page-heading"><span class="menu-eyebrow">WORKSPACE</span><h2>API &amp; connections</h2><p>Provider status and secure account access.</p></div>
       <article class="connection-card"><div class="connection-card-head"><span class="connection-logo xai-logo">X</span><span class="connection-state" id="model-api-state">Checking</span></div><b>Model API · xAI</b><p>Reasoning and conversation provider.</p></article>
-      <article class="connection-card"><div class="connection-card-head"><span class="connection-logo github-logo">GH</span><span class="connection-state" id="github-connection-state">Checking</span></div><b>GitHub</b><p>Repository access, isolated changes and pull requests.</p><a href="https://github.com/settings/apps" target="_blank" rel="noopener noreferrer">GitHub App settings ↗</a></article>
-      <article class="connection-card"><div class="connection-card-head"><span class="connection-logo cloudflare-logo">CF</span><span class="connection-state" id="cloudflare-connection-state">Checking</span></div><b>Cloudflare</b><p>Workers, deployments and runtime infrastructure.</p><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Cloudflare dashboard ↗</a></article>
-      <p class="menu-footnote">NGEN never asks for your account password or reads browser cookies. Connections use provider authorization and scoped credentials.</p>
+      <article class="connection-card"><div class="connection-card-head"><span class="connection-logo github-logo">GH</span><span class="connection-state" id="github-connection-state">Checking</span></div><b>GitHub</b><p>Repository access, isolated changes and pull requests.</p></article>
+      <article class="connection-card"><div class="connection-card-head"><span class="connection-logo cloudflare-logo">CF</span><span class="connection-state" id="cloudflare-connection-state">Checking</span></div><b>Cloudflare</b><p>Workers, deployments and runtime infrastructure.</p></article>
+      <p class="menu-footnote">Secure in-app authorization is being wired. NGEN never asks for account passwords or browser cookies.</p>
     </section>
     <section class="menu-page" id="menu-settings" hidden>
       <button class="menu-back" type="button" data-menu-back>‹ Menu</button>
