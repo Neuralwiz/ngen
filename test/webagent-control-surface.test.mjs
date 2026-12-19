@@ -75,7 +75,7 @@ test("work completion requires a PASS verdict and valid integrity", () => {
   assert.equal(projectWorkStatus({ status: "SOURCE_INSPECTED", integrity: { valid: false }, source: { inspection: { verificationStatus: "PASS", evidenceReadBackVerified: true } } }).state, "unknown");
   assert.equal(projectWorkStatus({ status: "WAITING_OWNER" }).state, "waiting");
   assert.equal(projectWorkStatus({ status: "OUTCOME_UNKNOWN" }).state, "unknown");
-  assert.equal(projectWorkStatus({ status: "AWAITING_CONNECTION", source: { kind: "connection", provider: "github" } }).label, "Waiting for GitHub approval");
+  assert.equal(projectWorkStatus({ status: "AWAITING_CONNECTION", source: { kind: "connection", provider: "github", pending: true, owner: "acme", repo: "demo" } }).label, "Waiting for GitHub approval");
   assert.equal(projectWorkStatus({ status: "COMPLETED", source: { kind: "connection", provider: "github" }, connection: { provider: "github" } }).label, "GitHub connected");
 });
 
@@ -85,9 +85,10 @@ test("activity projection keeps only known journal events and omits payloads", (
     { sequence: 2, type: "model.private_reasoning", payload: { text: "hidden" } },
     { sequence: 1, type: "work.started" },
     { sequence: 3, type: "agent.task.leased" },
-    { sequence: 4, type: "connection.started" },
-    { sequence: 5, type: "connection.completed" },
+    { sequence: 4, type: "connection.required" },
+    { sequence: 5, type: "connection.started" },
+    { sequence: 6, type: "connection.completed" },
   ]);
-  assert.deepEqual(rows.map(row => row.label), ["Execution started", "Task lease acquired", "GitHub connection started", "GitHub connected"]);
+  assert.deepEqual(rows.map(row => row.label), ["Execution started", "Task lease acquired", "GitHub connection required", "GitHub connection started", "GitHub connected"]);
   assert.equal(JSON.stringify(rows).includes("never show"), false);
 });
