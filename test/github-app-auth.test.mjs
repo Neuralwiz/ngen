@@ -131,7 +131,7 @@ test("GitHub App broker refuses unknown or duplicate approval scopes before requ
 
 test("GitHub App broker rejects an installation token with broader or insufficient permissions", async () => {
   const pair = keys("pkcs8");
-  const { fetchImpl } = mockGitHub(pair.publicKey, { permissions: { contents: "read", pull_requests: "write" } });
+  const { fetchImpl } = mockGitHub(pair.publicKey, { permissions: { contents: "read", pull_requests: "write" }, expectedPermissions: { contents: "write", pull_requests: "write" } });
   const broker = createGitHubAppTokenBroker({
     appId,
     installationId,
