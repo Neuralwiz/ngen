@@ -156,7 +156,7 @@ export const WEBAGENT_CONTROL_JS = `
   }
   async function takeOver(task) {
     try {
-      await api(endpoint('register'),{method:'POST',body:JSON.stringify({agentId:operatorId,role:'human-operator',capabilities:Array.isArray(task.requiredCapabilities)?task.requiredCapabilities:[],trustDomain:'human'})});
+      await api(endpoint('register'),{method:'POST',body:JSON.stringify({agentId:operatorId,role:'operator',capabilities:Array.isArray(task.requiredCapabilities)?task.requiredCapabilities:[],trustDomain:'human'})});
       const lease=await api(endpoint('lease'),{method:'POST',body:JSON.stringify({taskId:task.taskId,agentId:operatorId,leaseMs:900000})});
       activeLease={...lease,task}; sessionStorage.setItem('ngen.operatorLease.'+task.taskId,JSON.stringify(activeLease));
       $('handoff-active-title').textContent='You have taken over: '+task.title;
