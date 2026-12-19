@@ -55,7 +55,7 @@ export const CHAT_HTML = `<!doctype html>
         <textarea id="composer" rows="1" maxlength="16000" placeholder="Ask NGEN to investigate, design, build or verify…"></textarea>
         <div class="composer-tools">
           <div class="composer-hint"><span class="hint-dot"></span> Chat session <span class="hint-separator">·</span> <span id="composer-status">Ready when you are</span></div>
-          <div class="composer-actions"><button class="attach-button" id="clear-button" title="Clear conversation">↺</button><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
+          <div class="composer-actions"><button class="fixture-button" id="run-fixture" type="button">Run isolated benchmark</button><button class="attach-button" id="clear-button" title="Clear conversation">↺</button><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
         </div>
       </div>
       <div class="composer-disclaimer">NGEN explains its work as it happens. Execution claims require runtime receipts and independent verification.</div>
@@ -158,11 +158,11 @@ async function checkStatus() {
     $('runtime-label').textContent='Edge online';
     $('runtime-pulse').classList.add('ready');
     $('proof-model').textContent=status.xaiConfigured?'Connected':'Not configured';
-    $('proof-runtime').textContent=status.runtime?.workKernelConnected
-      ? 'Work runtime connected'
+    $('proof-runtime').textContent=status.runtime?.workGatewayConfigured
+      ? 'Work gateway configured · execution not proven'
       : status.runtime?.executionProviderConfigured
-        ? 'Provider ready · Work bridge missing'
-        : 'Not connected';
+        ? 'Provider configured · Work gateway incomplete'
+        : 'Not configured';
     if (!status.operatorConfigured) {
       $('connection-label').textContent='Operator auth missing';
       $('runtime-label').textContent='Setup required';
@@ -250,10 +250,88 @@ $('auth-form').addEventListener('submit',async event=>{
     $('auth-overlay').hidden=true; $('operator-token').value='';
   } catch(error) { $('auth-error').textContent=error.message; authToken=''; sessionStorage.removeItem('ngen.operator.token'); }
 });
+async function startFixtureWork() {
+  const button=$('run-fixture');
+  if (busy || button.disabled) return;
+  button.disabled=true;
+  $('work-state').textContent='PREPARING';
+  $('work-title').textContent='Synthetic BOLA / IDOR benchmark';
+  $('work-description').textContent='Preparing a bounded in-memory security fixture. No external target or repository is accessed.';
+  $('proof-state').textContent='AWAITING PREPARATION';
+  addEvent('Work preparation requested','Fixed fixture: synthetic BOLA / IDOR. No repository or external target.','active');
+  try {
+    const response=await fetch('/api/work/prepare',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},body:JSON.stringify({goal:'Run the bounded synthetic BOLA/IDOR security benchmark and independently verify the result.',fixtureId:'bola-api'})});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(result.error==='runtime_not_configured'?'Work runtime is not ready: '+(result.missing||[]).join(', '):result.error||'work_prepare_failed');
+    if(result.status!=='AWAITING_APPROVAL'||!result.approvalRequired||!result.approvalId||!result.specHash) throw new Error('Work returned an incomplete approval preview. No execution was started.');
+    $('work-state').textContent='AWAITING APPROVAL';
+    $('proof-state').textContent='NOT STARTED';
+    $('work-description').textContent='Review the exact fixture, scope and limits below. Nothing runs until you press Approve.';
+    addEvent('Work prepared','Approval preview received from the canonical Work runtime. Execution has not started.','done');
+    const card=document.createElement('section');
+    card.className='work-approval';
+    const heading=document.createElement('b'); heading.textContent='Approval required · synthetic fixture only';
+    const detail=document.createElement('p'); detail.textContent='Target: '+(result.fixture?.label||'Synthetic BOLA / IDOR API')+' · '+(result.fixture?.target||'in-memory test fixture only')+'. Writable: '+(result.scope?.writablePaths||[]).join(', ')+'. Read-only: '+(result.scope?.readOnlyPaths||[]).join(', ')+'. Budget: '+(result.scope?.budget?.maxOperations??'?')+' operations / '+(result.scope?.budget?.maxDurationMs??'?')+' ms. External targets: disabled.';
+    const approve=document.createElement('button'); approve.type='button'; approve.textContent='Approve this exact run';
+    const cancel=document.createElement('button'); cancel.type='button'; cancel.textContent='Decline';
+    const actions=document.createElement('div'); actions.className='work-approval-actions'; actions.append(approve,cancel);
+    card.append(heading,detail,actions); $('messages').append(card); scrollBottom();
+    cancel.addEventListener('click',()=>{card.remove();button.disabled=false;$('work-state').textContent='DECLINED';$('work-title').textContent='Run declined';$('work-description').textContent='No execution was started.';addEvent('Approval declined','The benchmark was not executed.','done')},{once:true});
+    approve.addEventListener('click',async()=>{
+      approve.disabled=true; cancel.disabled=true; approve.textContent='Starting…';
+      try {
+        const accepted=await fetch('/api/work/'+encodeURIComponent(result.workId)+'/approve',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},body:JSON.stringify({approvalId:result.approvalId,specHash:result.specHash})});
+        const receipt=await accepted.json().catch(()=>({}));
+        if(!accepted.ok||receipt.accepted!==true) throw new Error(receipt.error||'work_approval_failed');
+        card.remove(); $('work-state').textContent='RUNNING'; $('work-title').textContent='Synthetic BOLA / IDOR benchmark'; $('work-description').textContent='Approved. Receiving journal events from the canonical Work runtime.'; $('proof-state').textContent='VERIFYING';
+        addEvent('Approval accepted','Runtime accepted the exact approval ID and specification hash.','done');
+        await followWorkStream(result.workId);
+      } catch(error) {
+        approve.disabled=false; cancel.disabled=false; approve.textContent='Retry approval';
+        addEvent('Work approval failed',error.message,'done');
+        $('work-state').textContent='APPROVAL FAILED'; $('work-description').textContent=error.message;
+      } finally { button.disabled=false; }
+    },{once:true});
+  } catch(error) {
+    button.disabled=false; $('work-state').textContent='NOT STARTED'; $('work-title').textContent='Work preparation unavailable'; $('work-description').textContent=error.message; $('proof-state').textContent='NOT STARTED'; addEvent('Work not prepared',error.message,'done');
+  }
+}
+async function followWorkStream(workId) {
+  const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/stream',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
+  if(!response.ok||!response.body) throw new Error('work_event_stream_unavailable');
+  const reader=response.body.getReader(), decoder=new TextDecoder(); let buffer='';
+  while(true) {
+    const {done,value}=await reader.read(); if(done) break;
+    buffer+=decoder.decode(value,{stream:true});
+    const frames=buffer.split('\\n\\n'); buffer=frames.pop()||'';
+    for(const frame of frames) {
+      let kind='message', data='';
+      for(const line of frame.split('\\n')) { if(line.startsWith('event:')) kind=line.slice(6).trim(); else if(line.startsWith('data:')) data+=line.slice(5).trim(); }
+      if(!data) continue;
+      let payload; try{payload=JSON.parse(data)}catch{continue}
+      if(kind==='work') {
+        addEvent('Journal · '+(payload.type||'event'),'Sequence '+payload.sequence+' · '+(payload.eventId||'event received'),'done');
+        $('work-state').textContent='RUNNING';
+      } else if(kind==='status') {
+        $('work-state').textContent=payload.status||'UNKNOWN';
+        if(payload.errorCode) $('work-description').textContent='Runtime stopped without a verified terminal receipt: '+payload.errorCode;
+      }
+    }
+  }
+  const statusResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
+  const status=await statusResponse.json().catch(()=>({}));
+  const verified=statusResponse.ok&&status.integrity?.valid===true&&status.status==='COMPLETED'&&status.verdict==='PASS';
+  $('proof-state').textContent=verified?'PASS · JOURNAL INTEGRITY VALID':status.verdict==='FAIL'?'FAIL':'INCONCLUSIVE';
+  $('work-state').textContent=status.status||'UNKNOWN';
+  $('work-title').textContent='Synthetic BOLA / IDOR benchmark';
+  $('work-description').textContent=verified?'Canonical journal integrity is valid and the independent verifier recorded PASS.':('No verified PASS. Runtime status: '+(status.status||'unknown')+'; verdict: '+(status.verdict||'unknown')+'.');
+  addEvent(verified?'Independent verification passed':'Work ended without verified PASS',verified?'Runtime status and journal integrity agree on PASS.':'The result remains non-PASS until independently evidenced.','done');
+}
+$('run-fixture').addEventListener('click',startFixtureWork);
 $('send-button').addEventListener('click',()=>busy?controller?.abort():sendMessage($('composer').value));
 $('composer').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage($('composer').value)}});
 $('composer').addEventListener('input',()=>{const el=$('composer');el.style.height='auto';el.style.height=Math.min(el.scrollHeight,160)+'px'});
-$('clear-button').addEventListener('click',()=>{if(busy)controller?.abort();messages.length=0;$('messages').replaceChildren();$('welcome').hidden=false;$('timeline').innerHTML='<div class="timeline-empty">Waiting for your first message.</div>';eventCount=0;$('event-total').textContent='0 events';$('activity-count').textContent='0';$('work-state').textContent='IDLE';$('work-title').textContent='No active work';$('work-description').textContent='Chat responses appear here. Work execution and repository repair are not connected to this surface yet.';$('proof-state').textContent='NOT STARTED'});
+$('clear-button').addEventListener('click',()=>{if(busy)controller?.abort();messages.length=0;$('messages').replaceChildren();$('welcome').hidden=false;$('timeline').innerHTML='<div class="timeline-empty">Waiting for your first message.</div>';eventCount=0;$('event-total').textContent='0 events';$('activity-count').textContent='0';$('work-state').textContent='IDLE';$('work-title').textContent='No active work';$('work-description').textContent='Chat responses are separate from Work. Use the isolated benchmark control to exercise the approved Work path.';$('proof-state').textContent='NOT STARTED'});
 $('new-work').addEventListener('click',()=>$('clear-button').click());
 $('activity-toggle').addEventListener('click',()=>$('activity-panel').classList.toggle('open'));
 $('activity-nav').addEventListener('click',()=>$('activity-panel').classList.toggle('open'));
