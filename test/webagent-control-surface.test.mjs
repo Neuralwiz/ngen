@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   canTakeOverTask,
   createOperatorHandoffPacket,
+  projectWorkStatus,
+  projectWorkEvents,
   WEBAGENT_CONTROL_HTML,
   WEBAGENT_CONTROL_CSS,
   WEBAGENT_CONTROL_JS,
@@ -40,4 +42,25 @@ test("takeover surface is isolated and uses existing journaled agent APIs", () =
   assert.match(WEBAGENT_CONTROL_JS, /\/agents\/settle/);
   assert.match(WEBAGENT_CONTROL_JS, /operator-authored-unverified/);
   assert.match(WEBAGENT_CONTROL_JS, /sessionStorage/);
+});
+
+test("work completion requires a PASS verdict and valid integrity", () => {
+  assert.equal(projectWorkStatus({ status: "COMPLETED", verdict: "PASS", integrity: { valid: true } }).state, "verified");
+  assert.equal(projectWorkStatus({ status: "COMPLETED", verdict: "UNKNOWN", integrity: { valid: true } }).state, "reported");
+  assert.equal(projectWorkStatus({ status: "COMPLETED", verdict: "PASS", integrity: { valid: false } }).state, "reported");
+  assert.equal(projectWorkStatus({ status: "SOURCE_INSPECTED", integrity: { valid: true }, source: { inspection: { verificationStatus: "PASS", evidenceReadBackVerified: true } } }).state, "verified");
+  assert.equal(projectWorkStatus({ status: "SOURCE_INSPECTED", integrity: { valid: false }, source: { inspection: { verificationStatus: "PASS", evidenceReadBackVerified: true } } }).state, "unknown");
+  assert.equal(projectWorkStatus({ status: "WAITING_OWNER" }).state, "waiting");
+  assert.equal(projectWorkStatus({ status: "OUTCOME_UNKNOWN" }).state, "unknown");
+});
+
+test("activity projection keeps only known journal events and omits payloads", () => {
+  const rows = projectWorkEvents([
+    { sequence: 1, type: "work.started", payload: { secret: "never show" }, at: "2026-12-19T00:00:00.000Z" },
+    { sequence: 2, type: "model.private_reasoning", payload: { text: "hidden" } },
+    { sequence: 1, type: "work.started" },
+    { sequence: 3, type: "agent.task.leased" },
+  ]);
+  assert.deepEqual(rows.map(row => row.label), ["Work started", "Task lease acquired"]);
+  assert.equal(JSON.stringify(rows).includes("never show"), false);
 });
