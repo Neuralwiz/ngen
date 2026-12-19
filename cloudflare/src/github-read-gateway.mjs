@@ -83,17 +83,26 @@ export class GitHubReadGateway {
   constructor(ctx, env, {
     fetchImpl = globalThis.fetch,
     tokenBrokerFactory = createGitHubAppTokenBroker,
+    now = () => Date.now(),
   } = {}) {
     this.ctx = ctx;
     this.env = env;
     this.props = ctx?.props ?? {};
     this.fetchImpl = fetchImpl;
     this.tokenBrokerFactory = tokenBrokerFactory;
+    this.now = now;
+    if (typeof this.now !== "function") throw new TypeError("GitHub read gateway requires a clock function");
     this.tokenPromise = null;
+    this.tokenExpiresAt = 0;
   }
 
   async installationToken() {
-    if (!this.tokenPromise) {
+    const now = this.now();
+    if (!Number.isFinite(now)) throw new Error("github_read_gateway_clock_invalid");
+    if (this.tokenPromise && this.tokenExpiresAt === 0) return this.tokenPromise;
+    if (this.tokenPromise && this.tokenExpiresAt > now + 30_000) return this.tokenPromise;
+
+    const pending = (async () => {
       const { owner, repo } = this.props;
       if (!validIdentity(owner) || !validIdentity(repo)) throw new Error("github_work_repository_scope_invalid");
       let connection;
@@ -107,9 +116,25 @@ export class GitHubReadGateway {
         privateKeyPem: connection.privateKeyPem,
         fetchImpl: this.fetchImpl,
       });
-      this.tokenPromise = broker.getReadOnlyInstallationToken({ owner, repo });
+      return broker.getReadOnlyInstallationToken({ owner, repo });
+    })();
+    this.tokenPromise = pending;
+    this.tokenExpiresAt = 0;
+    try {
+      const issued = await pending;
+      const expiresAt = Date.parse(issued?.expiresAt);
+      if (!Number.isFinite(expiresAt) || expiresAt <= this.now() + 30_000) {
+        throw new Error("github_installation_token_expired");
+      }
+      if (this.tokenPromise === pending) this.tokenExpiresAt = expiresAt;
+      return issued;
+    } catch (error) {
+      if (this.tokenPromise === pending) {
+        this.tokenPromise = null;
+        this.tokenExpiresAt = 0;
+      }
+      throw error;
     }
-    return this.tokenPromise;
   }
 
   async fetch(request) {

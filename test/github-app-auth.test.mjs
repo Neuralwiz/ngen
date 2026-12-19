@@ -26,7 +26,18 @@ function decodeJwt(jwt) {
   };
 }
 
-function mockGitHub(publicKey, { permissions = { contents: "read" }, expectedPermissions = permissions, expiresAt = new Date(now + 3_600_000).toISOString() } = {}) {
+function mockGitHub(publicKey, {
+  permissions = { contents: "read" },
+  expectedPermissions = permissions,
+  expiresAt = new Date(now + 3_600_000).toISOString(),
+  repositoryInstallation = {
+    id: Number(installationId),
+    app_id: Number(appId),
+    account: { login: "acme", type: "Organization" },
+    repository_selection: "selected",
+  },
+  issuedRepositories = [{ id: 987654, name: "demo", full_name: "acme/demo" }],
+} = {}) {
   const calls = [];
   const fetchImpl = async (input, init = {}) => {
     const url = new URL(input);
@@ -35,7 +46,7 @@ function mockGitHub(publicKey, { permissions = { contents: "read" }, expectedPer
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ path: url.pathname, method, headers, body });
     assert.equal(headers.get("x-github-api-version"), "2026-03-10");
-    if (method === "GET" && url.pathname === "/repos/acme/demo") {
+    if (method === "GET" && url.pathname === "/repos/acme/demo/installation") {
       const auth = headers.get("authorization");
       assert.match(auth, /^Bearer /);
       const jwt = decodeJwt(auth.slice("Bearer ".length));
@@ -44,7 +55,7 @@ function mockGitHub(publicKey, { permissions = { contents: "read" }, expectedPer
       assert.equal(jwt.payload.iat, Math.floor(now / 1000) - 60);
       assert.equal(jwt.payload.exp, Math.floor(now / 1000) + 480);
       assert.equal(verify("RSA-SHA256", Buffer.from(jwt.signingInput), publicKey, jwt.signature), true);
-      return new Response(JSON.stringify({ id: 987654 }), { status: 200 });
+      return new Response(JSON.stringify(repositoryInstallation), { status: 200 });
     }
     if (method === "GET" && url.pathname === "/app/installations/" + installationId) {
       const auth = headers.get("authorization");
@@ -62,11 +73,12 @@ function mockGitHub(publicKey, { permissions = { contents: "read" }, expectedPer
     }
     if (method === "POST" && url.pathname === "/app/installations/" + installationId + "/access_tokens") {
       assert.match(headers.get("authorization"), /^Bearer /);
-      assert.deepEqual(body.repository_ids, [987654]);
+      assert.deepEqual(body.repositories, ["demo"]);
       assert.deepEqual(body.permissions, expectedPermissions);
       return new Response(JSON.stringify({
         token: "ghs_repository_scoped_installation_token_123456789",
         expires_at: expiresAt,
+        repositories: issuedRepositories,
         permissions,
       }), { status: 201 });
     }
@@ -247,4 +259,39 @@ test("GitHub App broker verifies the installation identity and repository select
   assert.equal(result.repositorySelection, "selected");
   assert.deepEqual(result.permissions, { contents: "write", pull_requests: "write" });
   assert.equal(calls.length, 1);
+});
+
+
+test("GitHub App broker refuses repositories outside the configured installation", async () => {
+  const pair = keys("pkcs8");
+  const { calls, fetchImpl } = mockGitHub(pair.publicKey, {
+    repositoryInstallation: {
+      id: 999999,
+      app_id: Number(appId),
+      account: { login: "acme", type: "Organization" },
+      repository_selection: "selected",
+    },
+  });
+  const broker = createGitHubAppTokenBroker({
+    appId, installationId, privateKeyPem: pair.privateKey, fetchImpl, now: () => now,
+  });
+  await assert.rejects(
+    () => broker.getReadOnlyInstallationToken({ owner: "acme", repo: "demo" }),
+    /does not cover the target repository/i,
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("GitHub App broker rejects an installation token that includes a different repository", async () => {
+  const pair = keys("pkcs8");
+  const { fetchImpl } = mockGitHub(pair.publicKey, {
+    issuedRepositories: [{ id: 111111, name: "other", full_name: "acme/other" }],
+  });
+  const broker = createGitHubAppTokenBroker({
+    appId, installationId, privateKeyPem: pair.privateKey, fetchImpl, now: () => now,
+  });
+  await assert.rejects(
+    () => broker.getReadOnlyInstallationToken({ owner: "acme", repo: "demo" }),
+    /not restricted to the requested repository/i,
+  );
 });

@@ -136,15 +136,20 @@ export function createGitHubAppTokenBroker({
     owner = validIdentity(owner, "owner");
     repo = validIdentity(repo, "repository");
     const jwt = await signedAppJwt();
-    const repository = await request("repos/" + owner + "/" + repo, { jwt });
-    if (!Number.isSafeInteger(repository?.id) || repository.id < 1) {
-      throw new Error("GitHub App could not resolve the target repository identity");
+    const repositoryInstallation = await request("repos/" + owner + "/" + repo + "/installation", { jwt });
+    if (!Number.isSafeInteger(repositoryInstallation?.id) ||
+        String(repositoryInstallation.id) !== installationId ||
+        !Number.isSafeInteger(repositoryInstallation?.app_id) ||
+        String(repositoryInstallation.app_id) !== appId ||
+        typeof repositoryInstallation.account?.login !== "string" ||
+        repositoryInstallation.account.login.toLowerCase() !== owner.toLowerCase()) {
+      throw new Error("GitHub App installation does not cover the target repository");
     }
     const issued = await request("app/installations/" + installationId + "/access_tokens", {
       method: "POST",
       jwt,
       body: {
-        repository_ids: [repository.id],
+        repositories: [repo],
         permissions,
       },
     });
@@ -155,6 +160,14 @@ export function createGitHubAppTokenBroker({
     const expiresAt = Date.parse(issued.expires_at);
     if (expiresAt <= now() + 30_000 || expiresAt > now() + 3_700_000) {
       throw new Error("GitHub installation token expiry is outside the expected short-lived window");
+    }
+    if (!Array.isArray(issued.repositories) || issued.repositories.length !== 1 ||
+        !Number.isSafeInteger(issued.repositories[0]?.id) ||
+        typeof issued.repositories[0]?.name !== "string" ||
+        issued.repositories[0].name.toLowerCase() !== repo.toLowerCase() ||
+        (typeof issued.repositories[0]?.full_name === "string" &&
+          issued.repositories[0].full_name.toLowerCase() !== (owner + "/" + repo).toLowerCase())) {
+      throw new Error("GitHub installation token is not restricted to the requested repository");
     }
     if (!issued.permissions || typeof issued.permissions !== "object" || Array.isArray(issued.permissions)) {
       throw new Error("GitHub App returned invalid installation permissions");
@@ -173,7 +186,7 @@ export function createGitHubAppTokenBroker({
     return Object.freeze({
       token: issued.token,
       expiresAt: issued.expires_at,
-      repositoryId: repository.id,
+      repositoryId: issued.repositories[0].id,
       owner,
       repo,
       purpose,
