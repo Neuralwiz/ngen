@@ -75,6 +75,18 @@ export function createBootstrapLoop({
   const executionProvenance = createExecutionProvenance({ hostReported: hostReportedProvenance });
   const phantomObserver = createPhantomObserver({ store });
 
+  function assertGateProviderIdentity(contract) {
+    if (typeof gate.getProviderIdentities !== "function") {
+      throw new Error("Execution Gate does not expose provider identity for Experiment Contract verification");
+    }
+    const actual = gate.getProviderIdentities();
+    if (actual?.execution !== contract.providers.executionProviderId ||
+        actual?.verification !== contract.providers.verificationProviderId) {
+      throw new Error("Execution or verification provider identity differs from the Experiment Contract");
+    }
+    return true;
+  }
+
   async function research(work, plan, { contract, signal } = {}) {
     assertWork(work);
     if (!researchProvider || typeof authorizeResearch !== "function") {
@@ -84,6 +96,7 @@ export function createBootstrapLoop({
     assertExperimentContract(contract);
     assertWorkWithinExperimentContract(work, contract);
     assertResearchPlanWithinExperimentContract(plan, contract);
+    assertGateProviderIdentity(contract);
     const previous = await store.readEvents(work.id);
     if (previous.length) throw new Error("Research cannot start after Work journal activity; use a new Work ID");
     const authorization = await authorizeResearch({
@@ -145,6 +158,7 @@ export function createBootstrapLoop({
         experimentContract = JSON.parse(Buffer.from(bytes).toString("utf8"));
         assertExperimentContract(experimentContract);
         assertWorkWithinExperimentContract(work, experimentContract);
+        assertGateProviderIdentity(experimentContract);
       } catch (error) {
         return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: `Experiment Contract read-back or integrity check failed: ${String(error.message ?? error)}` };
       }
