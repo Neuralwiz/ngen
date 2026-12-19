@@ -3,7 +3,8 @@
   "name": "ngen",
   "main": "src/index.mjs",
   "compatibility_date": "2026-12-18",
-  "workers_dev": false,
+  "workers_dev": true,
+  "preview_urls": false,
   "preview_urls": false,
   "routes": [
     {
