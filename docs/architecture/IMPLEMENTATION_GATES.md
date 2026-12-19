@@ -25,7 +25,7 @@ exercised.
 - [x] Specialist registry, dependency-aware tasks, leases, fencing and resource locks.
 - [x] Agent mutations serialized; journal append succeeds before in-memory state changes.
 - [x] Agent/task/lease/message projections rebuilt from the canonical journal.
-- [x] Inter-agent messages explicitly remain untrusted data.
+- [x] Inter-agent messages remain untrusted, survive journal reconstruction and enter bounded planner context.
 - [x] Work-scoped operator-authenticated routes connected through Worker, Work DO,
   and the internal runtime bridge.
 
