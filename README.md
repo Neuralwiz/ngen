@@ -23,7 +23,7 @@ The Event Journal, Materialized State and Artifact Store are distinct responsibi
 
 ## Current implementation candidate
 
-The stacked implementation work is being consolidated in [draft PR #32](https://github.com/Neuralwiz/ngen/pull/32). It includes the Bootstrap Core and the follow-on work represented by PRs #7–30.
+The stacked implementation work is being consolidated in [draft PR #32](https://github.com/Neuralwiz/ngen/pull/32). It includes the Bootstrap Core and the follow-on work represented by PRs #7–30. The current PR is still a draft and has not been merged or deployed.
 
 - `kernel/loop.mjs`: bounded evidence-first Engineering loop with structured decisions, CAS patching, verification and rollback.
 - `kernel/gate.mjs`: scoped reads/writes, protected paths, fixed command IDs, execution/verification command grants and fail-closed provider selection.
@@ -43,8 +43,6 @@ The stacked implementation work is being consolidated in [draft PR #32](https://
 - `kernel/experiment-contract.mjs`: immutable Work/Experiment/target binding for paths, domains, command grants, provider identities, execution budgets, holdout identities and fail-closed stop conditions. The Research-to-Work handoff reads this contract back before execution.
 - `kernel/reality-maps.mjs`: journal-derived spatial and performance heatmap projections with source-event drill-down, snapshot binding, coordinate-system checks and explicit unknown/empty semantics. Synthetic telemetry is tested; live game-engine instrumentation and UI are not yet connected.
 - `kernel/runtime.mjs`: server-side composition root that reads the xAI key from `env.XAI_API_KEY`, requires a trusted research authorization policy, and injects the provider into the shared Work loop without exposing the secret.
-
-The latest stacked CI run for PR #30 passed the Node test suite and bootstrap demo. PR #31 will run the full chain against `main`.
 
 ## What is not yet proven
 
@@ -72,20 +70,31 @@ The intended cycle is:
 
 See [Adversarial Engineering Loop](docs/architecture/ADVERSARIAL_ENGINEERING_LOOP.md) for the architecture, contracts, implementation sequence and acceptance gates.
 
-## Development
+## Development and verification
 
-Requires Node.js 22.16 or newer.
+Requires Node.js 22.16 or newer. Use the same scripts locally and in CI:
 
 ```sh
-npm test
-npm run demo:bootstrap
+npm run test:ci
+npm run cloudflare:dry-run
 ```
+
+The CI test script runs the Node suite, security fixture suite and bootstrap demo. The dry-run validates the Worker and configured Container images without publishing them. Wrangler is pinned to `4.172.1` for repeatable CI/deploy behavior.
 
 The synthetic calculator demo is a trusted fixture, not a sandbox validation.
 
+## Delivery and releases
+
+- GitHub Actions runs the required `NGEN / verify` check for pull requests.
+- Cloudflare Workers Builds is the sole automatic production deployment path and listens only to `main`. Its build step reruns `npm run test:ci`; its deploy step runs `npm run cloudflare:deploy`.
+- Preview builds remain disabled until Durable Object, Container and R2 isolation has been proven in a separate preview environment.
+- A separate manual GitHub workflow performs a read-only production health check after a deployment; it cannot deploy code.
+
+See [Delivery Workflow](docs/engineering/DELIVERY_WORKFLOW.md) for branch rules, PR lifecycle, release evidence and the Repository Work Provider implementation sequence.
+
 ## Cloudflare operator console
 
-The NGEN Worker is named `ngen` and serves the chat-first operator console at `https://ngen.cryptchat.chat`. The console includes a responsive conversation-first UI, a live model activity trace, operator-token authentication and a server-side streaming xAI gateway.
+The NGEN Worker is named `ngen` and serves the chat-first operator console at `https://ngen.cryptchat.chat`. The console includes a responsive conversation-first UI, a request trace, operator-token authentication and a server-side streaming xAI gateway.
 
 See [Chat-first Console](docs/CHAT_FIRST_CONSOLE.md) for secure Worker secret setup and the current capability boundary. The xAI key is a Worker secret; it is never included in browser code or Wrangler vars.
 
