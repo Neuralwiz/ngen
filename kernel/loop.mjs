@@ -62,8 +62,9 @@ function assertWork(work) {
 }
 
 
-export function createBootstrapLoop({ store, gate, worldObserver = null, agentCollective = null, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576, hostReportedProvenance = {} }) {
+export function createBootstrapLoop({ store, gate, worldObserver = null, agentCollective = null, observeWorld = null, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576, hostReportedProvenance = {} }) {
   if (!store || !gate) throw new TypeError("A durable store and trusted execution gate are required");
+  if (observeWorld !== null && typeof observeWorld !== "function") throw new TypeError("observeWorld must be a trusted adapter function");
   for (const [name, value] of Object.entries({ maxAttempts, maxDecisions, maxObservedBytes })) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
   }
@@ -171,6 +172,22 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
             previewTruncated: file.byteLength > previewBytes,
           });
         }
+        if (observeWorld) {
+          const worldInputs = await observeWorld({
+            workId: work.id,
+            goal: work.goal,
+            attempt: attempts + 1,
+            observedFiles: observed.map(({ preview: _preview, previewTruncated: _truncated, ...metadata }) => metadata),
+          });
+          if (!Array.isArray(worldInputs) || worldInputs.length > 32) {
+            throw new TypeError("World observer adapter must return at most 32 observations");
+          }
+          if (worldInputs.length && !worldObserver?.record) {
+            throw new Error("World observations were returned without a configured World Observer");
+          }
+          for (const input of worldInputs) await worldObserver.record(input);
+        }
+
         await store.appendEvent({
           workId: work.id,
           type: "observation.recorded",
