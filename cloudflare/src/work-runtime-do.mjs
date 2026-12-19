@@ -754,6 +754,8 @@ export class NgenWorkRuntime {
           expectedWorkId: state.workId,
         });
         if (!readBackVerification.valid) throw new Error("github_source_evidence_readback_verification_failed:" + readBackVerification.reason);
+        const inspectionEventAt = state.inspectionEventAt ?? new Date().toISOString();
+        if (!state.inspectionEventAt) await this.updateState({ inspectionEventAt });
         const journalId = this.env.NGEN_WORK_JOURNAL.idFromName(state.workId);
         const journalResponse = await this.env.NGEN_WORK_JOURNAL.get(journalId).fetch(new Request("https://ngen.internal/events", {
           method: "POST",
