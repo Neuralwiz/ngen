@@ -20,6 +20,11 @@ function assertWork(work) {
   }
   if (typeof work.goal !== "string" || !work.goal.trim() || work.goal.length > 2_000) throw new TypeError("Work goal must be 1–2,000 characters");
   if (!Array.isArray(work.allowedPaths) || work.allowedPaths.length === 0 || work.allowedPaths.length > 32) throw new TypeError("Work must declare 1–32 allowed paths");
+  if (work.readOnlyPaths !== undefined &&
+      (!Array.isArray(work.readOnlyPaths) || work.readOnlyPaths.length > 32 ||
+       !work.readOnlyPaths.every((item) => typeof item === "string"))) {
+    throw new TypeError("Work readOnlyPaths must be a bounded path array");
+  }
   if (!Array.isArray(work.observePaths) || work.observePaths.length === 0 || work.observePaths.length > 32) {
     throw new TypeError("Work must declare 1–32 exact files to observe");
   }
@@ -29,15 +34,24 @@ function assertWork(work) {
   }
   if (work.sourceProvenance !== undefined && work.sourceProvenance !== null) {
     const source = work.sourceProvenance;
-    assertOnlyKeys(source, ["kind", "owner", "repo", "ref", "commitSha", "treeSha", "sourceDigest"], "Work.sourceProvenance");
-    if (source.kind !== "github" ||
-        typeof source.owner !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.owner) ||
-        typeof source.repo !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.repo) ||
-        typeof source.ref !== "string" || !source.ref || source.ref.length > 256 ||
-        !/^[a-f0-9]{40}$/.test(source.commitSha ?? "") ||
-        !/^[a-f0-9]{40}$/.test(source.treeSha ?? "") ||
-        !/^[a-f0-9]{64}$/.test(source.sourceDigest ?? "")) {
-      throw new TypeError("GitHub source provenance must bind owner, repository, ref, commit, tree and source digest");
+    if (source?.kind === "github") {
+      assertOnlyKeys(source, ["kind", "owner", "repo", "ref", "commitSha", "treeSha", "sourceDigest"], "Work.sourceProvenance");
+      if (typeof source.owner !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.owner) ||
+          typeof source.repo !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.repo) ||
+          typeof source.ref !== "string" || !source.ref || source.ref.length > 256 ||
+          !/^[a-f0-9]{40}$/.test(source.commitSha ?? "") ||
+          !/^[a-f0-9]{40}$/.test(source.treeSha ?? "") ||
+          !/^[a-f0-9]{64}$/.test(source.sourceDigest ?? "")) {
+        throw new TypeError("GitHub source provenance must bind owner, repository, ref, commit, tree and source digest");
+      }
+    } else if (source?.kind === "synthetic-security-fixture") {
+      assertOnlyKeys(source, ["kind", "fixtureId", "target"], "Work.sourceProvenance");
+      if (typeof source.fixtureId !== "string" || !/^[a-z0-9-]{1,64}$/.test(source.fixtureId) ||
+          typeof source.target !== "string" || !source.target || source.target.length > 128) {
+        throw new TypeError("Synthetic fixture provenance must bind a fixture ID and target");
+      }
+    } else {
+      throw new TypeError("Work source provenance kind is not supported");
     }
   }
   if (work.executionCommandIds !== undefined &&
