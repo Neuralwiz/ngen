@@ -165,6 +165,7 @@ export async function handleGitHubConnectionRequest(request, env, {
         allowedDomains: [
           host,
           "github.com",
+          "api.github.com",
           "*.githubassets.com",
           "*.githubusercontent.com",
         ],
