@@ -495,3 +495,49 @@ test("Work Durable Object proxies read-only World snapshots only while the appro
   assert.equal(denied.status, 409);
   assert.equal((await denied.json()).error, "work_runtime_not_running");
 });
+
+test("GitHub execution refuses zero-test snapshots and writable test suites", async () => {
+  const noTests = makeHarness();
+  const preparedNoTests = await noTests.runtime.fetch(apiRequest("/prepare-github", "POST", {
+    workId, goal: "Inspect repository.", owner: "acme", repo: "demo", branch: "main",
+    commitSha: "a".repeat(40), allowedPaths: ["src"], readOnlyPaths: ["docs"],
+    observePaths: ["src/index.mjs", "docs/README.md"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+  }));
+  const noTestsApproval = await preparedNoTests.json();
+  await noTests.runtime.fetch(apiRequest("/approve", "POST", {
+    workId, approvalId: noTestsApproval.approvalId, specHash: noTestsApproval.specHash,
+  }));
+  await Promise.all(noTests.background);
+  const noTestsPlan = await noTests.runtime.fetch(apiRequest("/prepare-execution", "POST", {
+    allowedPaths: ["src"], readOnlyPaths: ["docs"],
+    observePaths: ["src/index.mjs", "docs/README.md"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+    executionCommandIds: ["ngen.github.node-tests"],
+    verificationCommandIds: ["ngen.github.node-tests"],
+  }));
+  assert.equal(noTestsPlan.status, 400);
+  assert.equal((await noTestsPlan.json()).error, "invalid_github_execution_spec");
+
+  const writableTests = makeHarness();
+  const preparedWritable = await writableTests.runtime.fetch(apiRequest("/prepare-github", "POST", {
+    workId, goal: "Inspect repository.", owner: "acme", repo: "demo", branch: "main",
+    commitSha: "a".repeat(40), allowedPaths: ["src", "test"], readOnlyPaths: ["docs", "package.json"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+  }));
+  const writableApproval = await preparedWritable.json();
+  await writableTests.runtime.fetch(apiRequest("/approve", "POST", {
+    workId, approvalId: writableApproval.approvalId, specHash: writableApproval.specHash,
+  }));
+  await Promise.all(writableTests.background);
+  const writablePlan = await writableTests.runtime.fetch(apiRequest("/prepare-execution", "POST", {
+    allowedPaths: ["src", "test"], readOnlyPaths: ["docs", "package.json"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+    executionCommandIds: ["ngen.github.node-tests"],
+    verificationCommandIds: ["ngen.github.node-tests"],
+  }));
+  assert.equal(writablePlan.status, 400);
+  assert.equal((await writablePlan.json()).error, "invalid_github_execution_spec");
+});
