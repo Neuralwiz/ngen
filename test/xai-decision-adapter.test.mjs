@@ -4,6 +4,7 @@ import {
   createXaiDecisionAdapter,
   validateXaiDecision,
   XAI_DECISION_DEFAULT_MODEL,
+  XAI_DECISION_SYSTEM_PROMPT,
 } from "../kernel/xai-decision-adapter.mjs";
 
 const allowedCapabilities = ["fs.patch_cas", "exec.run_allowlisted"];
