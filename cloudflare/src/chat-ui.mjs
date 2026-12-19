@@ -16,7 +16,7 @@ export const CHAT_HTML = `<!doctype html>
       <a class="brand" href="/" aria-label="NGEN home"><span class="brand-mark">n</span><span class="brand-name">ngen</span></a>
       <div class="topbar-center"><span class="model-indicator"><i></i><span id="model-label">Grok · xAI</span></span></div>
       <div class="top-actions">
-        <span class="connection"><i class="connection-dot" id="connection-dot"></i><span id="connection-label">Connecting</span></span>
+        <span id="runtime-pulse" hidden></span><span id="runtime-label" hidden></span><span class="connection"><i class="connection-dot" id="connection-dot"></i><span id="connection-label">Connecting</span></span>
         <span id="activity-count" hidden>0</span><button class="icon-button" id="activity-toggle" type="button" title="Activity and evidence" aria-label="Open activity and evidence"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/></svg></button>
         <button class="avatar-button" id="settings-button" type="button" aria-label="Sign out">N</button>
       </div>
@@ -458,7 +458,7 @@ $('run-fixture').addEventListener('click',startFixtureWork);\n$('inspect-github'
 $('send-button').addEventListener('click',()=>busy?controller?.abort():sendMessage($('composer').value));
 $('composer').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage($('composer').value)}});
 $('composer').addEventListener('input',()=>{const el=$('composer');el.style.height='auto';el.style.height=Math.min(el.scrollHeight,160)+'px'});
-$('clear-button').addEventListener('click',()=>{if(busy)controller?.abort();messages.length=0;$('messages').replaceChildren();$('welcome').hidden=false;$('timeline').innerHTML='<div class="timeline-empty">Waiting for your first message.</div>';eventCount=0;$('event-total').textContent='0 events';$('activity-count').textContent='0';$('work-state').textContent='IDLE';$('work-title').textContent='No active work';$('work-description').textContent='Chat messages and Work actions are distinct. Use Inspect GitHub for a pinned source review or the isolated benchmark for a synthetic security run.';$('proof-state').textContent='NOT STARTED'});
+$('clear-button').addEventListener('click',()=>{if(busy)controller?.abort();messages.length=0;$('messages').replaceChildren();$('welcome').hidden=false;$('timeline').innerHTML='<div class="timeline-empty">Your activity will appear here.</div>';eventCount=0;$('event-total').textContent='0 events';$('activity-count').textContent='0';$('work-state').textContent='IDLE';$('work-title').textContent='No active work';$('work-description').textContent='Your work, decisions and verified results will show up here when they matter.';$('proof-state').textContent='NOT STARTED'});
 $('activity-toggle').addEventListener('click',()=>$('activity-panel').classList.toggle('open'));
 $('activity-close')?.addEventListener('click',()=>$('activity-panel').classList.remove('open'));
 $('settings-button').addEventListener('click',()=>{location.href='/cdn-cgi/access/logout?returnTo='+encodeURIComponent(location.origin)});
