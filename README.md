@@ -36,6 +36,7 @@ The stacked implementation work is being consolidated in [PR #31](https://github
 - `kernel/phantom.mjs`: deterministic, read-only reconstruction and challenge over the existing journal, including unresolved Red findings and the required regression-resolution lifecycle.
 - `kernel/adversarial-policy.mjs`: deterministic bounded policy plus `enforceAdversarialStopDecision()`, which journals stop intent/outcome and drives the gate pause/stop path.
 - `kernel/adversarial-loop.mjs`: coordinates one finding lifecycle—persist Red evidence, stop Red, expose only the verifier command runner, authenticate adjudication, then either stop for Blue repair or resume Red after a trusted non-finding receipt. It does not create a second scheduler or implement the Red probe engine.
+- `verifyWork()` and PHANTOM bind every verifier command observation to its stored output artifact, accepted provider identity, immutable snapshot and attempt receipt; `work.completed` repeats the final verifier binding so PHANTOM can reject stale or mismatched completion claims.
 - `kernel/gate.mjs`: cancels the exact active provider attempt, blocks writes/Red execution during independent verification, and resumes Red only after a trusted callback reloads and authenticates the journaled verifier receipt.
 - `kernel/exploit-receipt.mjs`: content-bound ExploitReceipt claims, artifact read-back verification, persistence into the existing Work journal, trusted adjudication and regression-resolution records.
 
