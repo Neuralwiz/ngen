@@ -17,7 +17,7 @@ export const CHAT_HTML = `<!doctype html>
     <button class="nav-item active"><span class="nav-icon">◈</span> Chat <kbd>⌘ 1</kbd></button>
     <button class="nav-item" id="activity-nav"><span class="nav-icon">⌁</span> Request trace <span class="nav-count" id="activity-count">0</span></button>
     <div class="side-label recent-label">RECENT WORK</div>
-    <div class="recent-empty" id="recent-empty">No Work created yet.</div>
+    <div class="recent-empty" id="recent-empty">Your work will appear here.</div>
     <div class="sidebar-bottom">
       <div class="runtime-pill"><span class="pulse" id="runtime-pulse"></span><span id="runtime-label">Checking runtime</span></div>
       <button class="profile-button" id="settings-button"><span class="avatar">N</span><span><b>Operator</b><small>Cloudflare Access</small></span><span class="more">···</span></button>
@@ -26,7 +26,7 @@ export const CHAT_HTML = `<!doctype html>
 
   <main class="main">
     <header class="topbar">
-      <div class="breadcrumb"><span>Workspace</span><i>/</i><b>New conversation</b></div>
+      <a class="breadcrumb" href="/" aria-label="NGEN home"><span class="header-mark">N</span><b>NGEN</b><i>/</i><span>New conversation</span></a>
       <div class="top-actions">
         <span class="model-chip"><span class="model-spark">✳</span><span id="model-label">Grok · xAI</span><span class="model-chevron">⌄</span></span>
         <span class="connection"><span class="connection-dot" id="connection-dot"></span><span id="connection-label">Connecting</span></span>
@@ -37,9 +37,9 @@ export const CHAT_HTML = `<!doctype html>
     <section class="conversation" id="conversation">
       <div class="welcome" id="welcome">
         <div class="welcome-mark"><span class="welcome-orbit"></span><span class="welcome-core">N</span></div>
-        <div class="eyebrow">THE EVIDENCE-FIRST WORKSPACE</div>
-        <h1>What are we<br><em>working on?</em></h1>
-        <p>One conversation. A clear view of model responses, runtime state and evidence when connected.</p>
+        <div class="eyebrow">AN INTELLIGENT WORKSPACE</div>
+        <h1>What should we<br><em>solve today?</em></h1>
+        <p>Research, build and verify — in one focused workspace.</p>
         <div class="prompt-grid">
           <button class="prompt-card" data-prompt="Map the current NGEN architecture and identify the most important missing connections."><span class="prompt-icon">⌘</span><b>Understand the system</b><small>Map architecture, gaps and dependencies</small><span class="prompt-arrow">↗</span></button>
           <button class="prompt-card" data-prompt="Design a rigorous, safe BOLA/IDOR security research workflow using the synthetic benchmark."><span class="prompt-icon">⛨</span><b>Research a vulnerability</b><small>Probe, reproduce and prove safely</small><span class="prompt-arrow">↗</span></button>
@@ -52,7 +52,7 @@ export const CHAT_HTML = `<!doctype html>
 
     <footer class="composer-wrap">
       <div class="composer-shell">
-        <textarea id="composer" rows="1" maxlength="16000" placeholder="Ask NGEN to investigate, design, build or verify…"></textarea>
+        <textarea id="composer" rows="1" maxlength="16000" placeholder="Message NGEN…"></textarea>
         <div class="composer-tools">
           <div class="composer-hint"><span class="hint-dot"></span> Chat session <span class="hint-separator">·</span> <span id="composer-status">Ready when you are</span></div>
           <div class="composer-actions"><button class="inspect-button" id="inspect-github" type="button">Inspect GitHub</button><button class="fixture-button" id="run-fixture" type="button">Run isolated benchmark</button><button class="attach-button" id="clear-button" title="Clear conversation">↺</button><button class="send-button" id="send-button" aria-label="Send message">↑</button></div>
@@ -113,6 +113,118 @@ export const CHAT_CSS = `
 @keyframes rise{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}@keyframes pulse{0%,100%{opacity:.35;transform:scale(.8)}50%{opacity:1;transform:scale(1.15)}}
 @media(max-width:1120px){.app{grid-template-columns:190px minmax(0,1fr)}.activity-panel{display:none}.activity-panel.open{display:flex;position:absolute;right:0;top:62px;bottom:0;width:286px;z-index:4;box-shadow:-20px 0 50px #0008}.topbar{padding:0 18px}.composer-wrap{padding-left:18px;padding-right:18px}}
 @media(max-width:720px){.app{grid-template-columns:minmax(0,1fr);min-height:100dvh;height:100dvh}.sidebar{display:none}.topbar{height:54px;padding:0 13px}.breadcrumb{font-size:10px}.top-actions{gap:9px}.connection{font-size:8px}.model-chip{font-size:9px}.conversation{padding:24px 14px 12px}.welcome{margin:8vh auto 15px}.welcome h1{font-size:39px}.welcome>p{font-size:12px}.prompt-grid{grid-template-columns:1fr;margin-top:25px;gap:7px}.prompt-card{min-height:67px;padding:10px 12px 10px 40px}.prompt-icon{position:absolute;left:12px;top:12px}.prompt-card b{font-size:10px}.prompt-card small{font-size:9px}.composer-wrap{padding:10px 12px 12px}.composer-disclaimer{font-size:8px}.activity-panel.open{top:54px;width:min(310px,88vw)}.message-content{font-size:12px}.messages{gap:17px}}
+
+/* NGEN premium workspace refresh — one focused surface, details on demand. */
+:root{--bg:#090a0c;--panel:#101215;--panel2:#15181c;--line:#25292e;--line2:#343a42;--text:#f2f1ed;--muted:#a0a19d;--dim:#696d70;--blue:#c6d3e2;--cyan:#a9c5c0;--green:#a6c4ae;--amber:#c9b58e;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
+body{background:radial-gradient(ellipse at 50% -38%,#252a2d 0,transparent 58%),#090a0c}
+.app{grid-template-columns:minmax(0,1fr);background:transparent}
+.sidebar{display:none}
+.main{background:transparent;min-height:0}
+.topbar{height:68px;padding:0 clamp(20px,4vw,64px);border-bottom:1px solid #ffffff0d;background:#090a0ccc;backdrop-filter:blur(18px)}
+.breadcrumb{gap:11px;text-decoration:none;color:#858984;font-size:12px;letter-spacing:.01em}
+.header-mark{width:25px;height:25px;display:grid;place-items:center;border:1px solid #555d60;border-radius:8px;color:#e6e8e2;font:600 12px/1 Inter,sans-serif}
+.breadcrumb b{color:#ecece7;font-size:12px;font-weight:650;letter-spacing:.14em}
+.breadcrumb i{color:#4a4e50}
+.top-actions{gap:18px}
+.model-chip{border:0;background:transparent;color:#aeb3b1;font-size:11px;padding:0}
+.model-spark{color:#c6d3e2}
+.connection{color:#888e8a;font-size:10px}
+.icon-button{width:32px;height:32px;border:1px solid #ffffff17;border-radius:50%;background:#ffffff06;color:#c4c9c4}
+.conversation{padding:clamp(34px,7vh,76px) 24px 20px;scrollbar-color:#343a3e transparent}
+.welcome{width:min(760px,100%);margin:clamp(42px,8vh,92px) auto 34px;text-align:left}
+.welcome-mark{width:38px;height:38px;border:1px solid #4b5355;border-radius:12px;margin:0 0 34px;background:linear-gradient(145deg,#22282a,#111416);box-shadow:none}
+.welcome-orbit{inset:-5px;border-color:#c6d3e21c;border-radius:15px}
+.welcome-core{font:650 18px Inter,sans-serif;color:#e5e9e3;text-shadow:none}
+.eyebrow{font:500 9px/1.5 Inter,sans-serif;letter-spacing:.2em;color:#929995}
+.welcome h1{font:520 clamp(42px,6.2vw,68px)/1.04 Inter,-apple-system,sans-serif;letter-spacing:-.065em;margin:19px 0 17px;color:#f0f0eb}
+.welcome h1 em{font-style:normal;color:#aab8b3}
+.welcome>p{max-width:460px;margin:0;color:#969b97;font-size:14px;line-height:1.75}
+.prompt-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:58px 0 0;border-top:1px solid #ffffff17;border-bottom:1px solid #ffffff17;text-align:left}
+.prompt-card{min-height:108px;position:relative;border:0;border-radius:0;background:transparent;padding:19px 22px 18px 0;text-align:left;transition:background .18s ease}
+.prompt-card+.prompt-card{border-left:1px solid #ffffff17;padding-left:22px}
+.prompt-card:hover{border-color:#ffffff17;background:#ffffff06;transform:none}
+.prompt-icon{display:block;color:#a9b5b1;font-size:16px;margin-bottom:15px}
+.prompt-card b{font-size:12px;font-weight:560;color:#e4e6e0;letter-spacing:-.01em}
+.prompt-card small{font-size:11px;color:#858d89;line-height:1.5;margin-top:7px}
+.prompt-arrow{right:13px;top:18px;color:#79817d}
+.messages{width:min(820px,100%);gap:28px}
+.message{gap:14px}
+.message-avatar{width:28px;height:28px;flex-basis:28px;border-radius:50%;background:#1b2022;color:#d5ded8;border:1px solid #ffffff18}
+.message.user .message-avatar{background:#242b29;color:#c4d6c9;border-color:#ffffff18}
+.message-meta{font:500 9px Inter,sans-serif;letter-spacing:.1em;color:#858d88;margin:3px 0 8px}
+.message-content{font-size:14px;line-height:1.8;color:#e2e4df}
+.message.user .message-content{background:#171b1c;border:1px solid #ffffff15;border-radius:15px;padding:12px 16px}
+.message.assistant .message-content{padding:0}
+.message.assistant .message-content code{color:#d4ded8;background:#171c1d;border-color:#303738}
+.message.assistant .message-content pre{background:#101314;border-color:#303638;border-radius:10px}
+.composer-wrap{padding:16px 24px 22px;background:linear-gradient(180deg,transparent,#090a0c 28%)}
+.composer-shell{width:min(820px,100%);border:1px solid #3a4142;border-radius:18px;background:#131718;box-shadow:0 16px 50px #0007;transition:border-color .2s,background .2s}
+.composer-shell:focus-within{border-color:#788985;background:#151a1a}
+.composer-shell textarea{min-height:58px;padding:18px 20px 8px;font-size:14px;color:#f0f1eb}
+.composer-shell textarea::placeholder{color:#777f7b}
+.composer-tools{height:42px;padding:0 12px 10px 19px}
+.composer-hint{font:10px Inter,sans-serif;color:#7f8984}
+.hint-dot{background:#9db6a4}
+.composer-actions{gap:8px}
+.inspect-button,.fixture-button{height:29px;padding:0 10px;border:1px solid #ffffff19;border-radius:15px;background:#ffffff06;color:#c3cbc5;font-size:10px;font-weight:500}
+.inspect-button:hover,.fixture-button:hover,.attach-button:hover{background:#ffffff0d;border-color:#ffffff35}
+.attach-button{width:29px;height:29px;border:1px solid #ffffff19;border-radius:50%;background:transparent;color:#aeb8b2}
+.send-button{width:30px;height:30px;border:0;border-radius:50%;background:#e2e7df;color:#111615;font-size:18px;box-shadow:none}
+.composer-disclaimer{font-size:10px;color:#68716c;margin-top:12px}
+.activity-panel{display:none}
+.activity-panel.open{display:flex;position:fixed;right:18px;top:82px;bottom:18px;width:min(370px,calc(100vw - 36px));z-index:30;border:1px solid #ffffff20;border-radius:16px;background:#111516f5;backdrop-filter:blur(24px);box-shadow:0 24px 90px #000b;padding:22px;overflow:auto}
+.activity-header h2{font:560 18px Inter,sans-serif;letter-spacing:-.035em}
+.work-card,.proof-card{background:#171c1d;border:1px solid #ffffff17;border-radius:12px}
+.work-card{padding:16px}
+.work-card p{font-size:11px;color:#9aa39d}
+.timeline-heading{margin:25px 0 15px;color:#a0aaa3}
+.timeline-empty{color:#818a84}
+.proof-card{margin-top:24px;padding:14px}
+.panel-foot{color:#939c96}
+.repo-modal{background:#050707d9;backdrop-filter:blur(18px)}
+.repo-card{border:1px solid #424b49;border-radius:18px;background:#121718;box-shadow:0 28px 100px #000d;padding:26px}
+.repo-card h2{font:560 24px Inter,sans-serif;letter-spacing:-.045em}
+.repo-card>p,.repo-note{color:#a1aaa4;font-size:12px}
+.repo-fields label{color:#c2cac4;font-size:11px}
+.repo-fields input{border:1px solid #3a4441;border-radius:9px;background:#0d1212;color:#eef0e9;height:40px}
+.repo-note{border-left-color:#9bb4a6;background:#1a2220;padding:10px 12px}
+.repo-close,.repo-cancel{border:1px solid #ffffff1b;background:#ffffff07;color:#d0d5cf;border-radius:9px}
+.repo-submit{border:1px solid #e4e8df;background:#e4e8df;color:#101514;border-radius:9px}
+.work-approval,.repo-result{margin-left:42px;border-radius:12px;background:#151b1b;border-color:#46514d}
+@media(max-width:820px){
+ .topbar{height:58px;padding:0 16px}
+ .conversation{padding:26px 18px 14px}
+ .welcome{margin:7vh auto 24px}
+ .welcome-mark{margin-bottom:26px}
+ .welcome h1{font-size:clamp(39px,10vw,54px)}
+ .welcome>p{font-size:13px}
+ .prompt-grid{grid-template-columns:1fr;margin-top:36px;border-bottom:0}
+ .prompt-card,.prompt-card+.prompt-card{min-height:72px;padding:13px 36px 13px 0;border-left:0;border-bottom:1px solid #ffffff15}
+ .prompt-icon{position:absolute;left:auto;right:8px;top:15px;margin:0}
+ .prompt-card b{font-size:12px}
+ .prompt-card small{font-size:10px}
+ .composer-wrap{padding:10px 12px max(12px,env(safe-area-inset-bottom))}
+ .composer-shell{border-radius:16px}
+ .composer-shell textarea{min-height:54px;padding:15px 15px 6px;font-size:14px}
+ .composer-tools{height:auto;min-height:38px;gap:8px;flex-wrap:wrap;padding:0 9px 9px 14px}
+ .composer-hint{font-size:9px}
+ .composer-actions{gap:5px}
+ .inspect-button,.fixture-button{height:27px;font-size:9px;padding:0 8px}
+ .composer-disclaimer{font-size:9px}
+ .activity-panel.open{top:68px;right:9px;bottom:9px;width:min(350px,calc(100vw - 18px))}
+ .message-content{font-size:13px}
+}
+@media(max-width:430px){
+ .breadcrumb{gap:8px}
+ .model-chip{display:none}
+ .top-actions{gap:10px}
+ .welcome{margin-top:6vh}
+ .prompt-grid{margin-top:29px}
+ .composer-hint{max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .inspect-button{font-size:8px}
+ .fixture-button{display:none}
+}
+
 `;
 export const CHAT_JS = `
 const $ = (id) => document.getElementById(id);
@@ -173,10 +285,6 @@ async function checkStatus() {
       : status.runtime?.executionProviderConfigured
         ? 'Provider configured · Work gateway incomplete'
         : 'Not configured';
-    if (!status.operatorConfigured) {
-      $('connection-label').textContent='Operator auth missing';
-      $('runtime-label').textContent='Setup required';
-    }
   } catch {
     $('connection-label').textContent='Status unavailable';
     $('runtime-label').textContent='Offline?';
@@ -200,7 +308,7 @@ async function sendMessage(value) {
     if (response.status===401 || response.status===403) throw new Error('Cloudflare Access session expired. Sign in again and retry.');
     if (!response.ok) {
       const problem=await response.json().catch(()=>({}));
-      throw new Error(problem.error==='model_not_configured'?'The NGEN Worker needs the XAI_API_KEY secret.':problem.error==='operator_auth_not_configured'?'The NGEN Worker needs the NGEN_OPERATOR_TOKEN secret.':problem.error||'The model request failed ('+response.status+').');
+      throw new Error(problem.error==='model_not_configured'?'The NGEN Worker model is not configured yet.':problem.error||'The model request failed ('+response.status+').');
     }
     setActiveEvent(upstream,'done','xAI stream connected. Receiving response chunks.');
     const streamEvent=addEvent('Receiving model output','Tokens are arriving and being rendered in this conversation.','active');
