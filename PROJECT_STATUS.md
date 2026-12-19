@@ -73,3 +73,34 @@ A second-pass source-and-test inspection has begun on the NyaNinja core. It iden
 - This is source/test inspection, not a fresh execution of the legacy test suite.
 - A focused audit branch is open for review: `research/nyaninja-core-audit-2026-12-18`.
 - G0 remains not accepted; G1 remains in progress; G2 remains provisional. Implementation must not bypass preservation, provenance and the required architecture gate.
+
+
+## Integration reality check (2026-12-19, refreshed)
+
+The default branch remains a preservation/design baseline. The implementation work below exists on separate development branches and must not be described as shipped or production-ready until merged and accepted.
+
+### Active integration candidates
+
+- **Runtime/adversarial foundation:** draft PR [#32](https://github.com/Neuralwiz/ngen/pull/32), head `integration/adversarial-proof-runtime-2026-12-19`, targeting `main`. Its latest observed GitHub Actions run is currently in progress; the PR description records 167 passing tests from an earlier run. The current head is not yet verified by a completed CI run.
+- **Unified Work-loop adversarial wiring:** branch `integration/unified-work-loop-2026-12-19`. This is a development branch, not the default branch. Its own status document records synthetic/contract-level coverage and explicitly leaves G2/G3, live R2/Container acceptance and real repository repair open.
+- **Chat-first console:** branch `feat/chat-first-console-2026-12-19`; responsive polish is on `feat/premium-console-polish-2026-12-19`, draft PR [#48](https://github.com/Neuralwiz/ngen/pull/48). PR #48 is based on the chat-first branch, not on the runtime integration branch. Its latest observed commit status is pending with no completed status checks.
+- **Canonical console/runtime integration:** tracked in [#49](https://github.com/Neuralwiz/ngen/issues/49). A direct merge of the current UI branch into the unified runtime branch is not a safe fast-forward: GitHub compare reports the branches have diverged (38 commits ahead on the UI branch, 108 commits behind the runtime branch). Integrate by a reviewed, conflict-aware port of the console surface into the runtime integration line, not by blindly retargeting or merging the branches.
+
+### Canonical integration order
+
+1. Stabilize and obtain a completed full CI result for PR #32's exact head SHA.
+2. Review and reconcile the unified Work-loop changes against the PR #32 runtime contracts; keep one Work identity, one Event Journal and one Artifact Store.
+3. Port the chat UI/API as a thin operator client of the canonical Work runtime. Do not copy a second Work loop, event log, or client-authored status model.
+4. Add authenticated versioned request and event-stream protocols with replay/resume, idempotency, cancellation and fencing.
+5. Prove one deterministic repository fixture end-to-end: accepted Work → policy grant → isolated execution → journaled artifact → independent verifier → replayable receipt.
+6. Only after the above passes CI and security review, consider merging to `main`. Live Cloudflare resources, secrets, paid Containers, production deployment and arbitrary untrusted repository execution require separate explicit acceptance.
+
+### Status semantics
+
+- A passing unit/contract suite is not proof of live Cloudflare isolation, R2 durability, real xAI use or successful repository repair.
+- Provider excerpts remain unverified until an independent source adjudicator records evidence.
+- Synthetic Reality Maps are diagnostic projections, not live game telemetry or a verifier.
+- PHANTOM reconstructs/challenges journal evidence; it is not the independent verifier or a live observer.
+- Missing, stale, contradictory or unverifiable evidence remains UNKNOWN/INCONCLUSIVE and cannot produce PASS.
+
+This refresh documents the actual branch topology and prevents the default-branch status from implying that development-branch work is already integrated.
