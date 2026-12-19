@@ -46,6 +46,15 @@ function makeInspectionPayload(state) {
       languageCounts: countBy("language"),
       categoryCounts: countBy("category"),
       packageManifests: [],
+      testFiles: files.filter((file) => file.category === "test").map((file) => file.path),
+      configurationFiles: files.filter((file) => file.category === "configuration").map((file) => file.path),
+    },
+    analysis: {
+      method: "bounded-static-pattern-scan.v1",
+      status: "HEURISTIC_NOT_EXECUTED",
+      importEdges: [],
+      entrypointCandidates: files.filter((file) => /(^|\\/)(index|main|app|server|cli)\\.(mjs|cjs|js|jsx|ts|tsx|py|go|rs)$/.test(file.path)).map((file) => ({ path: file.path, reasons: ["conventional-entrypoint-filename"] })),
+      limitations: ["fixture only"],
     },
     files,
   };
