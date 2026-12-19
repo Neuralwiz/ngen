@@ -92,6 +92,30 @@ export async function isAuthorizedSnapshotRequest(request, env) {
   });
 }
 
+
+export async function isAuthorizedProviderRequest(request, env, audience) {
+  if (!["execution-provider", "verification-provider"].includes(audience)) return false;
+  const url = new URL(request.url);
+  let workId = request.headers.get("x-ngen-work-id");
+  let attemptId = request.headers.get("x-ngen-attempt-id") || undefined;
+  let scope;
+  if (request.method === "GET" && url.pathname === "/runtime") {
+    scope = "provider:runtime";
+  } else if (request.method === "POST" && ["/run", "/cancel"].includes(url.pathname)) {
+    let payload;
+    try { payload = await request.clone().json(); } catch { return false; }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+    if (payload.workId !== workId || payload.attemptId !== attemptId) return false;
+    scope = url.pathname === "/cancel" ? "provider:cancel" : "provider:run";
+  } else {
+    return false;
+  }
+  if (!safeId(workId) || (attemptId !== undefined && !safeAttemptId(attemptId))) return false;
+  return isAuthorizedInternalCapability(request, env.NGEN_OPERATOR_TOKEN, {
+    audience, workId, ...(attemptId ? { attemptId } : {}), scope,
+  });
+}
+
 async function readBoundedBytes(request, maxBytes) {
   const declared = Number(request.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) throw new Error("request_too_large");
