@@ -203,6 +203,30 @@ export function createBootstrapLoop({
     }
     const accepted = acceptedEvents[0].payload ?? {};
     const contractRef = accepted.experimentContractArtifact;
+    const lockedEvents = events.filter((event) => event.type === "experiment.contract_locked" &&
+      event.payload?.contractDigest === accepted.experimentContractDigest &&
+      event.payload?.artifactDigest === contractRef?.digest);
+    if (lockedEvents.length !== 1) {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "contract_lock", reason: "The Experiment Contract has no unique matching journal lock." });
+    }
+    const lastControlIndex = events.reduce((latest, event, index) =>
+      ["adversarial.stop_enforced", "adversarial.resume_authorized"].includes(event.type) ? index : latest, -1);
+    const probeEvents = events.map((event, index) => ({ event, index })).filter(({ event, index }) =>
+      event.type === "red.probe_started" && index > lastControlIndex &&
+      event.payload?.attemptId === receipt.attemptId &&
+      event.payload?.redRunId === receipt.redRunId);
+    if (probeEvents.length !== 1) {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "probe_provenance", reason: "ExploitReceipt has no unique, current, journaled Red probe start." });
+    }
+    const probe = probeEvents[0].event.payload ?? {};
+    if (probe.redProducerId !== receipt.redProducerId ||
+        probe.redTrustDomain !== receipt.redTrustDomain ||
+        probe.targetDigest !== receipt.targetDigest ||
+        probe.scopeDigest !== receipt.scopeDigest ||
+        probe.harnessDigest !== receipt.harnessDigest ||
+        probe.commandDefinitionDigest !== receipt.commandDefinitionDigest) {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "probe_provenance", reason: "ExploitReceipt differs from its journaled Red probe provenance." });
+    }
     if (!contractRef) {
       return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "contract_binding", reason: "Work has no matching journal-accepted Experiment Contract artifact." });
     }
