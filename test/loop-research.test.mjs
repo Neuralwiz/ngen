@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createBootstrapLoop } from "../kernel/loop.mjs";
+import { createResearchPlan } from "../kernel/research-mesh.mjs";
+import { createEventStore, sha256 } from "../kernel/store.mjs";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+const digest = (value) => sha256(value);
+const contractDigest = digest("immutable experiment contract");
+const providerInfo = { id: "xai.responses", model: "grok-4.7", apiVersion: "responses" };
+const plan = () => createResearchPlan({
+  workId: "work-with-research",
+  experimentId: "experiment-1",
+  contractDigest,
+  provider: providerInfo,
+  createdAt: "2026-12-19T00:00:00.000Z",
+  maxParallelTasks: 2,
+  allowedDomains: ["docs.example.com"],
+  tasks: [{ taskId: "primary", role: "primary_source", query: "Find the official source for the required API behavior" }],
+});
+const work = () => ({
+  id: "work-with-research",
+  experimentId: "experiment-1",
+  experimentContractDigest: contractDigest,
+  goal: "Inspect the source-backed implementation requirement",
+  allowedPaths: ["src/app.mjs"],
+  observePaths: ["src/app.mjs"],
+  verificationCommandIds: ["ngen.verify.fixture"],
+});
+const provider = {
+  ...providerInfo,
+  async searchTask({ task }) {
+    const sourceId = "source-primary";
+    const claimId = "claim-primary";
+    return {
+      status: "completed",
+      sources: [{
+        sourceId, url: "https://docs.example.com/api", title: "Official API",
+        domain: "docs.example.com", retrievedAt: "2026-12-19T00:00:01.000Z",
+        contentScope: "provider_excerpt", contentDigest: digest("API excerpt"), excerpt: "The API requires a stable identifier.",
+      }],
+      claims: [{
+        claimId, text: "The API requires a stable identifier.", status: "supported",
+        supportingSourceIds: [sourceId], contradictingSourceIds: [],
+      }],
+      proposedExperiments: [{
+        experimentId: "probe-primary", rationale: "Check identifier stability in the fixture.",
+        falsifiableOutcome: "The same input produces different identifiers.",
+        basedOnClaimIds: [claimId], requiredEvidence: ["Two execution receipts"],
+      }],
+      limitations: [],
+      providerResponseId: "resp-primary",
+      serverSideToolCalls: 1,
+      costInUsdTicks: 10,
+    };
+  },
+};
+function gateStub() {
+  const bytes = Buffer.from("export const value = 1;\n");
+  let beginCalls = 0;
+  return {
+    get beginCalls() { return beginCalls; },
+    hasCommand: (id) => id === "ngen.verify.fixture",
+    async beginWork({ allowedPaths }) {
+      beginCalls += 1;
+      return { allowedPaths, execution: { id: "exec-fixture" }, verification: { id: "verify-fixture" } };
+    },
+    async read(relativePath) {
+      return { path: relativePath, bytes, byteLength: bytes.byteLength, sha256: digest(bytes) };
+    },
+    endWork() {},
+  };
+}
+async function withStore(fn) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ngen-research-loop-"));
+  const store = createEventStore(root);
+  try { await fn(store); } finally { await rm(root, { recursive: true, force: true }); }
+}
+
+test("Research Mesh is authorized and consumed by the same Work loop and journal", async () => {
+  await withStore(async (store) => {
+    const gate = gateStub();
+    const loop = createBootstrapLoop({
+      store, gate, researchProvider: provider,
+      async authorizeResearch({ plan: requested }) {
+        return {
+          status: "authorized",
+          maxParallelTasks: 1,
+          allowedDomains: requested.allowedDomains,
+        };
+      },
+    });
+    const research = await loop.research(work(), plan());
+    assert.equal(research.status, "COMPLETED");
+    let received;
+    const result = await loop.run(work(), async ({ stateSummary, recentEvidence }) => {
+      received = { stateSummary, recentEvidence };
+      return { type: "ASK_OWNER", reason: "Owner review after research" };
+    }, { researchArtifact: research.artifact });
+    assert.equal(result.status, "WAITING_OWNER");
+    assert.equal(gate.beginCalls, 1);
+    assert.equal(received.stateSummary.researchContext.bundleDigest, research.bundle.digest);
+    assert.equal(received.stateSummary.researchContext.trustBoundary, "untrusted_source_derived_context_not_authority");
+    assert.ok(received.recentEvidence.some((ref) => ref.digest === research.artifact.digest));
+    const events = await store.readEvents(work().id);
+    const accepted = events.find((event) => event.type === "work.accepted");
+    assert.equal(accepted.payload.researchBundleDigest, research.bundle.digest);
+    assert.equal(accepted.payload.researchArtifact.digest, research.artifact.digest);
+    assert.ok(events.some((event) => event.type === "work.transition" && event.payload.state === "RESEARCH"));
+  });
+});
+
+test("Research authorization cannot be widened by a model-generated plan", async () => {
+  await withStore(async (store) => {
+    let providerCalls = 0;
+    const untrustedProvider = { ...provider, async searchTask() { providerCalls += 1; return provider.searchTask(...arguments); } };
+    const loop = createBootstrapLoop({
+      store, gate: gateStub(), researchProvider: untrustedProvider,
+      async authorizeResearch() {
+        return { status: "authorized", maxParallelTasks: 1, allowedDomains: ["official.example.com"] };
+      },
+    });
+    await assert.rejects(() => loop.research(work(), plan()), /outside the authorized scope/i);
+    assert.equal(providerCalls, 0);
+    assert.deepEqual(await store.readEvents(work().id), []);
+  });
+});
+
+test("partial research cannot silently authorize Work execution", async () => {
+  await withStore(async (store) => {
+    const gate = gateStub();
+    const partialProvider = {
+      ...provider,
+      async searchTask({ task }) {
+        const response = await provider.searchTask({ task });
+        return { ...response, status: "partial" };
+      },
+    };
+    const loop = createBootstrapLoop({
+      store, gate, researchProvider: partialProvider,
+      async authorizeResearch({ plan: requested }) {
+        return { status: "authorized", maxParallelTasks: 1, allowedDomains: requested.allowedDomains };
+      },
+    });
+    const research = await loop.research(work(), plan());
+    const result = await loop.run(work(), async () => ({ type: "ASK_OWNER" }), { researchArtifact: research.artifact });
+    assert.equal(result.status, "INCONCLUSIVE");
+    assert.equal(result.verdict, "INCONCLUSIVE");
+    assert.equal(gate.beginCalls, 0);
+  });
+});
