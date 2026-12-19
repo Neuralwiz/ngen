@@ -313,6 +313,13 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
     "execution.internal", "github.internal", "journal.internal", "snapshot.internal",
     "verification.internal", "xai.internal",
   ]);
+  const runningStatusResponse = await h.runtime.fetch(apiRequest("/status", "GET"));
+  assert.equal(runningStatusResponse.status, 200);
+  const runningStatus = await runningStatusResponse.json();
+  assert.equal(runningStatus.status, "RUNNING");
+  assert.equal(runningStatus.eventCount, 3);
+  assert.equal(runningStatus.lastEvent, "work.execution_provider_prepared");
+  assert.equal(runningStatus.integrity.valid, true);
 });
 
 test("GitHub source preparation rejects branch movement and overlapping scopes", async () => {
