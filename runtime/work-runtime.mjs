@@ -4,6 +4,8 @@ import { createExecutionGate } from "../kernel/gate.mjs";
 import { createBootstrapLoop } from "../kernel/loop.mjs";
 import { createXaiDecisionAdapter, XAI_DECISION_DEFAULT_MODEL } from "../kernel/xai-decision-adapter.mjs";
 import { createEventArtifactStore } from "../kernel/store.mjs";
+import { createWorldObserver } from "../kernel/world-observer.mjs";
+import { createAgentCollective } from "../kernel/agent-collective.mjs";
 import { createCloudflareExecutionProvider } from "../cloudflare/execution-provider-client.mjs";
 import { createR2ArtifactStore } from "../cloudflare/r2-artifact-store-client.mjs";
 import { createR2WorkspaceSnapshotStore } from "../cloudflare/snapshot-store-client.mjs";
@@ -277,8 +279,19 @@ export function createWorkRuntime({
     return gatePromise;
   }
 
+  let activeStore = null;
+  let worldObserver = null;
+  let agentCollective = null;
+  let activeRun = false;
+
+  function requireActiveRun() {
+    if (!activeRun || !activeStore || !worldObserver || !agentCollective) throw new Error("work_runtime_not_active");
+  }
+
   return Object.freeze({
     async run(input) {
+      if (activeRun) throw new Error("work_runtime_already_active");
+      activeRun = true;
       const work = normalizeWorkInput(input, {
         workId,
         allowedPaths: normalizedAllowedPaths,
@@ -300,6 +313,9 @@ export function createWorkRuntime({
         snapshotLimits: trustedSnapshotLimits,
       });
       const store = createCombinedStore({ eventStore, artifactStore });
+      activeStore = store;
+      worldObserver = createWorldObserver({ workId, appendEvent: store.appendEvent, putArtifact: store.putArtifact });
+      agentCollective = createAgentCollective({ workId, appendEvent: store.appendEvent });
       const loop = createLoop({ store, gate, maxAttempts, maxDecisions });
       const result = await loop.run(work, decide);
       const events = await store.readEvents(workId);
@@ -313,6 +329,14 @@ export function createWorkRuntime({
         },
       });
     },
+    async recordObservation(input) { requireActiveRun(); return worldObserver.record(input); },
+    async registerAgent(input) { requireActiveRun(); return agentCollective.registerAgent(input); },
+    async createAgentTask(input) { requireActiveRun(); return agentCollective.createTask(input); },
+    async leaseAgentTask(input) { requireActiveRun(); return agentCollective.leaseTask(input); },
+    async settleAgentTask(input) { requireActiveRun(); return agentCollective.settleTask(input); },
+    async sendAgentMessage(input) { requireActiveRun(); return agentCollective.sendMessage(input); },
+    getAgentSnapshot() { requireActiveRun(); return agentCollective.snapshot(); },
+    getObservedSubject(subject) { requireActiveRun(); return worldObserver.getSubject(subject); },
     readEvents: () => eventStore.readEvents(workId),
     async status() {
       await getGate();
