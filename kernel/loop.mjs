@@ -35,6 +35,11 @@ function assertWork(work) {
   }
   if (typeof work.goal !== "string" || !work.goal.trim() || work.goal.length > 2_000) throw new TypeError("Work goal must be 1–2,000 characters");
   if (!Array.isArray(work.allowedPaths) || work.allowedPaths.length === 0 || work.allowedPaths.length > 32) throw new TypeError("Work must declare 1–32 allowed paths");
+  if (work.readOnlyPaths !== undefined &&
+      (!Array.isArray(work.readOnlyPaths) || work.readOnlyPaths.length > 32 ||
+       !work.readOnlyPaths.every((item) => typeof item === "string"))) {
+    throw new TypeError("Work readOnlyPaths must be a bounded path array");
+  }
   if (!Array.isArray(work.observePaths) || work.observePaths.length === 0 || work.observePaths.length > 32) {
     throw new TypeError("Work must declare 1–32 exact files to observe");
   }
@@ -44,15 +49,24 @@ function assertWork(work) {
   }
   if (work.sourceProvenance !== undefined && work.sourceProvenance !== null) {
     const source = work.sourceProvenance;
-    assertOnlyKeys(source, ["kind", "owner", "repo", "ref", "commitSha", "treeSha", "sourceDigest"], "Work.sourceProvenance");
-    if (source.kind !== "github" ||
-        typeof source.owner !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.owner) ||
-        typeof source.repo !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.repo) ||
-        typeof source.ref !== "string" || !source.ref || source.ref.length > 256 ||
-        !/^[a-f0-9]{40}$/.test(source.commitSha ?? "") ||
-        !/^[a-f0-9]{40}$/.test(source.treeSha ?? "") ||
-        !/^[a-f0-9]{64}$/.test(source.sourceDigest ?? "")) {
-      throw new TypeError("GitHub source provenance must bind owner, repository, ref, commit, tree and source digest");
+    if (source?.kind === "github") {
+      assertOnlyKeys(source, ["kind", "owner", "repo", "ref", "commitSha", "treeSha", "sourceDigest"], "Work.sourceProvenance");
+      if (typeof source.owner !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.owner) ||
+          typeof source.repo !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(source.repo) ||
+          typeof source.ref !== "string" || !source.ref || source.ref.length > 256 ||
+          !/^[a-f0-9]{40}$/.test(source.commitSha ?? "") ||
+          !/^[a-f0-9]{40}$/.test(source.treeSha ?? "") ||
+          !/^[a-f0-9]{64}$/.test(source.sourceDigest ?? "")) {
+        throw new TypeError("GitHub source provenance must bind owner, repository, ref, commit, tree and source digest");
+      }
+    } else if (source?.kind === "synthetic-security-fixture") {
+      assertOnlyKeys(source, ["kind", "fixtureId", "target"], "Work.sourceProvenance");
+      if (typeof source.fixtureId !== "string" || !/^[a-z0-9-]{1,64}$/.test(source.fixtureId) ||
+          typeof source.target !== "string" || !source.target || source.target.length > 128) {
+        throw new TypeError("Synthetic fixture provenance must bind a fixture ID and target");
+      }
+    } else {
+      throw new TypeError("Work source provenance kind is not supported");
     }
   }
   if (work.executionCommandIds !== undefined &&
@@ -72,11 +86,13 @@ function assertWork(work) {
 
 
 export function createBootstrapLoop({
-  store, gate, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576,
+  store, gate, worldObserver = null, agentCollective = null, observeWorld = null,
+  maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576,
   hostReportedProvenance = {}, researchProvider = null, authorizeResearch = null,
   verifyFinding = null, verifyAdjudicationReceipt = null,
 }) {
   if (!store || !gate) throw new TypeError("A durable store and trusted execution gate are required");
+  if (observeWorld !== null && typeof observeWorld !== "function") throw new TypeError("observeWorld must be a trusted adapter function");
   for (const [name, value] of Object.entries({ maxAttempts, maxDecisions, maxObservedBytes })) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
   }
@@ -288,6 +304,43 @@ export function createBootstrapLoop({
     return store.appendEvent({ workId, type: "work.transition", payload: { state, ...payload } });
   }
 
+  async function hasUnresolvedVerifiedFinding(workId) {
+    const events = await store.readEvents(workId);
+    const verified = new Set(events.filter((event) =>
+      event.type === "red.finding_adjudicated" && event.payload?.status === "verified_finding"
+    ).map((event) => event.payload?.claimId).filter(Boolean));
+    const resolved = new Set(events.filter((event) => event.type === "red.finding_resolved")
+      .map((event) => event.payload?.claimId).filter(Boolean));
+    return [...verified].some((claimId) => !resolved.has(claimId));
+  }
+
+  async function recordDecision({ workId, attempt, decisionNumber, decision, stateSummary, recentEvidence, allowedCapabilities }) {
+    const operation = decision.operation ?? {};
+    const evidenceRefs = recentEvidence
+      .filter((ref) => ref?.algorithm === "sha256" && /^[a-f0-9]{64}$/.test(ref.digest ?? ""))
+      .map((ref) => ({ algorithm: ref.algorithm, digest: ref.digest }));
+    await store.appendEvent({
+      workId,
+      type: "decision.recorded",
+      payload: {
+        attempt,
+        decisionNumber,
+        decisionType: decision.type,
+        contextDigest: sha256(canonicalJson({ stateSummary, recentEvidence, allowedCapabilities })),
+        decisionDigest: sha256(canonicalJson(decision)),
+        evidenceRefs,
+        worldObservationDigests: (stateSummary.worldContext?.observations ?? []).map((item) => item.evidenceDigest).filter(Boolean),
+        agentTaskIds: (stateSummary.agentContext?.tasks ?? []).map((item) => item.taskId),
+        proposedCapability: operation.capability ?? null,
+        proposedPath: operation.path ?? null,
+        commandId: operation.commandId ?? null,
+        proposedContentDigest: typeof operation.content === "string"
+          ? sha256(Buffer.from(operation.content, "utf8"))
+          : null,
+      },
+    });
+  }
+
   async function run(work, decide, { researchArtifact = null, experimentContractArtifact = null } = {}) {
     assertWork(work);
     if (typeof decide !== "function") throw new TypeError("A structured decision adapter is required");
@@ -390,6 +443,7 @@ export function createBootstrapLoop({
     const grant = await gate.beginWork({
       workId: work.id,
       allowedPaths: work.allowedPaths,
+      readOnlyPaths: work.readOnlyPaths ?? [],
       commandIds: [...new Set([...executionCommandIds, ...verificationCommandIds])],
       executionCommandIds,
       verificationCommandIds,
@@ -409,6 +463,7 @@ export function createBootstrapLoop({
           payload: {
             goal: work.goal,
             allowedPaths: grant.allowedPaths,
+            readOnlyPaths: grant.readOnlyPaths ?? [],
             executionCommandIds,
             verificationCommandIds,
             executionProvider: grant.execution,
@@ -459,6 +514,41 @@ export function createBootstrapLoop({
             previewTruncated: file.byteLength > previewBytes,
           });
         }
+        if (worldObserver?.record) {
+          for (const file of observed) {
+            await worldObserver.record({
+              kind: "filesystem.file",
+              source: "work-gate",
+              subject: "file-" + sha256(file.path).slice(0, 32),
+              confidence: 1,
+              trust: "untrusted",
+              payload: {
+                path: file.path,
+                sha256: file.sha256,
+                byteLength: file.byteLength,
+                artifactRef: file.artifactRef,
+                preview: file.preview.slice(0, 512),
+                previewTruncated: file.previewTruncated || file.preview.length > 512,
+              },
+            });
+          }
+        }
+        if (observeWorld) {
+          const worldInputs = await observeWorld({
+            workId: work.id,
+            goal: work.goal,
+            attempt: attempts + 1,
+            observedFiles: observed.map(({ preview: _preview, previewTruncated: _truncated, ...metadata }) => metadata),
+          });
+          if (!Array.isArray(worldInputs) || worldInputs.length > 32) {
+            throw new TypeError("World observer adapter must return at most 32 observations");
+          }
+          if (worldInputs.length && !worldObserver?.record) {
+            throw new Error("World observations were returned without a configured World Observer");
+          }
+          for (const input of worldInputs) await worldObserver.record(input);
+        }
+
         await store.appendEvent({
           workId: work.id,
           type: "observation.recorded",
@@ -467,14 +557,19 @@ export function createBootstrapLoop({
             observedFiles: observed.map(({ preview: _preview, previewTruncated: _truncated, ...metadata }) => metadata),
           },
         });
+        const worldContext = worldObserver?.contextSnapshot?.() ?? { workId: work.id, observations: [], subjectCount: 0 };
+        const agentContext = agentCollective?.contextSnapshot?.() ?? { agents: [], tasks: [] };
         const stateSummary = {
           workId: work.id,
+          worldContext,
+          agentContext,
           goal: work.goal,
           attempt: attempts + 1,
           observedFiles: observed,
           allowedExecutionCommandIds: executionCommandIds,
           allowedVerificationCommandIds: verificationCommandIds,
           allowedPaths: grant.allowedPaths,
+          readOnlyPaths: grant.readOnlyPaths ?? [],
           snapshotReadOnlyPaths: grant.snapshotReadOnlyPaths ?? [],
           protectedPaths: grant.protectedPaths ?? [],
           snapshotLimits: grant.snapshotLimits ?? {},
@@ -499,18 +594,20 @@ export function createBootstrapLoop({
         };
 
         await transition(work.id, "DECIDE", { decisionNumber: decisions + 1 });
-        const decision = await decide({
+        const decisionContext = {
           stateSummary,
           recentEvidence: [
             ...(lastResult?.evidenceRefs ?? []),
             ...(lastExecutionResult?.evidenceRef ? [lastExecutionResult.evidenceRef] : []),
             ...(researchArtifact ? [researchArtifact] : []),
+            ...worldContext.observations.map((observation) => observation.evidenceRef).filter(Boolean),
           ],
           allowedCapabilities: [
             "fs.patch_cas",
             ...(executionCommandIds.length > 0 ? ["exec.run_allowlisted", "terminal.run"] : []),
           ],
-        });
+        };
+        const decision = await decide(decisionContext);
         decisions += 1;
 
         if (!decision || !["PLAN_UPDATE", "PROPOSE_OP", "ASK_OWNER"].includes(decision.type)) {
@@ -519,18 +616,21 @@ export function createBootstrapLoop({
         if (decision.type === "PLAN_UPDATE") {
           assertOnlyKeys(decision, ["type", "summary"], "PLAN_UPDATE");
           if (decision.summary !== undefined && typeof decision.summary !== "string") throw new TypeError("PLAN_UPDATE summary must be text");
+          await recordDecision({ workId: work.id, attempt: attempts + 1, decisionNumber: decisions, decision, ...decisionContext });
           await store.appendEvent({ workId: work.id, type: "plan.updated", payload: { summary: String(decision.summary ?? "").slice(0, 1000) } });
           continue;
         }
         if (decision.type === "ASK_OWNER") {
           assertOnlyKeys(decision, ["type", "reason"], "ASK_OWNER");
           if (decision.reason !== undefined && typeof decision.reason !== "string") throw new TypeError("ASK_OWNER reason must be text");
+          await recordDecision({ workId: work.id, attempt: attempts + 1, decisionNumber: decisions, decision, ...decisionContext });
           await store.appendEvent({ workId: work.id, type: "work.waiting_owner", payload: { reason: String(decision.reason ?? "Owner input required").slice(0, 1000) } });
           return { status: "WAITING_OWNER", verdict: "INCONCLUSIVE", reason: decision.reason ?? "Owner input required" };
         }
 
         assertOnlyKeys(decision, ["type", "operation"], "PROPOSE_OP");
         const operation = decision.operation;
+        await recordDecision({ workId: work.id, attempt: attempts + 1, decisionNumber: decisions, decision, ...decisionContext });
         assertOnlyKeys(operation, ["capability", "path", "expectedSha256", "content", "commandId", "mode"], "PROPOSE_OP.operation");
         if (operation?.capability === "exec.run_allowlisted" || operation?.capability === "terminal.run") {
           const terminal = operation.capability === "terminal.run";
@@ -593,6 +693,14 @@ export function createBootstrapLoop({
               workId: work.id, type: "terminal.command_failed",
               payload: { idempotencyKey, mode: operation.mode, commandId: operation.commandId, outcome: "inconclusive" },
             });
+            if (worldObserver?.record) {
+              await worldObserver.record({
+                kind: "terminal.command", source: "execution-gate",
+                subject: "command-" + sha256(operation.commandId).slice(0, 32),
+                confidence: 0.5, trust: "untrusted",
+                payload: { commandId: operation.commandId, outcome: "inconclusive", error: reason },
+              });
+            }
             attempts += 1;
             continue;
           }
@@ -670,6 +778,22 @@ export function createBootstrapLoop({
             workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
             snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
           };
+          if (worldObserver?.record) {
+            await worldObserver.record({
+              kind: "terminal.command", source: "execution-gate",
+              subject: "command-" + sha256(operation.commandId).slice(0, 32),
+              confidence: outcome === "completed" ? 1 : 0.5,
+              trust: "untrusted",
+              payload: {
+                commandId: operation.commandId, outcome, exitCode: result.exitCode,
+                timedOut: result.timedOut, spawnError: result.spawnError,
+                outputTruncated: result.outputTruncated,
+                evidenceRef, evidenceError,
+                stdoutPreview: lastExecutionResult.stdoutPreview,
+                stderrPreview: lastExecutionResult.stderrPreview,
+              },
+            });
+          }
           attempts += 1;
           continue;
         }
@@ -750,6 +874,21 @@ export function createBootstrapLoop({
           type: "verification.completed",
           payload: { idempotencyKey, verdict: lastResult.verdict, targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs },
         });
+        if (worldObserver?.record) {
+          await worldObserver.record({
+            kind: "verification.result",
+            source: "independent-verifier",
+            subject: "verification-" + sha256(idempotencyKey).slice(0, 32),
+            confidence: lastResult.verdict === "INCONCLUSIVE" ? 0.5 : 1,
+            trust: "observed",
+            payload: {
+              verdict: lastResult.verdict,
+              targetDigest: applied.sha256,
+              evidenceRefs: lastResult.evidenceRefs ?? [],
+              observationCount: lastResult.observations?.length ?? 0,
+            },
+          });
+        }
 
         await transition(work.id, "COMMIT_OR_ROLLBACK", { verdict: lastResult.verdict });
         if (lastResult.verdict === "PASS") {
@@ -767,22 +906,29 @@ export function createBootstrapLoop({
             return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, targetDigest: applied.sha256, observedDigest: committedObservation.sha256, evidenceRefs: lastResult.evidenceRefs };
           }
           if (await hasUnresolvedVerifiedFinding(work.id)) {
-            const current = await gate.read(operation.path);
-            if (current.sha256 !== applied.sha256) {
-              const reason = "An unresolved independently verified Red finding blocks completion; newer workspace content was preserved for owner reconciliation.";
-              await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason, idempotencyKey } });
-              return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, evidenceRefs: lastResult.evidenceRefs };
+            const reason = "An unresolved independently verified Red finding blocks Work completion.";
+            let rollback = null;
+            try {
+              const current = await gate.read(operation.path);
+              if (current.sha256 === applied.sha256) {
+                const original = await store.getArtifact(beforeRef);
+                rollback = await gate.patchCas({ path: operation.path, expectedSha256: applied.sha256, content: original });
+              }
+            } catch {
+              // Red may already have stopped/revoked the Work permit. Never
+              // bypass that stop merely to perform a best-effort rollback.
             }
-            const original = await store.getArtifact(beforeRef);
-            const blockedRollback = await gate.patchCas({ path: operation.path, expectedSha256: applied.sha256, content: original });
-            if (!blockedRollback.applied) {
-              const reason = "An unresolved verified Red finding blocks completion and the candidate could not be safely rolled back.";
-              await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason, idempotencyKey } });
-              return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, evidenceRefs: lastResult.evidenceRefs };
+            if (rollback?.applied) {
+              await store.appendEvent({ workId: work.id, type: "operation.rolled_back", payload: {
+                idempotencyKey, restoredSha256: rollback.sha256,
+                verificationVerdict: "INCONCLUSIVE", reason: "unresolved_verified_red_finding",
+              } });
             }
-            await store.appendEvent({ workId: work.id, type: "operation.rolled_back", payload: { idempotencyKey, restoredSha256: blockedRollback.sha256, verificationVerdict: "INCONCLUSIVE", reason: "unresolved_verified_red_finding" } });
-            const reason = "An unresolved independently verified Red finding blocks Work completion; the candidate patch was rolled back pending repair and independent regression.";
-            await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason, idempotencyKey } });
+            await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: {
+              reason,
+              idempotencyKey,
+              rollback: rollback?.applied ? "verified" : "not_performed_or_unconfirmed",
+            } });
             return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, evidenceRefs: lastResult.evidenceRefs };
           }
           await store.appendEvent({

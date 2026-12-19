@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import worker from "../cloudflare/src/index.mjs";
+import worker from "../cloudflare/src/worker-core.mjs";
 
 const env = { CF_VERSION_METADATA: { id: "test-version-123" } };
 
@@ -21,7 +21,7 @@ test("status endpoint makes incomplete runtime planes explicit", async () => {
   assert.equal(body.planes.execution, "not-configured");
   assert.equal(body.planes.verification, "local-prototype");
   assert.equal(body.planes.journal, "not-configured");
-  assert.equal(body.planes.workKernel, "not-connected");
+  assert.equal(body.planes.workKernel, "not-configured");
   assert.equal(body.safety.remoteSandbox, "not-configured");
   assert.equal(body.safety.untrustedRepositoryExecution, "blocked");
 });
@@ -30,8 +30,11 @@ test("homepage renders a clear bootstrap state and security headers", async () =
   const response = await worker.fetch(new Request("https://ngen.cryptchat.chat/"), env);
   const html = await response.text();
   assert.match(html, /NGEN/);
-  assert.match(html, /Execution/);
-  assert.match(html, /Disabled — not yet isolated/);
+  assert.match(html, /What are we/);
+  assert.match(html, /Live activity/);
+  assert.match(html, /PROOF STATUS/);
+  assert.doesNotMatch(html, /Disabled — not yet isolated/);
+  assert.match(html, /One conversation\. A real runtime/);
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"), true);
 });
@@ -154,6 +157,90 @@ test("edge gateway rejects unauthenticated journal access before Durable Object 
     NGEN_WORK_JOURNAL_TOKEN: "test-only-work-journal-token-0123456789abcdef",
     NGEN_WORK_JOURNAL: {
       idFromName() { lookups += 1; return "id"; },
+      get() { lookups += 1; },
+    },
+  });
+  assert.equal(response.status, 401);
+  assert.equal(lookups, 0);
+});
+
+test("chat assets are served locally with the expected content types", async () => {
+  const css = await worker.fetch(new Request("https://ngen.cryptchat.chat/assets/app.css"), env);
+  assert.equal(css.status, 200);
+  assert.ok(css.headers.get("content-type")?.includes("text/css"));
+  const cssText = await css.text();
+  assert.match(cssText, /--bg:/);
+  assert.doesNotMatch(cssText, /fonts.googleapis.com/);
+  const js = await worker.fetch(new Request("https://ngen.cryptchat.chat/assets/app.js"), env);
+  assert.equal(js.status, 200);
+  assert.ok(js.headers.get("content-type")?.includes("javascript"));
+  assert.ok((await js.text()).includes("/api/chat"));
+});
+
+
+test("operator Work API forwards world observations and agent coordination to the scoped Work Durable Object", async () => {
+  const token = "test-operator-token-0123456789abcdef";
+  const forwarded = [];
+  const binding = {
+    idFromName(name) { return name; },
+    get(id) {
+      return {
+        async fetch(request) {
+          const body = request.method === "POST" ? await request.json() : null;
+          forwarded.push({ id, path: new URL(request.url).pathname, method: request.method, workId: request.headers.get("x-ngen-work-id"), body });
+          return Response.json({ accepted: true, path: new URL(request.url).pathname });
+        },
+      };
+    },
+  };
+  const routedEnv = { ...env, NGEN_OPERATOR_TOKEN: token, NGEN_WORK_RUNTIME: binding };
+  const observation = {
+    kind: "browser.dom",
+    source: "browser-session",
+    subject: "app-home",
+    confidence: 0.99,
+    trust: "untrusted",
+    payload: { title: "Dashboard", text: "x".repeat(12 * 1024) },
+  };
+  const observed = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/observe", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(observation),
+  }), routedEnv);
+  assert.equal(observed.status, 200);
+  assert.equal(forwarded[0].id, "work-1");
+  assert.equal(forwarded[0].path, "/observe");
+  assert.equal(forwarded[0].workId, "work-1");
+  assert.deepEqual(forwarded[0].body, observation);
+
+  const agents = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/agents", {
+    headers: { authorization: `Bearer ${token}` },
+  }), routedEnv);
+  assert.equal(agents.status, 200);
+  assert.equal(forwarded[1].path, "/agents");
+  assert.equal(forwarded[1].method, "GET");
+  assert.equal(forwarded[1].workId, "work-1");
+
+  const world = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/world", {
+    headers: { authorization: `Bearer ${token}` },
+  }), routedEnv);
+  assert.equal(world.status, 200);
+  assert.equal(forwarded[2].path, "/world");
+  assert.equal(forwarded[2].method, "GET");
+  assert.equal(forwarded[2].workId, "work-1");
+});
+
+test("operator Work observation API rejects unauthenticated callers before Work lookup", async () => {
+  let lookups = 0;
+  const response = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/observe", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "browser.dom" }),
+  }), {
+    ...env,
+    NGEN_OPERATOR_TOKEN: "test-operator-token-0123456789abcdef",
+    NGEN_WORK_RUNTIME: {
+      idFromName() { lookups += 1; return "work-1"; },
       get() { lookups += 1; },
     },
   });

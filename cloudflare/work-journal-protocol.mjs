@@ -22,7 +22,7 @@ export async function sha256Hex(value) {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function isAuthorizedJournalRequest(request, expectedToken) {
+export async function isAuthorizedGatewayRequest(request, expectedToken) {
   const supplied = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
   if (typeof expectedToken !== "string" || expectedToken.length < 32 ||
       typeof supplied !== "string" || supplied.length < 1) return false;
@@ -33,6 +33,8 @@ export async function isAuthorizedJournalRequest(request, expectedToken) {
   }
   return difference === 0;
 }
+
+export const isAuthorizedJournalRequest = isAuthorizedGatewayRequest;
 
 export function normalizeJournalInput(input, expectedWorkId) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("Journal event must be an object");

@@ -81,6 +81,16 @@ test("SQLite Work journal appends and reads a verified, hash-chained sequence", 
   assert.equal(result.integrity.valid, true);
   assert.equal(result.events.length, 2);
   assert.equal(result.events[1].hash, secondBody.event.hash);
+
+  const tail = await journal.fetch(new Request("https://journal.internal/events?after=1", {
+    headers: { authorization: `Bearer ${token}`, "x-ngen-work-id": workId },
+  }));
+  assert.equal(tail.status, 200);
+  const tailBody = await tail.json();
+  assert.equal(tailBody.integrity.valid, true);
+  assert.equal(tailBody.eventCount, 2);
+  assert.equal(tailBody.lastSequence, 2);
+  assert.deepEqual(tailBody.events.map((event) => event.sequence), [2]);
 });
 
 test("Work journal append is idempotent and rejects a conflicting event ID", async () => {

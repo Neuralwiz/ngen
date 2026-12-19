@@ -56,6 +56,16 @@
           "dockerfile": "../container/Dockerfile.verification"
         }
       }
+    },
+    {
+      "class_name": "NgenWorkRuntime",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "workRuntime": {
+          "dockerfile": "../container/Dockerfile.work-runtime",
+          "build_context": ".."
+        }
+      }
     }
   ],
   "durable_objects": {
@@ -71,6 +81,10 @@
       {
         "name": "NGEN_WORK_JOURNAL",
         "class_name": "NgenWorkJournal"
+      },
+      {
+        "name": "NGEN_WORK_RUNTIME",
+        "class_name": "NgenWorkRuntime"
       }
     ]
   },
@@ -84,6 +98,10 @@
       "storage": "sqlite"
     },
     "NgenWorkJournal": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "NgenWorkRuntime": {
       "type": "durable-object",
       "storage": "sqlite"
     }
