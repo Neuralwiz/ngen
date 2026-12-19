@@ -75,7 +75,7 @@ button:disabled{cursor:not-allowed;opacity:.48}
 .work-approval{width:min(790px,100%);margin:18px auto;padding:16px;border:1px solid #536a88;border-radius:14px;background:#111d2c;color:#e5edf8}
 .work-approval p{color:#aabbd0;font-size:12px;line-height:1.65;overflow-wrap:anywhere}
 .work-approval-actions{display:flex;gap:9px;flex-wrap:wrap}
-.work-approval-actions button,.fixture-button{min-height:40px;padding:9px 13px;border:1px solid #405675;border-radius:10px;background:#1a2c43;color:#e5edf8;font:600 11px inherit;cursor:pointer}
+.work-approval-actions button,.fixture-button{min-height:40px;padding:9px 13px;border:1px solid #405675;border-radius:10px;background:#1a2c43;color:#e5edf8;font:600 11px system-ui,sans-serif;cursor:pointer}
 .work-approval-actions button:first-child{background:#dce9ff;color:#14243a;border-color:#dce9ff}
 .work-approval button:disabled,.fixture-button:disabled{opacity:.5;cursor:wait}
 @media(max-width:720px){.fixture-button{max-width:145px;font-size:10px;padding:8px}.work-approval-actions button{flex:1}}
