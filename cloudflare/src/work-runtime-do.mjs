@@ -849,6 +849,7 @@ export class NgenWorkRuntime {
           executionCommandIds: spec.executionCommandIds,
           verificationCommandIds: spec.verificationCommandIds,
           commandContracts: spec.commandContracts,
+          providerIdentities: { execution: executionIdentity, verification: verificationIdentity },
           executionEnabled: true,
           networkAccess: false,
           credentialsAccess: false,
@@ -921,11 +922,19 @@ export class NgenWorkRuntime {
       });
       if (!prepareResponse.ok) throw new Error("github_execution_runtime_prepare_failed");
       const prepared = await prepareResponse.json();
+      const executionIdentity = prepared.providerStatus?.executionProvider;
+      const verificationIdentity = prepared.providerStatus?.verificationProvider;
+      const validProviderIdentity = (identity, expectedId) => identity &&
+        identity.id === expectedId && typeof identity.version === "string" &&
+        /^[a-f0-9]{64}$/.test(identity.runtimeDigest ?? "");
       if (prepared.workId !== state.workId || prepared.ready !== true || prepared.executionEnabled !== true ||
           prepared.networkAccess !== false || prepared.credentialsAccess !== false ||
           JSON.stringify(prepared.executionCommandIds) !== JSON.stringify(spec.executionCommandIds) ||
           JSON.stringify(prepared.verificationCommandIds) !== JSON.stringify(spec.verificationCommandIds) ||
-          JSON.stringify(prepared.commandContracts) !== JSON.stringify(spec.commandContracts)) {
+          JSON.stringify(prepared.commandContracts) !== JSON.stringify(spec.commandContracts) ||
+          !validProviderIdentity(executionIdentity, "cloudflare.do-container") ||
+          !validProviderIdentity(verificationIdentity, "cloudflare.verification-container") ||
+          executionIdentity.id === verificationIdentity.id) {
         throw new Error("github_execution_runtime_prepare_mismatch");
       }
       await this.appendJournalEvent({
@@ -962,7 +971,7 @@ export class NgenWorkRuntime {
       await this.updateState({
         status: "RUNNING",
         executionStartedAt: new Date().toISOString(),
-        executionProviderStatus: { ready: true, executionCommandIds: spec.executionCommandIds, verificationCommandIds: spec.verificationCommandIds },
+        executionProviderStatus: { ready: true, executionCommandIds: spec.executionCommandIds, verificationCommandIds: spec.verificationCommandIds, identities: { execution: executionIdentity, verification: verificationIdentity } },
       });
       await this.ctx.storage.setAlarm(Date.now() + WORK_HEARTBEAT_MS);
     } catch (error) {
