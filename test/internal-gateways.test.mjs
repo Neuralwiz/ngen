@@ -17,8 +17,7 @@ import worker from "../cloudflare/src/worker-core.mjs";
 const workId = "work-gateway-test";
 const attemptId = "123e4567-e89b-42d3-a456-426614174000";
 const bridgeToken = "test-runtime-bridge-token-0123456789abcdef";
-const journalToken = "test-work-journal-secret-0123456789abcdef";
-const snapshotToken = "test-snapshot-secret-0123456789abcdef";
+const operatorToken = "test-only-operator-token-0123456789abcdef";
 const xaiSecret = "real-xai-secret-that-never-enters-container";
 
 function ctx(props = {}) { return { props: { workId, bridgeToken, ...props } }; }
@@ -115,10 +114,10 @@ test("xAI gateway rejects prompt substitution, streaming and unauthorized calls"
   assert.equal(calls, 0);
 });
 
-test("Journal gateway scopes the Work ID and injects only the journal Worker secret", async () => {
+test("Journal gateway scopes the Work ID and mints a short-lived journal capability", async () => {
   const calls = [];
   const env = {
-    NGEN_WORK_JOURNAL_TOKEN: journalToken,
+    NGEN_OPERATOR_TOKEN: operatorToken,
     NGEN_WORK_JOURNAL: makeBinding(calls),
   };
   const gateway = new JournalGateway(ctx(), env);
@@ -129,8 +128,11 @@ test("Journal gateway scopes the Work ID and injects only the journal Worker sec
   assert.equal(response.status, 200);
   assert.equal(calls[0].name, workId);
   assert.equal(calls[1].path, "/events");
-  assert.equal(calls[1].authorization, `Bearer ${journalToken}`);
   assert.notEqual(calls[1].authorization, `Bearer ${bridgeToken}`);
+  assert.equal(await isAuthorizedInternalCapability(new Request("https://ngen.internal/events", {
+    method: "POST",
+    headers: { authorization: calls[1].authorization, "x-ngen-work-id": workId },
+  }), operatorToken, { audience: "work-journal", workId, scope: "journal:append" }), true);
   assert.equal(calls[1].workId, workId);
   assert.deepEqual(calls[1].body, body);
 
@@ -138,7 +140,7 @@ test("Journal gateway scopes the Work ID and injects only the journal Worker sec
   assert.equal(mismatch.status, 403);
 });
 
-test("Snapshot gateway binds reservations and blob operations to the Work and injects the R2 secret", async () => {
+test("Snapshot gateway binds reservations and mints a scoped R2 capability", async () => {
   let forwarded;
   const handler = async (inner, env) => {
     forwarded = {
@@ -153,7 +155,7 @@ test("Snapshot gateway binds reservations and blob operations to the Work and in
   };
   const gateway = new SnapshotGateway(ctx(), {
     NGEN_SNAPSHOTS: {},
-    NGEN_SNAPSHOT_INGEST_TOKEN: snapshotToken,
+    NGEN_OPERATOR_TOKEN: operatorToken,
   }, globalThis.fetch, handler);
   const reservation = {
     workId,
@@ -164,7 +166,14 @@ test("Snapshot gateway binds reservations and blob operations to the Work and in
   };
   const response = await gateway.fetch(request("http://snapshot.internal/internal/v1/snapshots", "POST", reservation));
   assert.equal(response.status, 200);
-  assert.equal(forwarded.authorization, `Bearer ${snapshotToken}`);
+  assert.equal(await isAuthorizedInternalCapability(new Request(forwarded.url, {
+    method: "POST",
+    headers: {
+      authorization: forwarded.authorization,
+      "x-ngen-work-id": forwarded.workId,
+      "x-ngen-attempt-id": forwarded.attemptId,
+    },
+  }), operatorToken, { audience: "snapshot-store", workId, attemptId, scope: "snapshot:reserve" }), true);
   assert.equal(forwarded.workId, workId);
   assert.equal(forwarded.attemptId, attemptId);
   assert.equal(forwarded.body.workId, workId);
@@ -176,11 +185,11 @@ test("Snapshot gateway binds reservations and blob operations to the Work and in
   assert.equal(mismatch.status, 403);
 });
 
-test("Execution and verification gateways route only their role and replace bridge credentials", async () => {
+test("Execution and verification gateways route only their role with audience-bound capabilities", async () => {
   const executionCalls = [];
   const verificationCalls = [];
   const env = {
-    NGEN_SNAPSHOT_INGEST_TOKEN: snapshotToken,
+    NGEN_OPERATOR_TOKEN: operatorToken,
     NGEN_EXECUTION: makeBinding(executionCalls),
     NGEN_VERIFICATION: makeBinding(verificationCalls),
   };
@@ -191,7 +200,9 @@ test("Execution and verification gateways route only their role and replace brid
   assert.equal(runtimeResponse.status, 200);
   assert.equal(executionCalls[0].name, "ngen-runtime-metadata");
   assert.equal(executionCalls[1].path, "/runtime");
-  assert.equal(executionCalls[1].authorization, `Bearer ${snapshotToken}`);
+  assert.equal(await isAuthorizedInternalCapability(new Request("https://ngen.internal/runtime", {
+    headers: { authorization: executionCalls[1].authorization, "x-ngen-work-id": "ngen-runtime-metadata" },
+  }), operatorToken, { audience: "execution-provider", workId: "ngen-runtime-metadata", scope: "provider:runtime" }), true);
 
   const payload = {
     protocolVersion: "ngen.execution.request.v1",
@@ -205,12 +216,22 @@ test("Execution and verification gateways route only their role and replace brid
   assert.equal(runResponse.status, 200);
   assert.equal(executionCalls[2].name, `${workId}:${attemptId}`);
   assert.equal(executionCalls[3].path, "/run");
-  assert.equal(executionCalls[3].authorization, `Bearer ${snapshotToken}`);
+  assert.equal(await isAuthorizedInternalCapability(new Request("https://ngen.internal/run", {
+    method: "POST",
+    headers: {
+      authorization: executionCalls[3].authorization,
+      "x-ngen-work-id": workId,
+      "x-ngen-attempt-id": attemptId,
+    },
+  }), operatorToken, { audience: "execution-provider", workId, attemptId, scope: "provider:run" }), true);
 
   const verifyRuntime = await verification.fetch(request("http://verification.internal/internal/v1/verifications/runtime"));
   assert.equal(verifyRuntime.status, 200);
   assert.equal(verificationCalls[0].name, "ngen-verifier-runtime-metadata");
   assert.equal(verificationCalls[1].path, "/runtime");
+  assert.equal(await isAuthorizedInternalCapability(new Request("https://ngen.internal/runtime", {
+    headers: { authorization: verificationCalls[1].authorization, "x-ngen-work-id": "ngen-verifier-runtime-metadata" },
+  }), operatorToken, { audience: "verification-provider", workId: "ngen-verifier-runtime-metadata", scope: "provider:runtime" }), true);
 
   const wrongRole = await execution.fetch(request("http://execution.internal/internal/v1/verifications/runtime"));
   assert.equal(wrongRole.status, 404);
