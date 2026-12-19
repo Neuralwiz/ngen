@@ -294,6 +294,19 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(plan.scope.dependencyInstallAllowed, false);
   assert.equal(plan.scope.packageManagerCommandsAllowed, false);
   assert.equal(plan.scope.verificationProviderDistinct, true);
+  const duplicatePlanResponse = await h.runtime.fetch(apiRequest("/prepare-execution", "POST", {
+    allowedPaths: ["src"],
+    readOnlyPaths: ["docs", "package.json", "test"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+    executionCommandIds: ["ngen.github.node-tests"],
+    verificationCommandIds: ["ngen.github.node-tests"],
+  }));
+  assert.equal(duplicatePlanResponse.status, 200);
+  const duplicatePlan = await duplicatePlanResponse.json();
+  assert.equal(duplicatePlan.duplicate, true);
+  assert.equal(duplicatePlan.approvalId, plan.approvalId);
+  assert.equal(duplicatePlan.specHash, plan.specHash);
 
   const wrongExecutionApproval = await h.runtime.fetch(apiRequest("/approve-execution", "POST", {
     workId, approvalId: plan.approvalId, specHash: "0".repeat(64),
