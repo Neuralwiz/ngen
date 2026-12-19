@@ -173,10 +173,6 @@ async function checkStatus() {
       : status.runtime?.executionProviderConfigured
         ? 'Provider configured · Work gateway incomplete'
         : 'Not configured';
-    if (!status.operatorConfigured) {
-      $('connection-label').textContent='Operator auth missing';
-      $('runtime-label').textContent='Setup required';
-    }
   } catch {
     $('connection-label').textContent='Status unavailable';
     $('runtime-label').textContent='Offline?';
@@ -200,7 +196,7 @@ async function sendMessage(value) {
     if (response.status===401 || response.status===403) throw new Error('Cloudflare Access session expired. Sign in again and retry.');
     if (!response.ok) {
       const problem=await response.json().catch(()=>({}));
-      throw new Error(problem.error==='model_not_configured'?'The NGEN Worker needs the XAI_API_KEY secret.':problem.error==='operator_auth_not_configured'?'The NGEN Worker needs the NGEN_OPERATOR_TOKEN secret.':problem.error||'The model request failed ('+response.status+').');
+      throw new Error(problem.error==='model_not_configured'?'The NGEN Worker model is not configured yet.':problem.error||'The model request failed ('+response.status+').');
     }
     setActiveEvent(upstream,'done','xAI stream connected. Receiving response chunks.');
     const streamEvent=addEvent('Receiving model output','Tokens are arriving and being rendered in this conversation.','active');
