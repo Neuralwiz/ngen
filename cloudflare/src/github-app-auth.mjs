@@ -1,3 +1,5 @@
+import { createTrustedGitHubApiBase } from "../../kernel/github-api-url.mjs";
+
 const API_VERSION = "2026-03-10";
 const MAX_RESPONSE_BYTES = 64 * 1024;
 
@@ -86,10 +88,7 @@ export function createGitHubAppTokenBroker({
   if (typeof fetchImpl !== "function" || typeof now !== "function") {
     throw new TypeError("GitHub App broker requires fetch and clock functions");
   }
-  const apiBase = new URL(apiBaseUrl);
-  if (apiBase.protocol !== "https:" || apiBase.username || apiBase.password || apiBase.search || apiBase.hash) {
-    throw new TypeError("GitHub API base URL must be a clean HTTPS URL");
-  }
+  const apiBase = createTrustedGitHubApiBase(apiBaseUrl);
 
   async function signedAppJwt() {
     const currentSeconds = Math.floor(now() / 1000);
