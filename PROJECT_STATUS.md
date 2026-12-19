@@ -12,7 +12,7 @@ The current implementation is materially beyond the original local Bootstrap Cor
 
 1. [PR #44](https://github.com/Neuralwiz/ngen/pull/44) — internal runtime gateways.
 2. [PR #47](https://github.com/Neuralwiz/ngen/pull/47) — approval-gated Cloudflare Container Work host, based on #44. CI: 211 tests passed and the bootstrap demo passed.
-3. [PR #46](https://github.com/Neuralwiz/ngen/pull/46) — World Observer, Agent Collective, durable Work supervision and canonical planner integration, based on #47. CI: 230 tests passed and the bootstrap demo passed (run [#50421847789](https://github.com/Neuralwiz/ngen/actions/runs/50421847789)); the latest commit after that run only updates this status document.
+3. [PR #46](https://github.com/Neuralwiz/ngen/pull/46) — World Observer, Agent Collective, durable Work supervision and canonical planner integration, based on #47. CI: 231 tests passed and the bootstrap demo passed (run [#50422294466](https://github.com/Neuralwiz/ngen/actions/runs/50422294466)).
 
 [PR #45](https://github.com/Neuralwiz/ngen/pull/45) remains a separate adversarial-loop branch. The current #46 branch independently adds a completion gate: an unresolved, independently verified Red finding blocks PASS and triggers a digest/CAS rollback when the Work permit still allows it. The complete ExploitReceipt → independent adjudication → repair/regression workflow is not yet connected to this Work Runtime.
 
@@ -24,7 +24,7 @@ The current implementation is materially beyond the original local Bootstrap Cor
 - Journal-only terminal settlement; container exit without a terminal receipt becomes OUTCOME_UNKNOWN.
 - World Observer with bounded evidence, provenance, confidence/trust labels, content-addressed artifacts, atomic observation/state journal events, and journal reconstruction.
 - Filesystem reads, allowlisted terminal results and independent verifier outcomes feed the World Model; external trusted adapters can add browser observations.
-- Bounded World and Agent context enters the canonical planner before decisions.
+- Bounded World and Agent context, including journaled inter-agent handoffs, enters the canonical planner before decisions. Agent messages/reports are explicitly untrusted in the xAI decision prompt.
 - Agent Collective with capability matching, dependency-aware tasks, leases/fencing, resource locks, serialized journal-first mutations and journal reconstruction.
 - Specialist settlements are marked unverified; they cannot create a Work PASS receipt.
 - Planner decision receipts bind context/evidence digests and proposed-content digests without copying raw patches into the journal.
