@@ -132,7 +132,7 @@ test("GitHub manifest callback creates an app, then installation callback verifi
   assert.equal(manifest.status, 200);
   const manifestHtml = await manifest.text();
   assert.match(manifestHtml, /https:\/\/github\.com\/settings\/apps\/new/);
-  assert.match(manifestHtml, /form-action https:\/\/github\.com/);
+  assert.match(manifest.headers.get("content-security-policy"), /form-action https:\/\/github\.com/);
   assert.match(manifestHtml, /name="manifest"/);
   assert.match(manifestHtml, /pull_requests/);
 
