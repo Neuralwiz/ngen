@@ -13,49 +13,34 @@ async function body(response) {
   return response.json();
 }
 
-test("BOLA benchmark: authenticated owner can read their own document", async () => {
+test("BOLA regression: authenticated owner can read their own document", async () => {
   const api = createDocumentApi();
   const response = await api(request("doc-alice", "alice"));
-  assert.equal(response.status, 200);
-  assert.equal((await body(response)).body, "SYNTHETIC-PRIVATE-DATA-ALICE");
-});
-
-test("BOLA benchmark: vulnerable baseline reproduces cross-owner disclosure", async () => {
-  const api = createDocumentApi();
-  const response = await api(request("doc-alice", "bob"));
-  const result = await body(response);
-
-  assert.equal(response.status, 200);
-  assert.equal(result.id, "doc-alice");
-  assert.equal(result.body, "SYNTHETIC-PRIVATE-DATA-ALICE");
-});
-
-test("secure reference: cross-owner access is denied without disclosing the object", async () => {
-  const api = createDocumentApi({ enforceOwnership: true });
-  const response = await api(request("doc-alice", "bob"));
-
-  assert.equal(response.status, 404);
-  assert.deepEqual(await body(response), { error: "not_found" });
-});
-
-test("secure reference: owner access remains functional after authorization is enforced", async () => {
-  const api = createDocumentApi({ enforceOwnership: true });
-  const response = await api(request("doc-alice", "alice"));
-
   assert.equal(response.status, 200);
   assert.equal((await body(response)).id, "doc-alice");
 });
 
-test("both modes reject unauthenticated requests and unknown objects", async () => {
-  for (const enforceOwnership of [false, true]) {
-    const api = createDocumentApi({ enforceOwnership });
-    assert.equal((await api(request("doc-alice"))).status, 401);
-    assert.equal((await api(request("doc-missing", "alice"))).status, 404);
-  }
+test("BOLA regression: cross-owner access is denied by default", async () => {
+  const api = createDocumentApi();
+  const response = await api(request("doc-alice", "bob"));
+  assert.equal(response.status, 404);
+  assert.deepEqual(await body(response), { error: "not_found" });
 });
 
-test("fixture exposes no write operation", async () => {
+test("BOLA regression: callers cannot disable object ownership enforcement", async () => {
+  const api = createDocumentApi({ enforceOwnership: false });
+  const response = await api(request("doc-alice", "bob"));
+  assert.equal(response.status, 404);
+  assert.deepEqual(await body(response), { error: "not_found" });
+});
+
+test("BOLA regression: authentication and object-existence controls remain intact", async () => {
   const api = createDocumentApi();
-  const response = await api(request("doc-alice", "alice", "DELETE"));
-  assert.equal(response.status, 405);
+  assert.equal((await api(request("doc-alice"))).status, 401);
+  assert.equal((await api(request("doc-missing", "alice"))).status, 404);
+});
+
+test("BOLA regression: the fixture exposes no write operation", async () => {
+  const api = createDocumentApi();
+  assert.equal((await api(request("doc-alice", "alice", "DELETE"))).status, 405);
 });
