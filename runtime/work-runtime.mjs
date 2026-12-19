@@ -1,0 +1,275 @@
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { createExecutionGate } from "../kernel/gate.mjs";
+import { createBootstrapLoop } from "../kernel/loop.mjs";
+import { createXaiDecisionAdapter } from "../kernel/xai-decision-adapter.mjs";
+import { createEventArtifactStore } from "../kernel/store.mjs";
+import { createCloudflareExecutionProvider } from "../cloudflare/execution-provider-client.mjs";
+import { createR2ArtifactStore } from "../cloudflare/r2-artifact-store-client.mjs";
+import { createR2WorkspaceSnapshotStore } from "../cloudflare/snapshot-store-client.mjs";
+import { createCloudflareEventStore } from "../cloudflare/work-journal-client.mjs";
+
+const ID = /^[a-zA-Z0-9._:-]{1,128}$/;
+const INTERNAL_HOSTS = Object.freeze({
+  xai: "xai.internal",
+  execution: "execution.internal",
+  verification: "verification.internal",
+  snapshot: "snapshot.internal",
+  journal: "journal.internal",
+});
+
+function assertPositiveInteger(value, name, maximum) {
+  if (!Number.isSafeInteger(value) || value <= 0 || value > maximum) {
+    throw new TypeError(`${name} must be a positive safe integer no greater than ${maximum}`);
+  }
+  return value;
+}
+
+function normalizeScopePath(value) {
+  if (typeof value !== "string" || !value || path.posix.isAbsolute(value) || value.includes("\0")) {
+    throw new TypeError("Work paths must be non-empty relative paths");
+  }
+  const normalized = path.posix.normalize(value.replaceAll("\\", "/")).replace(/\/+$/, "");
+  if (normalized === "." || normalized === ".." || normalized.startsWith("../")) {
+    throw new TypeError("Work path escapes its granted workspace");
+  }
+  return normalized;
+}
+
+function withinGrantedScope(requested, granted) {
+  return granted.some((scope) => requested === scope || requested.startsWith(scope + "/"));
+}
+
+function normalizeWorkInput(input, config) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("A Work request object is required");
+  const allowedKeys = ["id", "goal", "allowedPaths", "observePaths", "budget"];
+  if (Object.keys(input).some((key) => !allowedKeys.includes(key))) throw new TypeError("Work request contains unsupported fields");
+  if (input.id !== undefined && input.id !== config.workId) throw new Error("Work ID does not match the runtime instance");
+  if (typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2_000) {
+    throw new TypeError("Work goal must be non-empty text no longer than 2,000 characters");
+  }
+  const allowedPaths = (input.allowedPaths ?? config.allowedPaths).map(normalizeScopePath);
+  if (!allowedPaths.length || allowedPaths.some((scope) => !withinGrantedScope(scope, config.allowedPaths))) {
+    throw new Error("Requested Work paths exceed the trusted runtime grant");
+  }
+  const observePaths = (input.observePaths ?? config.observePaths).map(normalizeScopePath);
+  if (!observePaths.length || observePaths.some((relativePath) => !withinGrantedScope(relativePath, allowedPaths))) {
+    throw new Error("Observed paths must remain inside the Work's allowed path scope");
+  }
+  const requestedBudget = input.budget ?? {};
+  if (!requestedBudget || typeof requestedBudget !== "object" || Array.isArray(requestedBudget) ||
+      Object.keys(requestedBudget).some((key) => !["maxOperations", "maxDurationMs"].includes(key))) {
+    throw new TypeError("Work budget contains unsupported fields");
+  }
+  const maxOperations = Math.min(
+    config.limits.maxOperations,
+    requestedBudget.maxOperations ?? config.limits.maxOperations,
+  );
+  const maxDurationMs = Math.min(
+    config.limits.maxDurationMs,
+    requestedBudget.maxDurationMs ?? config.limits.maxDurationMs,
+  );
+  assertPositiveInteger(maxOperations, "Work maxOperations", config.limits.maxOperations);
+  assertPositiveInteger(maxDurationMs, "Work maxDurationMs", config.limits.maxDurationMs);
+  return Object.freeze({
+    id: config.workId,
+    goal: input.goal.trim(),
+    allowedPaths,
+    observePaths,
+    executionCommandIds: [...config.executionCommandIds],
+    verificationCommandIds: [...config.verificationCommandIds],
+    budget: { maxOperations, maxDurationMs },
+    ...(config.sourceProvenance ? { sourceProvenance: config.sourceProvenance } : {}),
+  });
+}
+
+/**
+ * Map one known adapter to a Worker-intercepted internal hostname.
+ * The caller supplies only the host enum; arbitrary destinations are rejected.
+ */
+export function createInternalFetch(host, { fetchImpl = globalThis.fetch } = {}) {
+  const allowedHosts = Object.values(INTERNAL_HOSTS);
+  if (!allowedHosts.includes(host) || typeof fetchImpl !== "function") {
+    throw new TypeError("Internal fetch requires one of NGEN's fixed gateway hosts");
+  }
+  return async (input, init = {}) => {
+    const source = input instanceof Request ? new URL(input.url) : new URL(input);
+    if (!["http:", "https:"].includes(source.protocol)) throw new TypeError("Internal adapter URL protocol is invalid");
+    const target = new URL(`http://${host}${source.pathname}${source.search}`);
+    return fetchImpl(target, init);
+  };
+}
+
+export function createWorkRuntime({
+  endpoint,
+  bridgeToken,
+  workId,
+  workspaceRoot,
+  allowedPaths,
+  observePaths,
+  protectedPaths = [],
+  snapshotReadOnlyPaths = [],
+  commands,
+  executionCommandIds = [],
+  verificationCommandIds,
+  sourceProvenance = null,
+  limits = {},
+  snapshotLimits = {},
+  maxArtifactBytes = 1_048_576,
+  maxAttempts = 3,
+  maxDecisions = 6,
+  model,
+  fetchAdapters,
+  fencingAdapter = null,
+  requireFencing = false,
+  factories = {},
+} = {}) {
+  if (typeof workId !== "string" || !ID.test(workId)) throw new TypeError("A stable Work ID is required");
+  if (typeof workspaceRoot !== "string" || !workspaceRoot) throw new TypeError("A workspace root is required");
+  if (!Array.isArray(allowedPaths) || allowedPaths.length === 0 || !Array.isArray(observePaths) || observePaths.length === 0) {
+    throw new TypeError("Trusted allowedPaths and observePaths are required");
+  }
+  if (!commands || typeof commands !== "object" || Array.isArray(commands)) throw new TypeError("Trusted command definitions are required");
+  if (!Array.isArray(executionCommandIds) || !Array.isArray(verificationCommandIds) || verificationCommandIds.length === 0) {
+    throw new TypeError("A separate verification command allowlist is required");
+  }
+  if (!verificationCommandIds.every((id) => typeof id === "string" && Object.hasOwn(commands, id)) ||
+      !executionCommandIds.every((id) => typeof id === "string" && Object.hasOwn(commands, id))) {
+    throw new Error("Runtime command grants must reference trusted command definitions");
+  }
+  if (!fetchAdapters || Object.keys(INTERNAL_HOSTS).some((key) => typeof fetchAdapters[key] !== "function")) {
+    throw new TypeError("All five Worker-intercepted fetch adapters are required; direct egress is not supported");
+  }
+  const normalizedAllowedPaths = allowedPaths.map(normalizeScopePath);
+  const normalizedObservePaths = observePaths.map(normalizeScopePath);
+  if (normalizedObservePaths.some((item) => !withinGrantedScope(item, normalizedAllowedPaths))) {
+    throw new Error("Runtime observation paths exceed the trusted path grant");
+  }
+  const runtimeLimits = {
+    maxOperations: assertPositiveInteger(limits.maxOperations ?? 12, "maxOperations", 256),
+    maxDurationMs: assertPositiveInteger(limits.maxDurationMs ?? 120_000, "maxDurationMs", 600_000),
+  };
+  assertPositiveInteger(maxAttempts, "maxAttempts", 20);
+  assertPositiveInteger(maxDecisions, "maxDecisions", 40);
+  if (typeof bridgeToken !== "string" || bridgeToken.length < 32) {
+    throw new TypeError("A high-entropy per-runtime bridge token is required");
+  }
+  const safeEndpoint = new URL(endpoint);
+  if (safeEndpoint.protocol !== "https:" || safeEndpoint.pathname !== "/" || safeEndpoint.username ||
+      safeEndpoint.password || safeEndpoint.search || safeEndpoint.hash) {
+    throw new TypeError("Runtime endpoint must be an HTTPS origin");
+  }
+
+  const createProvider = factories.createCloudflareExecutionProvider ?? createCloudflareExecutionProvider;
+  const createSnapshotStore = factories.createR2WorkspaceSnapshotStore ?? createR2WorkspaceSnapshotStore;
+  const createEventStore = factories.createCloudflareEventStore ?? createCloudflareEventStore;
+  const createDecisionAdapter = factories.createXaiDecisionAdapter ?? createXaiDecisionAdapter;
+  const createGate = factories.createExecutionGate ?? createExecutionGate;
+  const createLoop = factories.createBootstrapLoop ?? createBootstrapLoop;
+  const createArtifactStore = factories.createR2ArtifactStore ?? createR2ArtifactStore;
+  const createCombinedStore = factories.createEventArtifactStore ?? createEventArtifactStore;
+  const makeUuid = factories.randomUUID ?? randomUUID;
+
+  const workspaceSnapshotStore = createSnapshotStore({
+    endpoint: safeEndpoint.origin,
+    token: bridgeToken,
+    fetchImpl: fetchAdapters.snapshot,
+    snapshotLimits,
+  });
+  const executionProviderPromise = createProvider({
+    endpoint: safeEndpoint.origin,
+    token: bridgeToken,
+    fetchImpl: fetchAdapters.execution,
+    role: "execution",
+  });
+  const verificationProviderPromise = createProvider({
+    endpoint: safeEndpoint.origin,
+    token: bridgeToken,
+    fetchImpl: fetchAdapters.verification,
+    role: "verification",
+  });
+  const eventStore = createEventStore({
+    endpoint: safeEndpoint.origin,
+    token: bridgeToken,
+    workId,
+    fetchImpl: fetchAdapters.journal,
+  });
+  // The bridge token is an internal gateway credential, not an xAI key.
+  // The xAI WorkerEntrypoint validates it and injects the real Worker secret.
+  const decide = createDecisionAdapter({
+    apiKey: bridgeToken,
+    model,
+    fetchImpl: fetchAdapters.xai,
+  });
+
+  const providersPromise = Promise.all([executionProviderPromise, verificationProviderPromise]);
+  let gatePromise = null;
+  async function getGate() {
+    if (!gatePromise) {
+      gatePromise = providersPromise.then(([executionProvider, verificationProvider]) => createGate({
+        workspaceRoot,
+        allowedPaths: normalizedAllowedPaths,
+        protectedPaths,
+        commands,
+        limits: runtimeLimits,
+        fencingAdapter,
+        requireFencing,
+        executionProvider,
+        verificationProvider,
+        workspaceSnapshotStore,
+        snapshotLimits,
+        snapshotReadOnlyPaths,
+      }));
+    }
+    return gatePromise;
+  }
+
+  return Object.freeze({
+    async run(input) {
+      const work = normalizeWorkInput(input, {
+        workId,
+        allowedPaths: normalizedAllowedPaths,
+        observePaths: normalizedObservePaths,
+        executionCommandIds,
+        verificationCommandIds,
+        limits: runtimeLimits,
+        sourceProvenance,
+      });
+      const deadlineAt = Date.now() + work.budget.maxDurationMs;
+      const artifactStore = createArtifactStore({
+        workspaceSnapshotStore,
+        workId,
+        attemptId: makeUuid(),
+        deadlineAt,
+        maxArtifactBytes,
+        snapshotLimits,
+      });
+      const store = createCombinedStore({ eventStore, artifactStore });
+      const gate = await getGate();
+      const loop = createLoop({ store, gate, maxAttempts, maxDecisions });
+      const result = await loop.run(work, decide);
+      const events = await store.readEvents(workId);
+      return Object.freeze({
+        result,
+        events,
+        workId,
+        providerIdentities: {
+          execution: (await executionProviderPromise).identity,
+          verification: (await verificationProviderPromise).identity,
+        },
+      });
+    },
+    readEvents: () => eventStore.readEvents(workId),
+    async status() {
+      const [executionProvider, verificationProvider] = await providersPromise;
+      return {
+        workKernelConnected: true,
+        journal: "cloudflare-sqlite-do",
+        artifactStore: "r2-readback-verified",
+        executionProvider: executionProvider.identity,
+        verificationProvider: verificationProvider.identity,
+        model: model ?? "grok-4-1-fast-reasoning",
+      };
+    },
+  });
+}
