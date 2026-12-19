@@ -115,7 +115,7 @@ test("chat status reports configured container and R2 bindings without claiming 
       NGEN_EXECUTION: binding,
       NGEN_VERIFICATION: binding,
       NGEN_SNAPSHOTS: {},
-      NGEN_SNAPSHOT_INGEST_TOKEN: token,
+      NGEN_OPERATOR_TOKEN: token,
     },
   );
   const body = await response.json();
