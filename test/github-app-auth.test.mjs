@@ -76,7 +76,7 @@ test("GitHub App broker signs a short-lived JWT and requests a single-repository
   assert.equal(result.owner, "acme");
   assert.equal(result.repo, "demo");
   assert.equal(result.token, "ghs_repository_scoped_installation_token_123456789");
-  assert.deepEqual(result.permissions, { contents: "write", pull_requests: "write" });
+  assert.deepEqual(result.permissions, { contents: "read" });
   assert.equal(calls.length, 2);
 });
 
