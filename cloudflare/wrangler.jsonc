@@ -67,6 +67,10 @@
       {
         "name": "NGEN_VERIFICATION",
         "class_name": "NgenVerificationContainer"
+      },
+      {
+        "name": "NGEN_WORK_JOURNAL",
+        "class_name": "NgenWorkJournal"
       }
     ]
   },
@@ -76,6 +80,10 @@
       "storage": "sqlite"
     },
     "NgenVerificationContainer": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "NgenWorkJournal": {
       "type": "durable-object",
       "storage": "sqlite"
     }
