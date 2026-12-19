@@ -35,7 +35,11 @@ test("runtime composes the shared Work loop without exposing or requiring an xAI
     assert.equal(runtime.capabilities.typedTerminal, true);
     assert.equal(runtime.capabilities.realityMaps, true);
     assert.equal(typeof runtime.loop.run, "function");
-    await assert.rejects(() => runtime.loop.research({}, {}), /not configured/i);
+    await assert.rejects(() => runtime.loop.research({
+      id: "work-runtime", goal: "Use the configured research runtime",
+      allowedPaths: ["src"], observePaths: ["src/app.mjs"],
+      verificationCommandIds: ["ngen.verify.fixture"],
+    }, {}), /not configured/i);
   });
 });
 
