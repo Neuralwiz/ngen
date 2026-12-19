@@ -15,9 +15,6 @@
     "test:ci": "npm test && npm run test:security && npm run demo:bootstrap",
     "cloudflare:dev": "npx --yes wrangler@4.172.1 dev --config cloudflare/wrangler.jsonc",
     "cloudflare:dry-run": "npx --yes wrangler@4.172.1 deploy --dry-run --outdir .wrangler/deploy-dry-run --config cloudflare/wrangler.jsonc",
-    "cloudflare:deploy": "npx --yes wrangler@4.172.1 deploy --config cloudflare/wrangler.jsonc",
-    "cloudflare:preview-dry-run": "npx --yes wrangler@4.172.1 deploy --dry-run --outdir .wrangler/preview-dry-run --config cloudflare/wrangler.preview.jsonc",
-    "cloudflare:deploy-preview": "npx --yes wrangler@4.172.1 deploy --config cloudflare/wrangler.preview.jsonc",
-    "cloudflare:smoke-preview": "node scripts/smoke-preview.mjs"
+    "cloudflare:deploy": "npx --yes wrangler@4.172.1 deploy --config cloudflare/wrangler.jsonc"
   }
 }

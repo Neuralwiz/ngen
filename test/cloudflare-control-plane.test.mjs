@@ -89,7 +89,7 @@ test("edge gateway forwards execution and verification cancellation to the exact
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(payload),
-    }), routedEnv);
+    }), routedEnv, { accessAuth: async () => true });
     assert.equal(response.status, 200);
     assert.equal((await response.json()).status, "cancelled");
     assert.equal(forwarded.at(-1).role, role);
@@ -140,7 +140,7 @@ test("edge gateway scopes authenticated journal requests to one Work Durable Obj
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ workId: "work-edge-1", type: "work.accepted", payload: { goal: "test" } }),
-  }), routedEnv);
+  }), routedEnv, { accessAuth: async () => true });
   assert.equal(response.status, 200);
   assert.equal(forwarded[0].id, "work-edge-1");
   assert.equal(forwarded[0].path, "/events");
@@ -207,7 +207,7 @@ test("operator Work API forwards world observations and agent coordination to th
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(observation),
-  }), routedEnv);
+  }), routedEnv, { accessAuth: async () => true });
   assert.equal(observed.status, 200);
   assert.equal(forwarded[0].id, "work-1");
   assert.equal(forwarded[0].path, "/observe");
@@ -216,7 +216,7 @@ test("operator Work API forwards world observations and agent coordination to th
 
   const agents = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/agents", {
     headers: { authorization: `Bearer ${token}` },
-  }), routedEnv);
+  }), routedEnv, { accessAuth: async () => true });
   assert.equal(agents.status, 200);
   assert.equal(forwarded[1].path, "/agents");
   assert.equal(forwarded[1].method, "GET");
@@ -224,7 +224,7 @@ test("operator Work API forwards world observations and agent coordination to th
 
   const world = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/world", {
     headers: { authorization: `Bearer ${token}` },
-  }), routedEnv);
+  }), routedEnv, { accessAuth: async () => true });
   assert.equal(world.status, 200);
   assert.equal(forwarded[2].path, "/world");
   assert.equal(forwarded[2].method, "GET");

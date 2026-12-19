@@ -11,6 +11,11 @@
       "custom_domain": true
     }
   ],
+  "vars": {
+    "NGEN_ACCESS_ISSUER": "https://blue-paper-daba.cloudflareaccess.com",
+    "NGEN_ACCESS_AUD": "12439bbd95c7c44f3d21c0a3889671fb11158108142f1a16b8a88fcde97b1e1b",
+    "NGEN_ACCESS_EMAIL": "Neuralviz@outlook.com"
+  },
   "limits": {
     "cpu_ms": 30000
   },
