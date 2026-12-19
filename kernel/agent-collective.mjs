@@ -168,6 +168,16 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     return this;
   }
 
+  function contextSnapshot() {
+    return Object.freeze({
+      agents: [...agents.values()].map(({ agentId, role, capabilities, trustDomain }) => ({ agentId, role, capabilities: [...capabilities], trustDomain })),
+      tasks: [...tasks.values()].map(({ taskId, title, requiredCapabilities, dependencies, state, lease }) => ({
+        taskId, title, requiredCapabilities: [...requiredCapabilities], dependencies: [...dependencies],
+        state, leasedTo: lease?.agentId ?? null, leaseExpiresAt: lease?.expiresAt ?? null,
+      })),
+    });
+  }
+
   function snapshot() {
     return Object.freeze({
       agents: [...agents.values()].map((a) => ({ ...a })),
@@ -182,6 +192,7 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     settleTask: (input) => serializeMutation(() => settleTask(input)),
     sendMessage: (input) => serializeMutation(() => sendMessage(input)),
     snapshot,
+    contextSnapshot,
     restore,
   });
 }
