@@ -40,6 +40,7 @@ function responseFor(task) {
     }],
     claims: [{
       claimId, text: `Evidence claim from ${task.taskId}`, status: "supported",
+      verificationStatus: "unverified",
       supportingSourceIds: [sourceId], contradictingSourceIds: [],
     }],
     proposedExperiments: [{
