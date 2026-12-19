@@ -15,6 +15,7 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
   const background = [];
   const intercepts = [];
   const exportProps = [];
+  const proxiedPaths = [];
   let startOptions;
   let inactivityTimeout;
   let runtimeState = "READY";
@@ -30,6 +31,7 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
       return {
         async fetch(url, init = {}) {
           const pathname = new URL(url).pathname;
+          proxiedPaths.push(pathname);
           if (pathname === "/health") return Response.json({ ready: true, workId });
           if (pathname === "/status") return Response.json({ workId, runState: runtimeState });
           if (pathname === "/run") return new Response(JSON.stringify({ accepted: true }), { status: 202 });
@@ -80,7 +82,7 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
   };
   return {
     runtime: new NgenWorkRuntime(ctx, env),
-    ctx, env, values, background, intercepts, exportProps,
+    ctx, env, values, background, intercepts, exportProps, proxiedPaths,
     get startOptions() { return startOptions; },
     get inactivityTimeout() { return inactivityTimeout; },
     get alarms() { return alarms; },
@@ -248,4 +250,20 @@ test("Work alarm reports INCONCLUSIVE when container exits without a terminal jo
   assert.equal(h.values.get("work-state").status, "OUTCOME_UNKNOWN");
   assert.equal(h.values.get("work-state").verdict, "INCONCLUSIVE");
   assert.equal(h.values.get("work-state").errorCode, "container_stopped_without_terminal_receipt");
+});
+
+
+test("Work Durable Object proxies read-only World snapshots only while the approved runtime is active", async () => {
+  const h = makeHarness();
+  h.values.set("work-state", { workId, status: "RUNNING", bridgeToken: "a".repeat(64), workSpec: { goal: "test" } });
+  h.ctx.container.running = true;
+  const response = await h.runtime.fetch(apiRequest("/world", "GET"));
+  assert.equal(response.status, 404); // Internal container stub returns not_found after proving the route was proxied.
+  assert.ok(h.proxiedPaths.includes("/world"));
+  const stopped = makeHarness();
+  stopped.values.set("work-state", { workId, status: "COMPLETED", bridgeToken: "a".repeat(64) });
+  stopped.ctx.container.running = true;
+  const denied = await stopped.runtime.fetch(apiRequest("/world", "GET"));
+  assert.equal(denied.status, 409);
+  assert.equal((await denied.json()).error, "work_runtime_not_running");
 });
