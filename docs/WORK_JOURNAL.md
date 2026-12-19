@@ -33,7 +33,7 @@ The token is not stored in Wrangler vars or source. The Node runtime will receiv
 
 ## Current integration boundary
 
-The DO binding, authenticated Worker route, Node client and contract tests are implemented in this branch. They are **not deployed** and no secret has been created. The Node Work host does not yet instantiate this adapter; the next runtime milestone must connect this store to `createBootstrapLoop`, the existing R2 Artifact Store, the Cloudflare execution/verification provider clients and the xAI decision adapter. Until that host exists, chat responses remain chat-only and do not create Work records.
+The DO binding, authenticated Worker route, Node client and contract tests are implemented in this branch. They are **not deployed** and no secret has been created. The bounded xAI decision adapter is implemented in `kernel/xai-decision-adapter.mjs`. The Node Work host does not yet instantiate the full stack; the dependent runtime-composition milestone connects this store, the xAI adapter, the existing R2 Artifact Store and the Cloudflare execution/verification provider clients to `createBootstrapLoop`. Until that host exists, chat responses remain chat-only and do not create Work records.
 
 ## Integrity and recovery
 
