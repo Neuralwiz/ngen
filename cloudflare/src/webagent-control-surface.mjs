@@ -21,6 +21,11 @@ export function createOperatorHandoffPacket({ workId, task, report = "", created
 export function projectWorkStatus(snapshot) {
   if (!snapshot || typeof snapshot !== "object" || typeof snapshot.status !== "string") return { state: "unknown", label: "Status unknown" };
   const status=snapshot.status;
+  if(snapshot.source?.kind==="connection"&&snapshot.source?.provider==="github"){
+    if(status==="COMPLETED"&&snapshot.connection?.provider==="github")return {state:"verified",label:"GitHub connected"};
+    if(status==="AWAITING_CONNECTION")return {state:"waiting",label:"Waiting for GitHub approval"};
+    return {state:"unknown",label:"GitHub connection needs review"};
+  }
   if(status==="SOURCE_INSPECTED"){
     const verified=snapshot.integrity?.valid===true&&snapshot.source?.inspection?.verificationStatus==="PASS"&&snapshot.source?.inspection?.evidenceReadBackVerified===true;
     return verified?{state:"verified",label:"Inspection verified"}:{state:"unknown",label:"Inspection reported · proof incomplete"};
