@@ -1155,3 +1155,27 @@ test("filesystem reads and allowlisted terminal results become World Observation
   assert.ok(observations.some((item) => item.kind === "filesystem.file" && item.trust === "untrusted"));
   assert.ok(observations.some((item) => item.kind === "terminal.command" && item.trust === "untrusted"));
 });
+
+test("WebAgent can adaptively list a granted directory and read a discovered file", async (t) => {
+  const env = await fixture(t, { maxAttempts: 3, readOnlyPaths: ["docs"] });
+  await mkdir(path.join(env.workspace, "docs"), { recursive: true });
+  await writeFile(path.join(env.workspace, "docs", "guide.md"), "# Runtime guide\\nThe workspace is read-only.");
+  const contexts = [];
+  const result = await env.loop.run({ ...work("adaptive-discovery-1"), readOnlyPaths: ["docs"] }, async (context) => {
+    contexts.push(context);
+    if (contexts.length === 1) return { type: "PROPOSE_OP", operation: { capability: "fs.list", path: "docs", maxEntries: 20 } };
+    if (contexts.length === 2) {
+      assert.match(context.stateSummary.lastExecutionResult.preview, /guide\\.md/);
+      return { type: "PROPOSE_OP", operation: { capability: "fs.read", path: "docs/guide.md" } };
+    }
+    assert.match(context.stateSummary.lastExecutionResult.preview, /workspace is read-only/);
+    return { type: "ASK_OWNER", reason: "Discovery completed; awaiting the next objective." };
+  });
+  assert.equal(result.status, "WAITING_OWNER");
+  assert.equal(contexts.length, 3);
+  const events = await env.store.readEvents("adaptive-discovery-1");
+  const observations = events.filter((event) => event.type === "operation.settled" && event.payload.outcome === "observed");
+  assert.equal(observations.length, 2);
+  assert.ok(observations.every((event) => event.payload.evidenceRef));
+  assert.ok(observations.every((event) => /^[a-f0-9]{64}$/.test(event.payload.evidenceDigest)));
+});
