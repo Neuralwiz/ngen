@@ -115,3 +115,20 @@ The responsive/accessibility layer and truthful activity semantics have also bee
 - adds focused tests and updates the existing control-plane copy assertions.
 
 The current PR #32 branch head has not yet received a completed CI run after these latest commits. The previous completed run remains evidence only for its exact earlier SHA. The console-to-Work event-stream connection is still incomplete: the chat stream remains model transport, while Work prepare/approval/status/events/stream routes exist separately. Do not mark the UI/runtime integration complete until the browser uses those canonical Work routes and renders journal-backed lifecycle receipts.
+
+
+### Canonical Work console bridge progress (2026-12-19)
+
+On `integration/adversarial-proof-runtime-2026-12-19`, the chat-first console now has an explicit, bounded operator flow for the existing synthetic BOLA/IDOR benchmark:
+
+- The operator can request preparation of the fixed in-memory fixture through authenticated `POST /api/work/prepare`.
+- The browser renders the returned fixture scope and limits and requires a separate explicit approval click before calling `POST /api/work/:id/approve`.
+- After approval, the browser consumes `GET /api/work/:id/stream` and displays only journal events received from the canonical Work runtime.
+- The final UI reports PASS only when the status endpoint returns `COMPLETED`, verdict `PASS`, and `integrity.valid === true`. An interrupted stream is not misreported as an approval failure or successful execution.
+- The chat status endpoint now distinguishes `workGatewayConfigured` from `executionToolsConnected`; configuration is not presented as an integrated autonomous agent.
+
+This is deliberately limited to the named synthetic fixture. It does not expose arbitrary repository execution, GitHub cloning, external targets or free-form tool invocation. General-purpose Work planning and repository repair still require the next runtime capability layer and its own scoped approvals.
+
+A browser-script compilation regression test was added because the console embeds JavaScript in a template literal; newline escapes must survive template rendering before the browser can parse the served script.
+
+All of these changes remain on the development integration branch. No completed CI run has yet been observed for its latest head, and no deployment has been made.
