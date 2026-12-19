@@ -36,6 +36,108 @@ export async function isAuthorizedGatewayRequest(request, expectedToken) {
 
 export const isAuthorizedJournalRequest = isAuthorizedGatewayRequest;
 
+const INTERNAL_CAPABILITY_PREFIX = "ngen-cap-v1";
+const WORK_ID_PATTERN = /^[a-zA-Z0-9._:-]{1,128}$/;
+const ATTEMPT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function base64UrlDecode(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value) || value.length > 4_096) {
+    throw new TypeError("invalid_capability_encoding");
+  }
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
+  const binary = atob(base64);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function validCapabilityOptions(value) {
+  return value && typeof value === "object" &&
+    typeof value.audience === "string" && /^[a-z][a-z0-9.-]{0,63}$/.test(value.audience) &&
+    typeof value.workId === "string" && WORK_ID_PATTERN.test(value.workId) &&
+    typeof value.scope === "string" && /^[a-z][a-z0-9:._-]{0,127}$/.test(value.scope) &&
+    (value.attemptId === undefined || (typeof value.attemptId === "string" && ATTEMPT_ID_PATTERN.test(value.attemptId)));
+}
+
+export async function createInternalCapability(secret, options) {
+  if (typeof secret !== "string" || secret.length < 32 || !validCapabilityOptions(options)) {
+    throw new TypeError("invalid_internal_capability_configuration");
+  }
+  const now = Number.isSafeInteger(options.now) ? options.now : Date.now();
+  const ttlMs = Number.isSafeInteger(options.ttlMs) ? options.ttlMs : 30_000;
+  if (ttlMs < 1_000 || ttlMs > 60_000 || !Number.isSafeInteger(now) || now < 0) {
+    throw new TypeError("invalid_internal_capability_lifetime");
+  }
+  const payload = {
+    v: 1,
+    aud: options.audience,
+    workId: options.workId,
+    scope: options.scope,
+    iat: now,
+    exp: now + ttlMs,
+    nonce: crypto.randomUUID(),
+    ...(options.attemptId ? { attemptId: options.attemptId } : {}),
+  };
+  const encoded = base64UrlEncode(encoder.encode(canonicalJson(payload)));
+  const signingInput = INTERNAL_CAPABILITY_PREFIX + "." + encoded;
+  const key = await crypto.subtle.importKey(
+    "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(signingInput)));
+  return signingInput + "." + base64UrlEncode(signature);
+}
+
+export async function isAuthorizedInternalCapability(request, secret, expected = {}) {
+  if (typeof secret !== "string" || secret.length < 32 || !expected ||
+      typeof expected.audience !== "string" || typeof expected.scope !== "string") return false;
+  const supplied = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+  if (typeof supplied !== "string" || supplied.length > 8_192) return false;
+  const parts = supplied.split(".");
+  if (parts.length !== 3 || parts[0] !== INTERNAL_CAPABILITY_PREFIX) return false;
+  let payload;
+  let encodedJson;
+  let signature;
+  try {
+    const bytes = base64UrlDecode(parts[1]);
+    encodedJson = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    payload = JSON.parse(encodedJson);
+    signature = base64UrlDecode(parts[2]);
+  } catch { return false; }
+  const keys = payload && typeof payload === "object" && !Array.isArray(payload)
+    ? Object.keys(payload).sort().join(",")
+    : "";
+  const allowedKeys = ["aud","exp","iat","nonce","scope","v","workId"];
+  const allowedKeysWithAttempt = [...allowedKeys, "attemptId"].sort().join(",");
+  if ((keys !== allowedKeys.sort().join(",") && keys !== allowedKeysWithAttempt) ||
+      canonicalJson(payload) !== encodedJson || payload.v !== 1 ||
+      payload.aud !== expected.audience || payload.scope !== expected.scope ||
+      !WORK_ID_PATTERN.test(payload.workId ?? "") ||
+      request.headers.get("x-ngen-work-id") !== payload.workId ||
+      (expected.workId !== undefined && expected.workId !== payload.workId) ||
+      (payload.attemptId !== undefined && (!ATTEMPT_ID_PATTERN.test(payload.attemptId) ||
+        request.headers.get("x-ngen-attempt-id") !== payload.attemptId)) ||
+      (expected.attemptId !== undefined && payload.attemptId !== expected.attemptId) ||
+      typeof payload.nonce !== "string" || !ATTEMPT_ID_PATTERN.test(payload.nonce) ||
+      !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp)) return false;
+  const now = Number.isSafeInteger(expected.now) ? expected.now : Date.now();
+  if (payload.iat > now + 5_000 || payload.exp <= now ||
+      payload.exp - payload.iat < 1_000 || payload.exp - payload.iat > 60_000 ||
+      payload.exp > now + 65_000) return false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"],
+    );
+    return await crypto.subtle.verify(
+      "HMAC", key, signature, encoder.encode(INTERNAL_CAPABILITY_PREFIX + "." + parts[1]),
+    );
+  } catch { return false; }
+}
+
+
 export function normalizeJournalInput(input, expectedWorkId) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("Journal event must be an object");
   const allowed = ["eventId", "workId", "type", "at", "payload"];
