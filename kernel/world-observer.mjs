@@ -44,21 +44,19 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
     const artifactRef = await putArtifact(bytes, { mediaType: "application/vnd.ngen.world-observation+json" });
     if (artifactRef?.algorithm !== "sha256" || artifactRef.digest !== sha256(bytes)) throw new Error("Observation artifact store returned an invalid digest");
     const previous = subjects.get(subject);
+    const stateDigest = digest({ kind, subject, payload });
+    const stateChanged = previous?.stateDigest !== stateDigest;
+    // One canonical journal append carries both the observation and its state
+    // transition. This avoids a half-committed observation/state-diff pair.
     const event = await appendEvent({ workId, type: "world.observation.recorded", at: observedAt, payload: {
       schemaVersion: normalized.schemaVersion, observationId: normalized.observationId, kind, source, subject,
       confidence, trust, observedAt, evidenceRef: artifactRef, evidenceDigest: fingerprint,
+      previousStateDigest: previous?.stateDigest ?? null, stateDigest, stateChanged,
     } });
-    const result = Object.freeze({ ...normalized, evidenceRef: artifactRef, eventSequence: event.sequence, eventHash: event.hash });
+    const result = Object.freeze({ ...normalized, evidenceRef: artifactRef, evidenceDigest: fingerprint, eventSequence: event.sequence, eventHash: event.hash });
     observations.set(fingerprint, result);
     seen.add(fingerprint);
-    const stateDigest = digest({ kind, subject, payload });
-    if (previous?.stateDigest !== stateDigest) {
-      await appendEvent({ workId, type: "world.state.changed", at: observedAt, payload: {
-        subject, kind, previousStateDigest: previous?.stateDigest ?? null, stateDigest,
-        observationId: normalized.observationId, evidenceDigest: fingerprint,
-      } });
-      subjects.set(subject, { kind, stateDigest, observationId: normalized.observationId, observedAt });
-    }
+    if (stateChanged) subjects.set(subject, { kind, stateDigest, observationId: normalized.observationId, observedAt });
     return result;
   }
 
@@ -87,6 +85,9 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
           trust: p.trust, evidenceRef: p.evidenceRef, evidenceDigest: p.evidenceDigest,
           eventSequence: event.sequence, eventHash: event.hash, restored: true,
         }));
+        if (typeof p.stateDigest === "string" && /^[a-f0-9]{64}$/.test(p.stateDigest)) {
+          subjects.set(p.subject, { kind: p.kind, stateDigest: p.stateDigest, observationId: p.observationId, observedAt: p.observedAt });
+        }
         continue;
       }
       if (event.type !== "world.state.changed") continue;
