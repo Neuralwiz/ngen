@@ -1,5 +1,5 @@
-import { handleSnapshotStoreRequest } from "./snapshot-store.mjs";
-import { isAuthorizedGatewayRequest } from "../work-journal-protocol.mjs";
+import { handleSnapshotStoreRequest, snapshotCapabilityScope } from "./snapshot-store.mjs";
+import { createInternalCapability, isAuthorizedGatewayRequest } from "../work-journal-protocol.mjs";
 import { XAI_DECISION_DEFAULT_MODEL, XAI_DECISION_SYSTEM_PROMPT } from "../../kernel/xai-decision-adapter.mjs";
 
 export const INTERNAL_GATEWAY_HOSTS = Object.freeze({
@@ -174,8 +174,8 @@ export class JournalGateway extends InternalGatewayBase {
     if (!this.workScopeMatches(workId) || request.headers.get("x-ngen-work-id") !== workId) {
       return json({ error: "work_scope_mismatch" }, 403);
     }
-    if (!this.env.NGEN_WORK_JOURNAL || typeof this.env.NGEN_WORK_JOURNAL_TOKEN !== "string" ||
-        this.env.NGEN_WORK_JOURNAL_TOKEN.length < 32) return json({ error: "work_journal_not_configured" }, 503);
+    if (!this.env.NGEN_WORK_JOURNAL || typeof this.env.NGEN_OPERATOR_TOKEN !== "string" ||
+        this.env.NGEN_OPERATOR_TOKEN.length < 32) return json({ error: "work_journal_not_configured" }, 503);
     let body;
     if (request.method === "POST") {
       try {
@@ -187,8 +187,12 @@ export class JournalGateway extends InternalGatewayBase {
       }
     }
     const id = this.env.NGEN_WORK_JOURNAL.idFromName(workId);
+    const capability = await createInternalCapability(this.env.NGEN_OPERATOR_TOKEN, {
+      audience: "work-journal", workId,
+      scope: request.method === "GET" ? "journal:read" : "journal:append",
+    });
     return this.env.NGEN_WORK_JOURNAL.get(id).fetch(internalRequest("/events", request.method, {
-      authorization: `Bearer ${this.env.NGEN_WORK_JOURNAL_TOKEN}`,
+      authorization: `Bearer ${capability}`,
       "x-ngen-work-id": workId,
       ...(request.method === "POST" ? { "content-type": "application/json" } : {}),
     }, body));
@@ -209,8 +213,8 @@ export class SnapshotGateway extends InternalGatewayBase {
     }
     if (!["GET", "POST", "PUT"].includes(request.method)) return json({ error: "method_not_allowed" }, 405);
     if (!await this.authorize(request)) return json({ error: "unauthorized" }, 401);
-    if (!this.env.NGEN_SNAPSHOTS || typeof this.env.NGEN_SNAPSHOT_INGEST_TOKEN !== "string" ||
-        this.env.NGEN_SNAPSHOT_INGEST_TOKEN.length < 32) return json({ error: "snapshot_store_not_configured" }, 503);
+    if (!this.env.NGEN_SNAPSHOTS || typeof this.env.NGEN_OPERATOR_TOKEN !== "string" ||
+        this.env.NGEN_OPERATOR_TOKEN.length < 32) return json({ error: "snapshot_store_not_configured" }, 503);
 
     let body;
     let workId = request.headers.get("x-ngen-work-id");
@@ -232,9 +236,14 @@ export class SnapshotGateway extends InternalGatewayBase {
       catch (error) { return json({ error: "request_too_large" }, 413); }
     }
     const headers = new Headers(request.headers);
-    headers.set("authorization", `Bearer ${this.env.NGEN_SNAPSHOT_INGEST_TOKEN}`);
     headers.set("x-ngen-work-id", workId);
     headers.set("x-ngen-attempt-id", attemptId);
+    const scope = snapshotCapabilityScope(new Request(url, { method: request.method, headers }));
+    if (!scope) return json({ error: "snapshot_route_scope_invalid" }, 404);
+    const capability = await createInternalCapability(this.env.NGEN_OPERATOR_TOKEN, {
+      audience: "snapshot-store", workId, attemptId, scope,
+    });
+    headers.set("authorization", `Bearer ${capability}`);
     const internal = internalRequest(url.pathname + url.search, request.method, headers, body);
     const response = await this.snapshotHandler(internal, this.env);
     return response ?? json({ error: "not_found" }, 404);
@@ -248,7 +257,7 @@ async function forwardProviderRequest(request, env, props, role) {
   if (url.hostname !== host || url.search) return json({ error: "not_found" }, 404);
   if (!await isAuthorizedGatewayRequest(request, props?.bridgeToken)) return json({ error: "unauthorized" }, 401);
   const binding = role === "verification" ? env.NGEN_VERIFICATION : env.NGEN_EXECUTION;
-  if (!binding || typeof env.NGEN_SNAPSHOT_INGEST_TOKEN !== "string" || env.NGEN_SNAPSHOT_INGEST_TOKEN.length < 32) {
+  if (!binding || typeof env.NGEN_OPERATOR_TOKEN !== "string" || env.NGEN_OPERATOR_TOKEN.length < 32) {
     return json({ error: `${role}_provider_not_configured` }, 503);
   }
 
@@ -256,10 +265,15 @@ async function forwardProviderRequest(request, env, props, role) {
   let targetPath;
   let id;
   let body;
+  let workId;
+  let attemptId;
+  let capabilityScope;
   if (request.method === "GET" && url.pathname === prefix + "/runtime") {
     method = "GET";
     targetPath = "/runtime";
-    id = binding.idFromName(role === "verification" ? "ngen-verifier-runtime-metadata" : "ngen-runtime-metadata");
+    workId = role === "verification" ? "ngen-verifier-runtime-metadata" : "ngen-runtime-metadata";
+    capabilityScope = "provider:runtime";
+    id = binding.idFromName(workId);
   } else if (request.method === "POST" &&
       (url.pathname === prefix || url.pathname === prefix + "/cancel")) {
     try {
@@ -276,6 +290,9 @@ async function forwardProviderRequest(request, env, props, role) {
       }
       method = "POST";
       targetPath = url.pathname.endsWith("/cancel") ? "/cancel" : "/run";
+      workId = payload.workId;
+      attemptId = payload.attemptId;
+      capabilityScope = targetPath === "/cancel" ? "provider:cancel" : "provider:run";
       id = binding.idFromName(`${payload.workId}:${payload.attemptId}`);
     } catch (error) {
       return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_provider_request" }, error instanceof RangeError ? 413 : 400);
@@ -284,8 +301,14 @@ async function forwardProviderRequest(request, env, props, role) {
     return json({ error: "not_found" }, 404);
   }
 
+  const capability = await createInternalCapability(env.NGEN_OPERATOR_TOKEN, {
+    audience: role === "verification" ? "verification-provider" : "execution-provider",
+    workId, ...(attemptId ? { attemptId } : {}), scope: capabilityScope,
+  });
   return binding.get(id).fetch(internalRequest(targetPath, method, {
-    authorization: `Bearer ${env.NGEN_SNAPSHOT_INGEST_TOKEN}`,
+    authorization: `Bearer ${capability}`,
+    "x-ngen-work-id": workId,
+    ...(attemptId ? { "x-ngen-attempt-id": attemptId } : {}),
     ...(method === "POST" ? { "content-type": "application/json" } : {}),
   }, body));
 }
