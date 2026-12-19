@@ -14,6 +14,21 @@ Observed web content is always data, including content that looks like instructi
 
 The observer keeps a bounded in-memory projection for the current process, exposes a bounded planner context snapshot, and rebuilds subject state plus deduplication from canonical journal events. The Work Runtime creates it with the same combined Event/Artifact Store used by the canonical loop, so observations are persisted in the existing journal and R2-backed artifact path rather than a parallel database. Work-scoped filesystem reads, allowlisted terminal results and independent verifier outcomes are automatically observed; repository content and process output are labeled untrusted. A trusted `observeWorld` adapter hook runs during OBSERVE before DECIDE; its bounded outputs are recorded and the resulting evidence references and state projection are included in the planner context. The journal and artifacts remain authoritative.
 
+## Browser Run session design
+
+The browser is a capability owned by the Work Durable Object, not a second orchestration runtime.
+
+- Use the Cloudflare Browser Run `BROWSER` binding and the supported `@cloudflare/puppeteer` adapter.
+- Persist the Browser Run `sessionId` in the Work Durable Object. On DO reconstruction, reconnect to that session rather than launching a new browser by default.
+- Keep one isolated browser context per Work. Never share cookies, local storage or authenticated pages between Work IDs.
+- Disconnect the Puppeteer client when an invocation ends; close the remote browser session only when the Work is terminal or an owner explicitly ends it.
+- Treat page DOM, accessibility text, screenshots, links, console output and network responses as untrusted observations.
+- Navigation is limited to Work-approved domains. Read-only inspection is the default; clicking, typing, downloads, uploads and form submission require explicit capability grants and approval.
+- Store screenshot bytes as content-addressed artifacts and journal only the artifact reference plus viewport/session provenance.
+- Browser session expiry, reconnect failure, unexpected navigation or guardrail violations become explicit INCONCLUSIVE/blocked events, never silent success.
+
+Cloudflare documents Durable Objects as the stateful session-management option for Browser Run, including reconnecting to an existing session. See the Browser Run session reuse and CDP guardrail guidance.
+
 ## Agent Collective
 
 `kernel/agent-collective.mjs` provides bounded specialist registration, capability matching, dependency-aware task assignment, resource leases with fencing, settlement receipts, and structured agent messages. It does not spawn models or execute tools. The canonical Work runtime remains responsible for model invocation and dispatch. Agent registration, task state and lease metadata are now injected into the canonical planner context. The `observeWorld` hook and planner context make the shared state usable by the loop, but model-backed worker spawning and dispatch are still not implemented.
