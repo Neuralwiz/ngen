@@ -175,6 +175,56 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
+
+    if (url.pathname === "/api/work/prepare" && request.method === "POST") {
+      const authError = await authorizeOperator(request, env);
+      if (authError) return authError;
+      let input;
+      try { input = await readBoundedJson(request); }
+      catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+      if (!exactKeys(input, ["goal", "fixtureId"]) ||
+          typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2_000 ||
+          (input.fixtureId !== undefined && input.fixtureId !== "bola-api")) {
+        return json({ error: "invalid_work_request" }, 400);
+      }
+      const workId = crypto.randomUUID();
+      const stub = workRuntimeStub(env, workId);
+      if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
+      return forwardWorkRuntime(stub, "/prepare", "POST", workId, env.NGEN_OPERATOR_TOKEN, {
+        workId, goal: input.goal.trim(), fixtureId: "bola-api",
+      });
+    }
+
+    const approveMatch = /^\/api\/work\/([^/]+)\/approve$/.exec(url.pathname);
+    if (approveMatch && request.method === "POST") {
+      const authError = await authorizeOperator(request, env);
+      if (authError) return authError;
+      let workId;
+      try { workId = decodeURIComponent(approveMatch[1]); }
+      catch { return json({ error: "invalid_work_id" }, 400); }
+      if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+      let input;
+      try { input = await readBoundedJson(request); }
+      catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+      if (!exactKeys(input, ["approvalId", "specHash"])) return json({ error: "invalid_approval_request" }, 400);
+      const stub = workRuntimeStub(env, workId);
+      if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
+      return forwardWorkRuntime(stub, "/approve", "POST", workId, env.NGEN_OPERATOR_TOKEN, { ...input, workId });
+    }
+
+    const workReadMatch = /^\/api\/work\/([^/]+)\/(status|events|stream)$/.exec(url.pathname);
+    if (workReadMatch && request.method === "GET") {
+      const authError = await authorizeOperator(request, env);
+      if (authError) return authError;
+      let workId;
+      try { workId = decodeURIComponent(workReadMatch[1]); }
+      catch { return json({ error: "invalid_work_id" }, 400); }
+      if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+      const stub = workRuntimeStub(env, workId);
+      if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
+      return forwardWorkRuntime(stub, "/" + workReadMatch[2], "GET", workId, env.NGEN_OPERATOR_TOKEN);
+    }
+
     const journalMatch = /^\/internal\/v1\/work-journal\/([^/]+)\/events$/.exec(url.pathname);
     if (journalMatch) {
       let workId;
@@ -262,7 +312,8 @@ export default {
         service: "ngen",
         version,
         state: "edge-online",
-        executionEnabled: false,
+        executionEnabled: Boolean(env.NGEN_WORK_RUNTIME && env.NGEN_OPERATOR_TOKEN &&
+          env.XAI_API_KEY && env.NGEN_WORK_JOURNAL_TOKEN && env.NGEN_SNAPSHOT_INGEST_TOKEN),
       });
     }
 
@@ -275,13 +326,19 @@ export default {
           control: "edge-bootstrap-online",
           execution: env.NGEN_EXECUTION ? "container-provider-configured" : "not-configured",
           verification: env.NGEN_VERIFICATION ? "container-provider-configured" : "local-prototype",
-          workKernel: "not-connected",
+          workKernel: env.NGEN_WORK_RUNTIME
+            ? (env.NGEN_OPERATOR_TOKEN && env.XAI_API_KEY && env.NGEN_WORK_JOURNAL_TOKEN && env.NGEN_SNAPSHOT_INGEST_TOKEN
+              ? "approval-gated-container-runtime-configured"
+              : "container-runtime-awaiting-secrets")
+            : "not-configured",
           journal: env.NGEN_WORK_JOURNAL && env.NGEN_WORK_JOURNAL_TOKEN ? "durable-object-sqlite-configured" : "not-configured",
           evidence: env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
         },
         safety: {
           untrustedRepositoryExecution: "blocked",
-          remoteSandbox: env.NGEN_EXECUTION ? "container-provider-configured-work-runtime-not-connected" : "not-configured",
+          remoteSandbox: env.NGEN_EXECUTION && env.NGEN_VERIFICATION && env.NGEN_WORK_RUNTIME
+            ? "separate-execution-verification-plus-approval-gated-work-runtime"
+            : "not-configured",
           productionMutations: "not-enabled",
         },
       });
