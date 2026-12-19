@@ -39,6 +39,7 @@ The stacked implementation work is being consolidated in [PR #31](https://github
 - `verifyWork()` and PHANTOM bind every verifier command observation to its stored output artifact, accepted provider identity, immutable snapshot and attempt receipt; `work.completed` repeats the final verifier binding so PHANTOM can reject stale or mismatched completion claims.
 - `kernel/gate.mjs`: cancels the exact active provider attempt, blocks writes/Red execution during independent verification, and resumes Red only after a trusted callback reloads and authenticates the journaled verifier receipt.
 - `kernel/exploit-receipt.mjs`: content-bound ExploitReceipt claims, artifact read-back verification, persistence into the existing Work journal, trusted adjudication and regression-resolution records.
+- `kernel/research-bundle.mjs`, `kernel/research-mesh.mjs` and `kernel/xai-responses-research-provider.mjs`: bounded parallel research, source-linked immutable bundles and an xAI Responses API web-search adapter. The Work loop can consume a read-back-verified bundle only after trusted domain/concurrency authorization; live xAI credentials and deployed integration are not yet configured.
 
 The latest stacked CI run for PR #30 passed the Node test suite and bootstrap demo. PR #31 will run the full chain against `main`.
 
