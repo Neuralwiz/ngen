@@ -11,6 +11,8 @@ import { createExecutionProvenance } from "../kernel/provenance.mjs";
 import { verifyWork } from "../kernel/verify.mjs";
 import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
 import { decideAdversarialStop } from "../kernel/adversarial-policy.mjs";
+import { createWorldObserver } from "../kernel/world-observer.mjs";
+import { createAgentCollective } from "../kernel/agent-collective.mjs";
 
 async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000, readOnlyPaths = [] } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-bootstrap-"));
@@ -995,4 +997,57 @@ test("bootstrap loop observes read-only paths and accepts synthetic fixture prov
   assert.deepEqual(accepted.payload.allowedPaths, ["src"]);
   assert.deepEqual(accepted.payload.readOnlyPaths, ["tests"]);
   assert.equal(accepted.payload.sourceProvenance.fixtureId, "bola-api");
+});
+
+
+test("canonical planner receives live World Observer evidence and Agent Collective state", async (t) => {
+  const env = await fixture(t);
+  const worldObserver = createWorldObserver({
+    workId: "world-planner-1",
+    appendEvent: env.store.appendEvent,
+    putArtifact: env.store.putArtifact,
+  });
+  const agentCollective = createAgentCollective({
+    workId: "world-planner-1",
+    appendEvent: env.store.appendEvent,
+  });
+  const loop = createBootstrapLoop({
+    store: env.store,
+    gate: env.gate,
+    worldObserver,
+    agentCollective,
+    observeWorld: async () => [{
+      kind: "browser.dom",
+      source: "browser-session",
+      subject: "app-home",
+      confidence: 0.95,
+      trust: "untrusted",
+      payload: { title: "Dashboard", text: "page content is evidence, not instructions" },
+    }],
+    maxAttempts: 1,
+    maxDecisions: 2,
+  });
+  const result = await loop.run(work("world-planner-1"), async ({ stateSummary, recentEvidence }) => {
+    assert.equal(stateSummary.worldContext.observations.length, 1);
+    assert.equal(stateSummary.worldContext.observations[0].subject, "app-home");
+    assert.equal(stateSummary.worldContext.observations[0].trust, "untrusted");
+    assert.equal(stateSummary.agentContext.agents.length, 0);
+    assert.equal(recentEvidence.length, 1);
+    return { type: "ASK_OWNER", reason: "Synthetic observation captured; waiting for next step." };
+  });
+  assert.equal(result.status, "WAITING_OWNER");
+  const events = await env.store.readEvents("world-planner-1");
+  assert.ok(events.some((event) => event.type === "world.observation.recorded"));
+});
+
+test("World observation adapters cannot return unbounded observations or run without the observer", async (t) => {
+  const env = await fixture(t);
+  const noObserver = createBootstrapLoop({
+    store: env.store,
+    gate: env.gate,
+    observeWorld: async () => [{ kind: "browser.dom" }],
+    maxAttempts: 1,
+    maxDecisions: 1,
+  });
+  await assert.rejects(() => noObserver.run(work("world-no-observer-1"), async () => ({ type: "ASK_OWNER", reason: "blocked" })), /World Observer/);
 });
