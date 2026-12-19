@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import worker from "../cloudflare/src/index.mjs";
+import worker from "../cloudflare/src/worker-core.mjs";
 
 const env = { CF_VERSION_METADATA: { id: "test-version-123" } };
 
