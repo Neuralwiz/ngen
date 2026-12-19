@@ -1023,7 +1023,12 @@ test("canonical planner receives live World Observer evidence and Agent Collecti
     agentCollective,
     observeWorld: async () => {
       await agentCollective.registerAgent({ agentId: "scout-1", role: "scout", capabilities: ["web.read"] });
+      await agentCollective.registerAgent({ agentId: "builder-1", role: "builder", capabilities: ["code.read"] });
       await agentCollective.createTask({ taskId: "inspect-home", title: "Inspect application home", requiredCapabilities: ["web.read"] });
+      await agentCollective.sendMessage({
+        messageId: "handoff-home", from: "scout-1", to: "builder-1", taskId: "inspect-home",
+        kind: "handoff", body: "Observed the dashboard; its heading is stale.",
+      });
       return [{
         kind: "browser.dom",
         source: "browser-session",
@@ -1041,8 +1046,10 @@ test("canonical planner receives live World Observer evidence and Agent Collecti
     assert.ok(browserObservation);
     assert.equal(browserObservation.trust, "untrusted");
     assert.ok(stateSummary.worldContext.observations.some((item) => item.kind === "filesystem.file" && item.trust === "untrusted"));
-    assert.equal(stateSummary.agentContext.agents.length, 1);
+    assert.equal(stateSummary.agentContext.agents.length, 2);
     assert.equal(stateSummary.agentContext.tasks[0].taskId, "inspect-home");
+    assert.equal(stateSummary.agentContext.messages[0].trust, "untrusted-data");
+    assert.match(stateSummary.agentContext.messages[0].bodyPreview, /stale/);
     assert.equal(recentEvidence.length, 2);
     return { type: "ASK_OWNER", reason: "Synthetic observation captured; waiting for next step." };
   });
