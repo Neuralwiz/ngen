@@ -342,7 +342,9 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(runningStatus.integrity.valid, true);
   assert.equal(runningStatus.execution.providerStatus.identities.execution.id, "cloudflare.do-container");
   assert.equal(runningStatus.execution.providerStatus.identities.verification.id, "cloudflare.verification-container");
-  assert.equal(h.journalReceipts[2].payload.providerIdentities.execution.runtimeDigest, "a".repeat(64));
+  const providerPreparedEvent = h.journalReceipts.find((event) => event.type === "work.execution_provider_prepared");
+  assert.ok(providerPreparedEvent);
+  assert.equal(providerPreparedEvent.payload.providerIdentities.execution.runtimeDigest, "a".repeat(64));
   const duplicateApproval = await h.runtime.fetch(apiRequest("/approve-execution", "POST", {
     workId, approvalId: plan.approvalId, specHash: plan.specHash,
   }));
