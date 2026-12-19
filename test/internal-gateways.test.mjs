@@ -57,7 +57,7 @@ function makeBinding(calls) {
 
 function xaiBody(overrides = {}) {
   const context = {
-    stateSummary: { workId, goal: "Inspect one bounded fixture." },
+    stateSummary: { workId, goal: "Inspect one bounded fixture.", attempt: 1 },
     recentEvidence: [],
     allowedCapabilities: ["fs.patch_cas"],
   };
