@@ -186,11 +186,15 @@ export default {
     if (request.method === "GET" && url.pathname === "/assets/app.js") {
       return new Response(CHAT_JS, { headers: { "content-type": "text/javascript; charset=utf-8", ...securityHeaders } });
     }
+    // Binding presence alone is not enough: reject empty/placeholder-length
+    // credentials before advertising the Work gateway as configured.
     const workRuntimeConfigured = Boolean(
       env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL && env.NGEN_SNAPSHOTS &&
       env.NGEN_EXECUTION && env.NGEN_VERIFICATION &&
-      env.NGEN_OPERATOR_TOKEN && env.XAI_API_KEY &&
-      env.NGEN_WORK_JOURNAL_TOKEN && env.NGEN_SNAPSHOT_INGEST_TOKEN
+      typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32 &&
+      typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length >= 16 &&
+      typeof env.NGEN_WORK_JOURNAL_TOKEN === "string" && env.NGEN_WORK_JOURNAL_TOKEN.length >= 32 &&
+      typeof env.NGEN_SNAPSHOT_INGEST_TOKEN === "string" && env.NGEN_SNAPSHOT_INGEST_TOKEN.length >= 32
     );
 
     if (url.pathname === "/api/work/prepare" && request.method === "POST") {
