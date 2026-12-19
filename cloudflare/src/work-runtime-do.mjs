@@ -341,6 +341,31 @@ export class NgenWorkRuntime {
     } catch {
       return json({ error: "connection_journal_unavailable" }, 503);
     }
+    await this.updateState({
+      connection,
+      connectionCompletedAt: connection.connectedAt,
+      updatedAt: new Date().toISOString(),
+    });
+    if (state.pendingGitHubRequest) {
+      const resumed = await this.prepareGitHub(new Request("https://work.internal/prepare-github", {
+        method: "POST",
+        headers: {
+          "x-ngen-work-id": input.workId,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(state.pendingGitHubRequest),
+      }));
+      if (!resumed.ok) {
+        return json({
+          error: "github_pending_resume_failed",
+          connectionStored: true,
+          status: "AWAITING_CONNECTION",
+          upstreamStatus: resumed.status,
+        }, 502);
+      }
+      const approval = await resumed.json();
+      return json({ ...approval, connection, resumed: true }, resumed.status);
+    }
     await this.updateState({ status: "COMPLETED", connection, updatedAt: new Date().toISOString() });
     return json({ workId: input.workId, status: "COMPLETED", connection });
   }
