@@ -27,8 +27,8 @@ test("console exposes explicit synthetic and GitHub source approval paths", () =
   assert.match(CHAT_HTML, /API &amp; connections/);
   assert.match(CHAT_HTML, /Settings/);
   assert.match(CHAT_HTML, /menu-toggle/);
-  assert.match(CHAT_HTML, /GitHub App settings/);
-  assert.match(CHAT_HTML, /Cloudflare dashboard/);
+  assert.match(CHAT_HTML, /Secure in-app authorization is being wired/);
+  assert.doesNotMatch(CHAT_HTML, /target="_blank"/);
   assert.match(CHAT_HTML, /repo-modal/);
   assert.match(CHAT_JS, /\/api\/work\/prepare/);
   assert.match(CHAT_JS, /Approve this exact run/);
