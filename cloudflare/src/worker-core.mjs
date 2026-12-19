@@ -211,8 +211,7 @@ export default {
       env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL && env.NGEN_SNAPSHOTS &&
       env.NGEN_EXECUTION && env.NGEN_VERIFICATION &&
       typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32 &&
-      typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length >= 16 &&
-      typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32
+      typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length >= 16
     );
 
     if (url.pathname === "/api/work/prepare-github" && request.method === "POST") {
