@@ -17,7 +17,7 @@ The factory returns `run(work)`, `readEvents()`, and `status()`. A run is scoped
 - Requested paths and observed paths must be subsets of the host's immutable grants.
 - Requested operation/time budgets are clamped to the trusted runtime ceilings.
 - A separate verification command allowlist is mandatory. The Gate rejects execution/verification provider role confusion.
-- Five fetch adapters are mandatory. Direct egress is not supported by this composition root.
+- A fetch implementation is required; the composition root constructs the five fixed fetch adapters itself. Direct egress is not supported by this composition root.
 - `createInternalFetch()` maps those adapters only to the fixed internal hosts `xai.internal`, `execution.internal`, `verification.internal`, `snapshot.internal`, and `journal.internal`.
 - The per-runtime bridge token is not an xAI key. The future Worker xAI gateway must validate this token and inject the actual `XAI_API_KEY` secret server-side. The token must not be sent to repository code or isolated execution/verification containers.
 
