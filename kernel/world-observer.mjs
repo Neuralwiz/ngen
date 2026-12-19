@@ -39,7 +39,7 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
     const normalized = { schemaVersion: "ngen.world-observation.v1", workId, observationId: observationId ?? crypto.randomUUID(), kind, source, subject, observedAt, confidence, trust, payload };
     const bytes = Buffer.from(canonicalJson(normalized), "utf8");
     if (bytes.byteLength > MAX_EVIDENCE_BYTES) throw new Error("Observation exceeds evidence size limit");
-    const fingerprint = digest(normalized);
+    const fingerprint = digest({ workId, kind, source, subject, confidence, trust, payload });
     if (seen.has(fingerprint)) return observations.get(fingerprint);
     const artifactRef = await putArtifact(bytes, { mediaType: "application/vnd.ngen.world-observation+json" });
     if (artifactRef?.algorithm !== "sha256" || artifactRef.digest !== sha256(bytes)) throw new Error("Observation artifact store returned an invalid digest");
