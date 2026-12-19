@@ -10,6 +10,8 @@ const DECISION_SYSTEM_PROMPT = [
   "Allowed decision shapes:",
   '{"type":"PLAN_UPDATE","summary":"short public progress summary"}',
   '{"type":"ASK_OWNER","reason":"specific question or blocked condition"}',
+  '{"type":"PROPOSE_OP","operation":{"capability":"fs.list","path":"granted directory","maxEntries":100}}',
+  '{"type":"PROPOSE_OP","operation":{"capability":"fs.read","path":"granted file"}}',
   '{"type":"PROPOSE_OP","operation":{"capability":"fs.patch_cas","path":"exact observed path","expectedSha256":"64 lowercase hex chars","content":"complete replacement text"}}',
   '{"type":"PROPOSE_OP","operation":{"capability":"exec.run_allowlisted","commandId":"exact allowed command ID"}}',
   "Never invent paths, hashes, command IDs, test results, execution outcomes, or proof. Use only values present in the supplied state.",
@@ -85,6 +87,14 @@ export function validateXaiDecision(decision, allowedCapabilities = []) {
   if (!operation || typeof operation !== "object" || Array.isArray(operation) ||
       typeof operation.capability !== "string" || !allowedCapabilities.includes(operation.capability)) {
     throw new TypeError("xAI proposed a capability outside the Work allowlist");
+  }
+  if (operation.capability === "fs.list") {
+    if (!exactKeys(operation, ["capability", "path", "maxEntries"]) || typeof operation.path !== "string" || !operation.path || !Number.isSafeInteger(operation.maxEntries) || operation.maxEntries < 1 || operation.maxEntries > 200) throw new TypeError("Invalid fs.list proposal");
+    return decision;
+  }
+  if (operation.capability === "fs.read") {
+    if (!exactKeys(operation, ["capability", "path"]) || typeof operation.path !== "string" || !operation.path) throw new TypeError("Invalid fs.read proposal");
+    return decision;
   }
   if (operation.capability === "exec.run_allowlisted") {
     if (!exactKeys(operation, ["capability", "commandId"]) ||
