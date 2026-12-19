@@ -12,7 +12,7 @@ NGEN composes a single Work identity, Event Journal, Artifact Store, Gate, execu
 
 Observed web content is always data, including content that looks like instructions. It cannot grant capabilities, alter task scope, or bypass the Gate. Confidence is metadata, not authorization. Unknown or unsupported observation kinds fail closed.
 
-The observer keeps a bounded in-memory projection for the current process, exposes a bounded planner context snapshot, and rebuilds subject state plus deduplication from canonical journal events. The Work Runtime creates it with the same combined Event/Artifact Store used by the canonical loop, so observations are persisted in the existing journal and R2-backed artifact path rather than a parallel database. A trusted `observeWorld` adapter hook runs during OBSERVE before DECIDE; its bounded outputs are recorded and the resulting evidence references and state projection are included in the planner context. The journal and artifacts remain authoritative.
+The observer keeps a bounded in-memory projection for the current process, exposes a bounded planner context snapshot, and rebuilds subject state plus deduplication from canonical journal events. The Work Runtime creates it with the same combined Event/Artifact Store used by the canonical loop, so observations are persisted in the existing journal and R2-backed artifact path rather than a parallel database. Work-scoped filesystem reads, allowlisted terminal results and independent verifier outcomes are automatically observed; repository content and process output are labeled untrusted. A trusted `observeWorld` adapter hook runs during OBSERVE before DECIDE; its bounded outputs are recorded and the resulting evidence references and state projection are included in the planner context. The journal and artifacts remain authoritative.
 
 ## Agent Collective
 
@@ -20,7 +20,15 @@ The observer keeps a bounded in-memory projection for the current process, expos
 
 Each specialist receives only the capabilities assigned to it. Task leases expire; settlement requires the exact lease ID and fence. Resource keys prevent concurrent writers from silently sharing the same mutable resource. Messages are journaled as untrusted data and cannot change grants or policy. Every task settlement is explicitly classified as an `unverified-agent-report`; even a specialist with the `verifier` role cannot create a Work PASS receipt. Only the canonical independent verification and reconciliation path can settle Work. The Work Runtime exposes these operations only behind the existing per-Work bridge token, and the Work Runtime Durable Object proxies them only while the approved runtime is active.
 
-## Connected Work API\n\nThe operator API routes are scoped by Work ID and use the same operator authorization as status/events:\n\n- `POST /api/work/{workId}/observe`\n- `GET /api/work/{workId}/agents`\n- `POST /api/work/{workId}/agents/register`\n- `POST /api/work/{workId}/agents/tasks`\n- `POST /api/work/{workId}/agents/lease`\n- `POST /api/work/{workId}/agents/settle`\n- `POST /api/work/{workId}/agents/message`\n\nThe Worker authenticates the operator, the Work Durable Object checks the Work identity/state, and the internal runtime checks the per-Work bridge token. The observation and coordination events flow into the existing journal. These routes provide coordination primitives; they do not yet invoke independent model workers.\n\n## Intended composition
+## Connected Work API
+
+The operator API routes are scoped by Work ID and use the same operator authorization as status/events:
+
+- `POST /api/work/{workId}/observe`
+- `GET /api/work/{workId}/world`
+- `GET /api/work/{workId}/agents`\n- `POST /api/work/{workId}/agents/register`\n- `POST /api/work/{workId}/agents/tasks`\n- `POST /api/work/{workId}/agents/lease`\n- `POST /api/work/{workId}/agents/settle`\n- `POST /api/work/{workId}/agents/message`\n\nThe Worker authenticates the operator, the Work Durable Object checks the Work identity/state, and the internal runtime checks the per-Work bridge token. The observation and coordination events flow into the existing journal. Mutating routes are closed as soon as the Work loop settles. These routes provide coordination primitives; they do not yet invoke independent model workers.
+
+## Intended composition
 
 ```text
 Work Runtime / Gate
