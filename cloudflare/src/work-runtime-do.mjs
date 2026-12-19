@@ -420,6 +420,9 @@ export class NgenWorkRuntime {
         if (readOnlyPaths.some((scope) => !state.workSpec.readOnlyPaths.some((grant) => withinRepoScope(scope, grant)))) throw new Error("execution_read_scope_exceeded");
         if (readOnlyPaths.some((read) => allowedPaths.some((write) => read === write || read.startsWith(write + "/") || write.startsWith(read + "/")))) throw new Error("execution_scope_overlap");
         const granted = [...allowedPaths, ...readOnlyPaths];
+        if (granted.some((scope) => !state.sourceManifest.files.some((entry) => withinRepoScope(entry.path, scope)))) {
+          throw new Error("execution_scope_contains_no_pinned_files");
+        }
         if (observePaths.some((filePath) => !state.sourceManifest.files.some((entry) => entry.path === filePath) ||
             !granted.some((scope) => withinRepoScope(filePath, scope)))) throw new Error("execution_observation_scope_exceeded");
         const testFiles = state.sourceManifest.files.filter((entry) => isTestFile(entry.path));
