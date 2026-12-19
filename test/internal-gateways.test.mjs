@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   XaiGateway,
   JournalGateway,
@@ -219,4 +220,12 @@ test("Execution and verification gateways route only their role and replace brid
 
 test("main Worker core remains independently executable under Node tests", () => {
   assert.equal(typeof worker.fetch, "function");
+});
+
+test("Cloudflare WorkerEntrypoint wrapper parses as valid ESM", () => {
+  const checked = spawnSync(process.execPath, ["--check", "cloudflare/src/index.mjs"], {
+    cwd: process.cwd(),
+    encoding: "utf8",
+  });
+  assert.equal(checked.status, 0, checked.stderr || checked.stdout);
 });
