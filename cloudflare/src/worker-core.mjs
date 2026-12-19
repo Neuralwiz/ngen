@@ -48,8 +48,11 @@ function exactKeys(value, expected) {
     Object.keys(value).sort().join(",") === [...expected].sort().join(",");
 }
 
-async function authorizeOperator(request, env) {
-  if (!await isAuthorizedAccessRequest(request, env)) return json({ error: "access_session_required" }, 401);
+async function authorizeOperator(request, env, ctx) {
+  const authorized = typeof ctx?.accessAuth === "function"
+    ? await ctx.accessAuth(request, env)
+    : await isAuthorizedAccessRequest(request, env);
+  if (!authorized) return json({ error: "access_session_required" }, 401);
   if (typeof env.NGEN_OPERATOR_TOKEN !== "string" || env.NGEN_OPERATOR_TOKEN.length < 32) return json({ error: "internal_runtime_auth_not_configured" }, 503);
   return null;
 }
@@ -172,7 +175,7 @@ async function forwardCancellation(request, env, role) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
     const chatResponse = await handleChatRequest(request, env);
@@ -195,7 +198,7 @@ export default {
     );
 
     if (url.pathname === "/api/work/prepare-github" && request.method === "POST") {
-      const authError = await authorizeOperator(request, env);
+      const authError = await authorizeOperator(request, env, ctx);
       if (authError) return authError;
       let input;
       try { input = await readBoundedJson(request, 16 * 1024); }
@@ -207,7 +210,7 @@ export default {
       return forwardWorkRuntime(stub, "/prepare-github", "POST", workId, env.NGEN_OPERATOR_TOKEN, { ...input, workId });
     }
     if (url.pathname === "/api/work/prepare" && request.method === "POST") {
-      const authError = await authorizeOperator(request, env);
+      const authError = await authorizeOperator(request, env, ctx);
       if (authError) return authError;
       let input;
       try { input = await readBoundedJson(request); }
@@ -227,7 +230,7 @@ export default {
 
     const approveMatch = /^\/api\/work\/([^/]+)\/approve$/.exec(url.pathname);
     if (approveMatch && request.method === "POST") {
-      const authError = await authorizeOperator(request, env);
+      const authError = await authorizeOperator(request, env, ctx);
       if (authError) return authError;
       let workId;
       try { workId = decodeURIComponent(approveMatch[1]); }
@@ -244,7 +247,7 @@ export default {
 
     const prepareExecutionMatch = /^\/api\/work\/([^/]+)\/prepare-execution$/.exec(url.pathname);
     if (prepareExecutionMatch && request.method === "POST") {
-      const authError = await authorizeOperator(request, env);
+      const authError = await authorizeOperator(request, env, ctx);
       if (authError) return authError;
       let workId;
       try { workId = decodeURIComponent(prepareExecutionMatch[1]); }
@@ -263,7 +266,7 @@ export default {
 
     const approveExecutionMatch = /^\/api\/work\/([^/]+)\/approve-execution$/.exec(url.pathname);
     if (approveExecutionMatch && request.method === "POST") {
-      const authError = await authorizeOperator(request, env);
+      const authError = await authorizeOperator(request, env, ctx);
       if (authError) return authError;
       let workId;
       try { workId = decodeURIComponent(approveExecutionMatch[1]); }
@@ -280,7 +283,7 @@ export default {
 
     const workReadMatch = /^\/api\/work\/([^/]+)\/(status|events|stream|evidence)$/.exec(url.pathname);
     if (workReadMatch && request.method === "GET") {
-      const authError = await authorizeOperator(request, env);
+      const authError = await authorizeOperator(request, env, ctx);
       if (authError) return authError;
       let workId;
       try { workId = decodeURIComponent(workReadMatch[1]); }
@@ -294,7 +297,7 @@ export default {
     const worldAgentMatch = /^\/api\/work\/([^/]+)\/(observe|world|agents|agents\/register|agents\/tasks|agents\/lease|agents\/settle|agents\/message)$/.exec(url.pathname);
     if (worldAgentMatch && (((worldAgentMatch[2] === "agents" || worldAgentMatch[2] === "world") && request.method === "GET") ||
         (["observe", "agents/register", "agents/tasks", "agents/lease", "agents/settle", "agents/message"].includes(worldAgentMatch[2]) && request.method === "POST"))) {
-      const authError = await authorizeOperator(request, env);
+      const authError = await authorizeOperator(request, env, ctx);
       if (authError) return authError;
       let workId;
       try { workId = decodeURIComponent(worldAgentMatch[1]); }
