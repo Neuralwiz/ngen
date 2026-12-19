@@ -118,7 +118,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .settings-value{color:#98a9c1;font-size:10px}
 .signout-button{width:100%;height:40px;margin-top:14px;border:1px solid #ffffff16;border-radius:11px;background:#ffffff06;color:#c4cfde;font-size:10px;text-align:left;padding:0 12px}
 .signout-button:hover{background:#ffffff0d}
-@media(max-width:760px){
+@media(max-width:720px){
  .topbar{height:54px;padding-inline:max(13px,env(safe-area-inset-left)) max(13px,env(safe-area-inset-right))}
  .topbar-center{display:none}
  .conversation{padding:22px 14px 10px}
