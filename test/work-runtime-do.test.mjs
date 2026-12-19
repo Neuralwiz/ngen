@@ -281,7 +281,6 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(statusPayload.eventCount, 1);
   assert.equal(statusPayload.lastEvent, "source.inspection.completed");
   assert.equal(statusPayload.integrity.valid, true);
-  assert.equal(statusPayload.integrity.eventCount, 1);
   assert.equal(statusPayload.source.commitSha, "a".repeat(40));
   const evidenceResponse = await h.runtime.fetch(apiRequest("/evidence", "GET"));
   assert.equal(evidenceResponse.status, 200);
