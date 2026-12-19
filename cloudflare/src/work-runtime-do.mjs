@@ -362,6 +362,31 @@ export class NgenWorkRuntime {
     if (state instanceof Error) return json({ error: "work_already_prepared" }, 409);
     return json(approvalView(state), 201);
   }
+  async appendJournalEvent({ eventId, type, payload }) {
+    const state = await this.ctx.storage.get("work-state");
+    if (!state?.workId || typeof this.env.NGEN_WORK_JOURNAL_TOKEN !== "string" ||
+        this.env.NGEN_WORK_JOURNAL_TOKEN.length < 32 || !this.env.NGEN_WORK_JOURNAL) {
+      throw new Error("work_journal_not_configured");
+    }
+    const id = this.env.NGEN_WORK_JOURNAL.idFromName(state.workId);
+    const response = await this.env.NGEN_WORK_JOURNAL.get(id).fetch(new Request("https://ngen.internal/events", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + this.env.NGEN_WORK_JOURNAL_TOKEN,
+        "x-ngen-work-id": state.workId,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ eventId, workId: state.workId, type, payload }),
+    }));
+    if (!response.ok) throw new Error("work_journal_append_failed");
+    const result = await response.json();
+    if (!result.event || result.event.workId !== state.workId || result.event.type !== type ||
+        result.event.eventId !== eventId || !/^[a-f0-9]{64}$/.test(result.event.hash ?? "")) {
+      throw new Error("work_journal_receipt_invalid");
+    }
+    return result.event;
+  }
+
   async prepareExecution(request) {
     let input;
     try { input = await readJson(request, 16 * 1024); }
@@ -499,18 +524,47 @@ export class NgenWorkRuntime {
           state.executionApprovalId !== input.approvalId || state.executionSpecHash !== input.specHash) {
         return { error: "execution_approval_not_found", status: 404 };
       }
-      if (state.status !== "AWAITING_EXECUTION_APPROVAL") return { state, duplicate: true };
+      if (!["AWAITING_EXECUTION_APPROVAL", "EXECUTION_APPROVAL_RECORDING"].includes(state.status)) return { state, duplicate: true };
       const missing = missingRuntimeConfiguration(this.env, this.ctx);
       if (missing.length) return { error: "runtime_not_configured", status: 503, missing };
-      state.status = "EXECUTION_APPROVED_STARTING";
-      state.executionApprovedAt = new Date().toISOString();
+      state.status = "EXECUTION_APPROVAL_RECORDING";
       await this.ctx.storage.put("work-state", state);
       return { state, duplicate: false };
     });
     if (transition.error) return json({ error: transition.error, missing: transition.missing }, transition.status);
     if (transition.duplicate) return json({ workId: input.workId, status: transition.state.status, duplicate: true }, 202);
-    this.ctx.waitUntil(this.startExecution(transition.state));
-    return json({ workId: input.workId, status: "EXECUTION_APPROVED_STARTING", accepted: true }, 202);
+    let approvalEvent;
+    try {
+      approvalEvent = await this.appendJournalEvent({
+        eventId: "execution-approved-" + transition.state.executionSpecHash,
+        type: "work.execution_approved",
+        payload: {
+          approvalId: transition.state.executionApprovalId,
+          executionSpecHash: transition.state.executionSpecHash,
+          source: transition.state.sourceProvenance,
+          allowedPaths: transition.state.executionSpec.allowedPaths,
+          readOnlyPaths: transition.state.executionSpec.readOnlyPaths,
+          observePaths: transition.state.executionSpec.observePaths,
+          executionCommandIds: transition.state.executionSpec.executionCommandIds,
+          verificationCommandIds: transition.state.executionSpec.verificationCommandIds,
+          budget: transition.state.executionSpec.budget,
+          policy: transition.state.executionSpec.policy,
+        },
+      });
+    } catch (error) {
+      await this.updateState({ status: "AWAITING_EXECUTION_APPROVAL", errorCode: "execution_approval_journal_failed" });
+      return json({ error: "execution_approval_journal_failed" }, 503);
+    }
+    await this.updateState({
+      status: "EXECUTION_APPROVED_STARTING",
+      executionApprovedAt: new Date().toISOString(),
+      executionApprovalJournalSequence: approvalEvent.sequence,
+      executionApprovalJournalHash: approvalEvent.hash,
+      errorCode: null,
+    });
+    const approvedState = await this.ctx.storage.get("work-state");
+    this.ctx.waitUntil(this.startExecution(approvedState));
+    return json({ workId: input.workId, status: "EXECUTION_APPROVED_STARTING", accepted: true, journalHash: approvalEvent.hash }, 202);
   }
 
   async updateState(patch) {
@@ -735,6 +789,21 @@ export class NgenWorkRuntime {
         await this.updateState({ status: "RUNNING", startedAt: state.startedAt ?? new Date().toISOString() });
         return;
       }
+      await this.appendJournalEvent({
+        eventId: "execution-provider-prepared-" + state.executionSpecHash,
+        type: "work.execution_provider_prepared",
+        payload: {
+          executionSpecHash: state.executionSpecHash,
+          sourceDigest: state.sourceProvenance.sourceDigest,
+          executionCommandIds: spec.executionCommandIds,
+          verificationCommandIds: spec.verificationCommandIds,
+          executionEnabled: true,
+          networkAccess: false,
+          credentialsAccess: false,
+          executionProvider: prepared.providerStatus?.execution?.identity ?? prepared.providerStatus?.execution ?? null,
+          verificationProvider: prepared.providerStatus?.verification?.identity ?? prepared.providerStatus?.verification ?? null,
+        },
+      });
       const runResponse = await port.fetch("http://container/run", {
         method: "POST",
         headers: {
@@ -757,12 +826,16 @@ export class NgenWorkRuntime {
 
   async startExecution(state) {
     try {
+      let current = await this.ctx.storage.get("work-state");
+      if (current?.status !== "EXECUTION_APPROVED_STARTING" ||
+          current.executionSpecHash !== state.executionSpecHash) return;
       let container = this.ctx.container;
       if (!container?.running) {
         await this.startAndLaunch(state);
         state = await this.ctx.storage.get("work-state");
         container = this.ctx.container;
         if (state?.status !== "SOURCE_INSPECTED" || !container?.running) throw new Error("github_source_rehydration_failed");
+        await this.updateState({ status: "EXECUTION_APPROVED_STARTING" });
       }
       const props = { workId: state.workId, bridgeToken: state.bridgeToken, model: XAI_DECISION_DEFAULT_MODEL };
       const bindings = [
@@ -926,7 +999,7 @@ export class NgenWorkRuntime {
       let integrity = null;
       let status = state.status;
       let verdict = null;
-      if (state.executionSpec && ["RUNNING", "EXECUTION_APPROVED_STARTING", "COMPLETED", "INCONCLUSIVE", "FAILED", "WAITING_OWNER"].includes(state.status)) {
+      if (state.executionSpec && ["RUNNING", "EXECUTION_APPROVAL_RECORDING", "EXECUTION_APPROVED_STARTING", "COMPLETED", "INCONCLUSIVE", "FAILED", "WAITING_OWNER"].includes(state.status)) {
         try {
           const journal = await this.readJournalEvents(0);
           events = journal.events;
@@ -959,6 +1032,8 @@ export class NgenWorkRuntime {
         },
         execution: state.executionSpec ? {
           approvedAt: state.executionApprovedAt ?? null,
+          approvalJournalSequence: state.executionApprovalJournalSequence ?? null,
+          approvalJournalHash: state.executionApprovalJournalHash ?? null,
           startedAt: state.executionStartedAt ?? null,
           scope: state.executionSpec,
           providerStatus: state.executionProviderStatus ?? null,
