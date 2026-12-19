@@ -3,12 +3,31 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { NgenWorkRuntime } from "../cloudflare/src/work-runtime-do.mjs";
 import { isAuthorizedInternalCapability } from "../cloudflare/work-journal-protocol.mjs";
+import { writeGitHubAppConnection, writeGitHubAppRegistration } from "../cloudflare/src/github-connection-vault.mjs";
 
 const workId = "work-runtime-do-test";
 const operatorToken = "test-operator-token-0123456789abcdef";
 const xaiKey = "test-xai-api-key-0123456789abcdef";
 const bridgeHeader = `Bearer ${operatorToken}`;
 const image = `registry.example/ngen/work-runtime@sha256:${"a".repeat(64)}`;
+
+const vaultObjects = new Map();
+const vaultBucket = {
+  async get(key) {
+    const value = vaultObjects.get(key);
+    return value === undefined ? null : { async text() { return value; } };
+  },
+  async put(key, value) { vaultObjects.set(key, String(value)); },
+};
+const vaultEnv = { NGEN_OPERATOR_TOKEN: operatorToken, NGEN_SNAPSHOTS: vaultBucket };
+await writeGitHubAppRegistration(vaultEnv, {
+  appId: "123456", slug: "ngen-test", privateKeyPem: "x".repeat(120),
+});
+await writeGitHubAppConnection(vaultEnv, {
+  installationId: "654321", accountLogin: "acme", repositorySelection: "selected",
+  permissions: { contents: "write", pull_requests: "write" },
+});
+const encryptedGitHubConnection = vaultObjects.get("connections/github-app/v1.enc");
 
 function makeInspectionPayload(state) {
   const files = state.sourceManifest.files.map((entry) => {
@@ -194,12 +213,10 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
         };
       },
     } : undefined,
-    NGEN_GITHUB_APP_ID: configured ? "app-id" : undefined,
-    NGEN_GITHUB_INSTALLATION_ID: configured ? "installation-id" : undefined,
-    NGEN_GITHUB_APP_PRIVATE_KEY: configured ? "x".repeat(120) : undefined,
     NGEN_SNAPSHOTS: configured ? {
       async put(key, bytes) { evidence.set(key, Buffer.from(bytes)); return { key }; },
       async get(key) {
+        if (key === "connections/github-app/v1.enc") return { async text() { return encryptedGitHubConnection; } };
         const bytes = evidence.get(key);
         return bytes ? { async arrayBuffer() { return Uint8Array.from(bytes).buffer; } } : null;
       },
