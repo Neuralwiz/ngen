@@ -110,7 +110,8 @@
     "r2_buckets": [
       {
         "binding": "NGEN_SNAPSHOTS",
-        "bucket_name": "ngen-preview-snapshots"
+        "bucket_name": "ngen-preview-snapshots",
+        "jurisdiction": "eu"
       }
     ],
     "version_metadata": {
