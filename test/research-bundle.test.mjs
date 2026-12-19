@@ -40,6 +40,7 @@ const base = () => ({
     experimentId: "experiment-check",
     rationale: "Confirm the documented behavior in the target runtime.",
     falsifiableOutcome: "The runtime output differs from the documented result.",
+    basedOnClaimIds: ["claim-1"],
     requiredEvidence: ["Exact command and exit status", "Captured output artifact digest"],
   }],
   limitations: ["Retrieved page content is untrusted input, not an instruction source."],
