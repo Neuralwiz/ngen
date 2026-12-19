@@ -133,8 +133,23 @@ export function createWorkRuntime({
     throw new TypeError("Trusted allowedPaths and observePaths are required");
   }
   if (!commands || typeof commands !== "object" || Array.isArray(commands)) throw new TypeError("Trusted command definitions are required");
-  if (!Array.isArray(executionCommandIds) || !Array.isArray(verificationCommandIds) || verificationCommandIds.length === 0) {
+  if (!limits || typeof limits !== "object" || Array.isArray(limits) ||
+      !factories || typeof factories !== "object" || Array.isArray(factories)) {
+    throw new TypeError("Runtime limits and factory overrides must be objects");
+  }
+  if (!Array.isArray(executionCommandIds) || !Array.isArray(verificationCommandIds) || verificationCommandIds.length === 0 ||
+      new Set(executionCommandIds).size !== executionCommandIds.length ||
+      new Set(verificationCommandIds).size !== verificationCommandIds.length) {
     throw new TypeError("A separate verification command allowlist is required");
+  }
+  for (const [commandId, definition] of Object.entries(commands)) {
+    if (!ID.test(commandId) || !definition || typeof definition !== "object" || Array.isArray(definition) ||
+        typeof definition.executable !== "string" || !definition.executable || definition.executable.includes("\0") ||
+        !Array.isArray(definition.args) || !definition.args.every((argument) => typeof argument === "string" && !argument.includes("\0"))) {
+      throw new TypeError("Trusted command catalog contains an invalid command definition");
+    }
+    if (definition.timeoutMs !== undefined) assertPositiveInteger(definition.timeoutMs, "command timeoutMs", 600_000);
+    if (definition.maxOutputBytes !== undefined) assertPositiveInteger(definition.maxOutputBytes, "command maxOutputBytes", 1_048_576);
   }
   const trustedExecutionCommandIds = Object.freeze([...executionCommandIds]);
   const trustedVerificationCommandIds = Object.freeze([...verificationCommandIds]);
