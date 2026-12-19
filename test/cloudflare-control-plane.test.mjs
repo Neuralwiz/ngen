@@ -184,7 +184,7 @@ test("operator Work API forwards world observations and agent coordination to th
     subject: "app-home",
     confidence: 0.99,
     trust: "untrusted",
-    payload: { title: "Dashboard" },
+    payload: { title: "Dashboard", text: "x".repeat(12 * 1024) },
   };
   const observed = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/observe", {
     method: "POST",
