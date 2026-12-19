@@ -303,7 +303,7 @@ async function startFixtureWork() {
   }
 }
 async function followWorkStream(workId) {
-  const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/stream',{headers:{authorization:'Bearer '+},cache:'no-store'});
+  const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/stream',{headers:{},cache:'no-store'});
   if(!response.ok||!response.body) throw new Error('work_event_stream_unavailable');
   const reader=response.body.getReader(), decoder=new TextDecoder(); let buffer='';
   while(true) {
@@ -324,7 +324,7 @@ async function followWorkStream(workId) {
       }
     }
   }
-  const statusResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{authorization:'Bearer '+},cache:'no-store'});
+  const statusResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{},cache:'no-store'});
   const status=await statusResponse.json().catch(()=>({}));
   const verified=statusResponse.ok&&status.integrity?.valid===true&&status.status==='COMPLETED'&&status.verdict==='PASS';
   $('proof-state').textContent=verified?'PASS · JOURNAL INTEGRITY VALID':status.verdict==='FAIL'?'FAIL':'INCONCLUSIVE';
@@ -380,7 +380,7 @@ function addGitHubApprovalCard(result, paths) {
 async function followGitHubInspection(workId, source) {
   let lastStatus='';
   for(let attempt=0;attempt<120;attempt++) {
-    const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{authorization:'Bearer '+},cache:'no-store'});
+    const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{},cache:'no-store'});
     const status=await response.json().catch(()=>({}));
     if(!response.ok) throw new Error(status.error||status.journal||'github_work_status_unavailable');
     if(status.status!==lastStatus) {
@@ -393,7 +393,7 @@ async function followGitHubInspection(workId, source) {
       if(status.integrity?.valid!==true||status.source?.inspection?.verificationStatus!=='PASS'||status.source?.inspection?.evidenceReadBackVerified!==true) {
         throw new Error('source_inspection_receipt_incomplete');
       }
-      const evidenceResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/evidence',{headers:{authorization:'Bearer '+},cache:'no-store'});
+      const evidenceResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/evidence',{headers:{},cache:'no-store'});
       const evidence=await evidenceResponse.json().catch(()=>({}));
       if(!evidenceResponse.ok||evidence.verification?.status!=='PASS'||evidence.reportDigest!==status.source.inspection.reportDigest) {
         throw new Error(evidence.error||'source_evidence_readback_failed');
