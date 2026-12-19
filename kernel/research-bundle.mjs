@@ -106,11 +106,14 @@ function validateResearchBody(body) {
       throw new TypeError(`sources[${index}].domain must match the source URL hostname`);
     }
     assertIsoDate(source.retrievedAt, `sources[${index}].retrievedAt`);
-    if (!["provider_excerpt", "full_document"].includes(source.contentScope)) {
-      throw new TypeError(`sources[${index}].contentScope is invalid`);
+    if (source.contentScope !== "provider_excerpt") {
+      throw new TypeError(`sources[${index}].contentScope must be provider_excerpt until full-document artifacts are supported`);
     }
     assertDigest(source.contentDigest, `sources[${index}].contentDigest`);
-    if (source.excerpt !== null) assertText(source.excerpt, `sources[${index}].excerpt`, 2_000);
+    assertText(source.excerpt, `sources[${index}].excerpt`, 2_000);
+    if (sha256(source.excerpt) !== source.contentDigest) {
+      throw new Error(`sources[${index}] excerpt digest mismatch`);
+    }
   }
 
   const claimIds = body.claims.map((claim) => claim?.claimId);
