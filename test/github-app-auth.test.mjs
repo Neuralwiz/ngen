@@ -35,7 +35,7 @@ function mockGitHub(publicKey, { permissions = { contents: "read" }, expectedPer
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ path: url.pathname, method, headers, body });
     assert.equal(headers.get("x-github-api-version"), "2026-03-10");
-    if (method === "GET" && url.pathname === "/repos/acme/demo") {
+    if (method === "GET" && url.pathname === "/repos/acme/demo/installation") {
       const auth = headers.get("authorization");
       assert.match(auth, /^Bearer /);
       const jwt = decodeJwt(auth.slice("Bearer ".length));
@@ -44,7 +44,12 @@ function mockGitHub(publicKey, { permissions = { contents: "read" }, expectedPer
       assert.equal(jwt.payload.iat, Math.floor(now / 1000) - 60);
       assert.equal(jwt.payload.exp, Math.floor(now / 1000) + 480);
       assert.equal(verify("RSA-SHA256", Buffer.from(jwt.signingInput), publicKey, jwt.signature), true);
-      return new Response(JSON.stringify({ id: 987654 }), { status: 200 });
+      return new Response(JSON.stringify({
+        id: Number(installationId),
+        app_id: Number(appId),
+        account: { login: "acme", type: "Organization" },
+        repository_selection: "selected",
+      }), { status: 200 });
     }
     if (method === "GET" && url.pathname === "/app/installations/" + installationId) {
       const auth = headers.get("authorization");
@@ -62,11 +67,12 @@ function mockGitHub(publicKey, { permissions = { contents: "read" }, expectedPer
     }
     if (method === "POST" && url.pathname === "/app/installations/" + installationId + "/access_tokens") {
       assert.match(headers.get("authorization"), /^Bearer /);
-      assert.deepEqual(body.repository_ids, [987654]);
+      assert.deepEqual(body.repositories, ["demo"]);
       assert.deepEqual(body.permissions, expectedPermissions);
       return new Response(JSON.stringify({
         token: "ghs_repository_scoped_installation_token_123456789",
         expires_at: expiresAt,
+        repositories: [{ id: 987654, name: "demo", full_name: "acme/demo" }],
         permissions,
       }), { status: 201 });
     }
