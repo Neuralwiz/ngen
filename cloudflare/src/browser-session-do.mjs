@@ -70,7 +70,7 @@ function publicState(state, target = null) {
     hostname: state.hostname,
     origin: state.origin,
     targetTitle: typeof target?.title === "string" ? target.title.slice(0, 180) : null,
-    targetUrl: typeof target?.url === "string" ? target.url : null,
+    targetOrigin: typeof target?.url === "string" ? (() => { try { return new URL(target.url).origin; } catch { return null; } })() : null,
     startedAt: state.startedAt,
     handoffRequestedAt: state.handoffRequestedAt ?? null,
     operatorReturnedAt: state.operatorReturnedAt ?? null,
@@ -146,6 +146,7 @@ export class NgenBrowserSession {
     try { spec = normalizeBrowserSessionStart(input); }
     catch (error) { return json({ error: error.message }, 400); }
     const existing = await this.ctx.storage.get("browser-session");
+    if (existing && existing.workId !== workId) return json({ error: "browser_work_scope_mismatch" }, 403);
     if (existing && !["CLOSED", "EXPIRED", "FAILED"].includes(existing.state)) {
       return json({ error: "browser_session_already_active", state: existing.state }, 409);
     }
@@ -216,7 +217,8 @@ export class NgenBrowserSession {
 
   async status(workId) {
     const state = await this.ctx.storage.get("browser-session");
-    if (!state || state.workId !== workId) return json(publicState(null));
+    if (state && state.workId !== workId) return json({ error: "browser_work_scope_mismatch" }, 403);
+    if (!state) return json(publicState(null));
     try {
       const target = await this.readTarget(state);
       if (!target) {
@@ -236,7 +238,8 @@ export class NgenBrowserSession {
       return json({ error: "invalid_handoff_instructions" }, 400);
     }
     const state = await this.ctx.storage.get("browser-session");
-    if (!state || state.workId !== workId || !state.sessionId || !["RUNNING", "OPERATOR_RETURNED"].includes(state.state)) {
+    if (state && state.workId !== workId) return json({ error: "browser_work_scope_mismatch" }, 403);
+    if (!state || !state.sessionId || !["RUNNING", "OPERATOR_RETURNED"].includes(state.state)) {
       return json({ error: "browser_session_not_available_for_handoff" }, 409);
     }
     try {
@@ -270,7 +273,8 @@ export class NgenBrowserSession {
       return json({ error: "invalid_operator_outcome" }, 400);
     }
     const state = await this.ctx.storage.get("browser-session");
-    if (!state || state.workId !== workId || !state.sessionId || state.state !== "WAITING_FOR_HUMAN") {
+    if (state && state.workId !== workId) return json({ error: "browser_work_scope_mismatch" }, 403);
+    if (!state || !state.sessionId || state.state !== "WAITING_FOR_HUMAN") {
       return json({ error: "browser_handoff_not_waiting" }, 409);
     }
     try {
@@ -314,7 +318,8 @@ export class NgenBrowserSession {
 
   async close(workId) {
     const state = await this.ctx.storage.get("browser-session");
-    if (!state || state.workId !== workId || !state.sessionId) {
+    if (state && state.workId !== workId) return json({ error: "browser_work_scope_mismatch" }, 403);
+    if (!state || !state.sessionId) {
       return json({ closed: true, closureVerified: state?.state === "CLOSED" || state?.state === "EXPIRED" });
     }
     try {
