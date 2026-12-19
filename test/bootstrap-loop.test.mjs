@@ -12,7 +12,7 @@ import { verifyWork } from "../kernel/verify.mjs";
 import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
 import { decideAdversarialStop } from "../kernel/adversarial-policy.mjs";
 
-async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000 } = {}) {
+async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000, readOnlyPaths = [] } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-bootstrap-"));
   const workspace = path.join(root, "workspace");
   const state = path.join(root, "state");
@@ -28,6 +28,7 @@ async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutM
   const gate = createExecutionGate({
     workspaceRoot: workspace,
     allowedPaths: ["src"],
+    readOnlyPaths,
     protectedPaths: ["src/locked.mjs"],
     commands: {
       "fixture.inspect": {
@@ -969,4 +970,29 @@ test("gate pauses Red and mutations for verification, then resumes only after au
   const nextRed = await gate.runAllowlisted("exec.test");
   assert.equal(nextRed.exitCode, 0);
   gate.endWork();
+});
+
+test("bootstrap loop observes read-only paths and accepts synthetic fixture provenance", async (t) => {
+  const env = await fixture(t, { readOnlyPaths: ["tests"] });
+  await mkdir(path.join(env.workspace, "tests"), { recursive: true });
+  await writeFile(path.join(env.workspace, "tests", "locked.test.mjs"), "assert secure behavior;\n");
+  const result = await env.loop.run({
+    id: "synthetic-bola-1",
+    goal: "Inspect the synthetic BOLA API and its locked regression suite.",
+    allowedPaths: ["src"],
+    readOnlyPaths: ["tests"],
+    observePaths: ["src/value.mjs", "tests/locked.test.mjs"],
+    verificationCommandIds: ["fixture.verify"],
+    sourceProvenance: {
+      kind: "synthetic-security-fixture",
+      fixtureId: "bola-api",
+      target: "in-memory-bola-api",
+    },
+    budget: { maxOperations: 8, maxDurationMs: 30_000 },
+  }, async () => ({ type: "ASK_OWNER", reason: "Synthetic fixture scope inspected; awaiting owner approval." }));
+  assert.equal(result.status, "WAITING_OWNER");
+  const accepted = (await env.store.readEvents("synthetic-bola-1")).find((event) => event.type === "work.accepted");
+  assert.deepEqual(accepted.payload.allowedPaths, ["src"]);
+  assert.deepEqual(accepted.payload.readOnlyPaths, ["tests"]);
+  assert.equal(accepted.payload.sourceProvenance.fixtureId, "bola-api");
 });
