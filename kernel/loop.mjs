@@ -76,6 +76,16 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
     return store.appendEvent({ workId, type: "work.transition", payload: { state, ...payload } });
   }
 
+  async function hasUnresolvedVerifiedFinding(workId) {
+    const events = await store.readEvents(workId);
+    const verified = new Set(events.filter((event) =>
+      event.type === "red.finding_adjudicated" && event.payload?.status === "verified_finding"
+    ).map((event) => event.payload?.claimId).filter(Boolean));
+    const resolved = new Set(events.filter((event) => event.type === "red.finding_resolved")
+      .map((event) => event.payload?.claimId).filter(Boolean));
+    return [...verified].some((claimId) => !resolved.has(claimId));
+  }
+
   async function recordDecision({ workId, attempt, decisionNumber, decision, stateSummary, recentEvidence, allowedCapabilities }) {
     const operation = decision.operation ?? {};
     const evidenceRefs = recentEvidence
@@ -480,6 +490,32 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
             const reason = "Target content changed after verification; preserving the newer state and requiring owner reconciliation.";
             await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason, idempotencyKey } });
             return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, targetDigest: applied.sha256, observedDigest: committedObservation.sha256, evidenceRefs: lastResult.evidenceRefs };
+          }
+          if (await hasUnresolvedVerifiedFinding(work.id)) {
+            const reason = "An unresolved independently verified Red finding blocks Work completion.";
+            let rollback = null;
+            try {
+              const current = await gate.read(operation.path);
+              if (current.sha256 === applied.sha256) {
+                const original = await store.getArtifact(beforeRef);
+                rollback = await gate.patchCas({ path: operation.path, expectedSha256: applied.sha256, content: original });
+              }
+            } catch {
+              // Red may already have stopped/revoked the Work permit. Never
+              // bypass that stop merely to perform a best-effort rollback.
+            }
+            if (rollback?.applied) {
+              await store.appendEvent({ workId: work.id, type: "operation.rolled_back", payload: {
+                idempotencyKey, restoredSha256: rollback.sha256,
+                verificationVerdict: "INCONCLUSIVE", reason: "unresolved_verified_red_finding",
+              } });
+            }
+            await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: {
+              reason,
+              idempotencyKey,
+              rollback: rollback?.applied ? "verified" : "not_performed_or_unconfirmed",
+            } });
+            return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, evidenceRefs: lastResult.evidenceRefs };
           }
           await store.appendEvent({
             workId: work.id,
