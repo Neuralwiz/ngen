@@ -241,6 +241,25 @@ export default {
       return forwardWorkRuntime(stub, "/" + workReadMatch[2], "GET", workId, env.NGEN_OPERATOR_TOKEN);
     }
 
+    const worldAgentMatch = /^\/api\/work\/([^/]+)\/(observe|agents|agents\/register|agents\/tasks|agents\/lease|agents\/settle|agents\/message)$/.exec(url.pathname);
+    if (worldAgentMatch && ((worldAgentMatch[2] === "agents" && request.method === "GET") ||
+        (worldAgentMatch[2] !== "agents" && request.method === "POST"))) {
+      const authError = await authorizeOperator(request, env);
+      if (authError) return authError;
+      let workId;
+      try { workId = decodeURIComponent(worldAgentMatch[1]); }
+      catch { return json({ error: "invalid_work_id" }, 400); }
+      if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+      const stub = workRuntimeStub(env, workId);
+      if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
+      let body;
+      if (request.method === "POST") {
+        try { body = await readBoundedJson(request); }
+        catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+      }
+      return forwardWorkRuntime(stub, "/" + worldAgentMatch[2], request.method, workId, env.NGEN_OPERATOR_TOKEN, body);
+    }
+
     const journalMatch = /^\/internal\/v1\/work-journal\/([^/]+)\/events$/.exec(url.pathname);
     if (journalMatch) {
       let workId;
