@@ -46,6 +46,8 @@ export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handof
     <div class="browser-session-heading"><div><div class="handoff-eyebrow">CLOUDFLARE BROWSER RUN</div><h4 id="browser-session-title">Live browser handoff</h4></div><span class="browser-session-provider">SAME SESSION</span></div>
     <label class="browser-session-label" for="browser-url">Website URL</label>
     <input id="browser-url" type="url" inputmode="url" autocomplete="url" placeholder="https://example.com" maxlength="2048">
+    <label class="browser-session-label" for="browser-allowed-domains">Additional allowed hostnames (optional)</label>
+    <input id="browser-allowed-domains" type="text" maxlength="2048" placeholder="login.example.com, *.example.net">
     <label class="browser-session-label" for="browser-instructions">What needs your attention?</label>
     <input id="browser-instructions" type="text" maxlength="500" placeholder="Sign in, complete MFA, or inspect a page…">
     <div class="browser-session-actions">
@@ -57,7 +59,7 @@ export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handof
       <button id="browser-close" type="button" class="browser-secondary" hidden>Close browser</button>
     </div>
     <div class="browser-session-status" id="browser-session-status" role="status">Start a Work session to attach a real browser.</div>
-    <p class="browser-session-note">The browser is restricted to the requested HTTPS hostname. Your return is an operator confirmation; NGEN must still verify the page result independently.</p>
+    <p class="browser-session-note">The browser is restricted to explicitly allowed HTTPS hostnames. Your return is an operator confirmation; NGEN must still verify the page result independently.</p>
   </section>
   <div class="handoff-work-state" id="handoff-work-state"><div class="handoff-work-state-top"><span>WORK STATUS</span><b id="handoff-work-label">No active work</b></div><p id="handoff-work-detail">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class="handoff-work-events" id="handoff-work-events"></div></div>
   <div class="handoff-task-list" id="handoff-task-list"><div class="handoff-empty">Delegated tasks appear here when the runtime creates them.</div></div>
@@ -80,8 +82,8 @@ export const WEBAGENT_CONTROL_CSS = `
 .browser-session-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.browser-session-heading h4{margin:4px 0 0;font-size:12px;font-weight:600;letter-spacing:-.02em}
 .browser-session-provider{padding:4px 6px;border:1px solid #40513d;border-radius:5px;color:#aab99f;font-size:7px;letter-spacing:.1em}
 .browser-session-label{display:block;margin:9px 0 5px;color:#c5d0bd;font-size:9px;font-weight:600}
-#browser-url,#browser-instructions{display:block;width:100%;min-height:34px;padding:8px 9px;border:1px solid #3c4938;border-radius:7px;background:#0d120d;color:#e8eee2;font:10px/1.5 system-ui,sans-serif;outline:none}
-#browser-url:focus,#browser-instructions:focus{border-color:#9bb28b;box-shadow:0 0 0 2px #9bb28b22}
+#browser-url,#browser-instructions,#browser-allowed-domains{display:block;width:100%;min-height:34px;padding:8px 9px;border:1px solid #3c4938;border-radius:7px;background:#0d120d;color:#e8eee2;font:10px/1.5 system-ui,sans-serif;outline:none}
+#browser-url:focus,#browser-instructions:focus,#browser-allowed-domains:focus{border-color:#9bb28b;box-shadow:0 0 0 2px #9bb28b22}
 .browser-session-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.browser-session-actions button{min-height:31px;padding:0 10px;border:1px solid #63775a;border-radius:7px;background:#d7e2ce;color:#172016;font-size:9px;font-weight:650}
 .browser-session-actions .browser-secondary{background:transparent;color:#d2ddca}.browser-session-actions button:disabled{opacity:.45}
 .browser-session-actions a{align-self:center;color:#c7d9bb;font-size:9px;text-decoration:underline}
@@ -196,7 +198,7 @@ export const WEBAGENT_CONTROL_JS = `
     $('browser-start').disabled = true;
     try {
       const data = await api(browserEndpoint('start'), { method: 'POST', body: JSON.stringify({
-        url: url.toString(), allowedDomains: [url.hostname.toLowerCase()], instructions
+        url: url.toString(), allowedDomains: [...new Set([url.hostname.toLowerCase(), ...$('browser-allowed-domains').value.split(',').map(value => value.trim().toLowerCase()).filter(Boolean)])], instructions
       }) });
       browserLiveViewUrl = data.liveViewUrl || ''; browserLiveViewExpiresAt = Date.now() + 240000;
       renderBrowserState(data);
