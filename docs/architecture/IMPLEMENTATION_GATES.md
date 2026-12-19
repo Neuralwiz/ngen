@@ -28,6 +28,7 @@ exercised.
 - [x] Inter-agent messages remain untrusted, survive journal reconstruction and enter bounded planner context.
 - [x] Work-scoped operator-authenticated routes connected through Worker, Work DO,
   and the internal runtime bridge.
+- [x] Read-only World snapshot is exposed through the authenticated Work API.
 
 ## Runtime lifecycle and proof
 
@@ -74,10 +75,7 @@ exercised.
 
 ## Current evidence boundary
 
-The latest previously verified CI run before the durable lifecycle and journal-recovery
-changes passed 217 tests and the bootstrap demo. New tests were added for alarms,
-reconstruction and serialized agent mutations; their current-head CI result must be
-checked before marking those additions green.
+The latest verified code CI run (commit `b92b42bedee480dc7724a05aa8ce7433230fc940`) passed 231 tests and the end-to-end bootstrap demo (run [#50422294466](https://github.com/Neuralwiz/ngen/actions/runs/50422294466)). This run includes durable alarm supervision, journal projection recovery, filesystem/terminal/verifier observations in planner context, strict observation envelopes, journaled inter-agent handoffs in planner context, untrusted-agent prompt boundaries, unverified specialist settlements, decision provenance receipts, unresolved-Red completion gating, post-settlement API closure, and the authenticated read-only World snapshot route.
 
 The live Cloudflare Worker inspection on 2026-12-19 showed the older deployment still
 serving 100% traffic and only the version-metadata binding. It did not show the Work
