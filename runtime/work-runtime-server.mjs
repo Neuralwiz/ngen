@@ -66,7 +66,23 @@ function exactKeys(value, expected) {
 }
 
 async function prepareWorkspace() {
-  if (FIXTURE_ID !== "bola-api") throw new Error("unsupported_fixture");
+  if (WORK_MODE === "github-source") {
+    if (!Array.isArray(SOURCE_ALLOWED_PATHS) || !Array.isArray(SOURCE_READ_ONLY_PATHS) ||
+        SOURCE_ALLOWED_PATHS.length < 1 || SOURCE_ALLOWED_PATHS.length > 64 ||
+        SOURCE_READ_ONLY_PATHS.length > 64 ||
+        typeof SOURCE_EXPECTED_DIGEST !== "string" || !/^[a-f0-9]{64}$/.test(SOURCE_EXPECTED_DIGEST)) {
+      throw new Error("github_source_configuration_invalid");
+    }
+    githubWorkspace = await createGitHubWorkspaceBootstrap({
+      owner: SOURCE_OWNER, repo: SOURCE_REPO, branch: SOURCE_BRANCH,
+      commitSha: SOURCE_COMMIT_SHA, workId: WORK_ID, bridgeToken: BRIDGE_TOKEN,
+      includePaths: [...SOURCE_ALLOWED_PATHS, ...SOURCE_READ_ONLY_PATHS],
+      expectedSourceDigest: SOURCE_EXPECTED_DIGEST,
+      workspaceParent: WORKSPACE_ROOT,
+    });
+    return;
+  }
+  if (WORK_MODE !== "fixture" || FIXTURE_ID !== "bola-api") throw new Error("unsupported_fixture");
   await rm(WORKSPACE_ROOT, { recursive: true, force: true });
   await mkdir(WORKSPACE_ROOT, { recursive: true });
   const fixtureSource = "/app/fixtures/security/bola-api";
