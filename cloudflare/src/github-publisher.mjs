@@ -1,3 +1,5 @@
+import { createTrustedGitHubApiBase } from "../../kernel/github-api-url.mjs";
+
 const API_VERSION = "2026-03-10";
 const MAX_CHANGES = 128;
 const MAX_CHANGED_BYTES = 384 * 1024;
@@ -134,10 +136,7 @@ export function createGitHubPublisher({
     throw new TypeError("A short-lived GitHub installation token is required");
   }
   if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
-  const apiBase = new URL(apiBaseUrl);
-  if (apiBase.protocol !== "https:" || apiBase.username || apiBase.password || apiBase.search || apiBase.hash) {
-    throw new TypeError("GitHub API base URL must be a clean HTTPS URL");
-  }
+  const apiBase = createTrustedGitHubApiBase(apiBaseUrl);
 
   async function request(path, { method = "GET", body, allow404 = false } = {}) {
     const response = await fetchImpl(new URL(path.replace(/^\/+/, ""), apiBase), {
