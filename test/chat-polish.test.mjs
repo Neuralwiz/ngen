@@ -24,7 +24,7 @@ test("console labels request transport telemetry honestly", () => {
 test("console exposes explicit synthetic and GitHub source approval paths", () => {
   assert.doesNotMatch(CHAT_HTML, /Benchmark/);
   assert.match(CHAT_HTML, /Repository/);
-  assert.match(CHAT_HTML, /Connections/);
+  assert.match(CHAT_HTML, /API &amp; connections/);
   assert.match(CHAT_HTML, /Settings/);
   assert.match(CHAT_HTML, /menu-toggle/);
   assert.match(CHAT_HTML, /GitHub App settings/);
