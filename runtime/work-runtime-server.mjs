@@ -3,6 +3,7 @@ import { mkdir, rm, cp, copyFile } from "node:fs/promises";
 import path from "node:path";
 import { createWorkRuntime } from "./work-runtime.mjs";
 import { createGitHubWorkspaceBootstrap } from "./github-workspace-bootstrap.mjs";
+import { inspectGitHubWorkspace } from "./github-source-inspection.mjs";
 import { isAuthorizedGatewayRequest } from "../cloudflare/work-journal-protocol.mjs";
 
 const PORT = 8080;
@@ -18,6 +19,8 @@ const SOURCE_EXPECTED_DIGEST = process.env.NGEN_SOURCE_EXPECTED_DIGEST;
 const SOURCE_ALLOWED_PATHS = JSON.parse(process.env.NGEN_SOURCE_ALLOWED_PATHS || "[]");
 const SOURCE_READ_ONLY_PATHS = JSON.parse(process.env.NGEN_SOURCE_READ_ONLY_PATHS || "[]");
 let githubWorkspace = null;
+let sourceInspection = null;
+let sourceInspectionPromise = null;
 const MODEL = process.env.NGEN_MODEL || "grok-4-1-fast-reasoning";
 const WORKSPACE_ROOT = process.env.NGEN_WORK_ROOT || "/workspace";
 const CONTROL_PLANE_ORIGIN = process.env.NGEN_CONTROL_PLANE_ORIGIN || "https://ngen.cryptchat.chat";
@@ -178,10 +181,40 @@ const server = createServer(async (request, response) => {
       });
     }
 
+    if (request.method === "POST" && url.pathname === "/source/inspect") {
+      if (WORK_MODE !== "github-source" || !githubWorkspace) return sendJson(response, 404, { error: "github_source_not_loaded" });
+      let payload;
+      try { payload = JSON.parse(body.toString("utf8")); }
+      catch { return sendJson(response, 400, { error: "invalid_json" }); }
+      if (!exactKeys(payload, ["workId", "sourceManifestDigest"]) ||
+          payload.workId !== WORK_ID || payload.sourceManifestDigest !== githubWorkspace.sourceManifestDigest) {
+        return sendJson(response, 409, { error: "source_inspection_identity_mismatch" });
+      }
+      if (!sourceInspectionPromise) {
+        sourceInspectionPromise = inspectGitHubWorkspace({ workspace: githubWorkspace.workspace, workId: WORK_ID })
+          .then((result) => { sourceInspection = result; return result; })
+          .catch((error) => { sourceInspectionPromise = null; throw error; });
+      }
+      try {
+        const result = await sourceInspectionPromise;
+        return sendJson(response, 200, {
+          workId: WORK_ID,
+          sourceManifestDigest: githubWorkspace.sourceManifestDigest,
+          reportDigest: result.reportDigest,
+          report: result.report,
+          reportBytes: result.reportBytes.byteLength,
+          readOnly: true,
+          repositoryCodeExecuted: false,
+        });
+      } catch (error) {
+        return sendJson(response, 422, { error: String(error?.message ?? "source_inspection_failed").slice(0, 120) });
+      }
+    }
+
     if (request.method === "GET" && url.pathname === "/status") {
       return sendJson(response, 200, {
         workId: WORK_ID,
-        ...(WORK_MODE === "github-source" ? { mode: WORK_MODE, sourceProvenance: githubWorkspace.sourceProvenance, sourceManifestDigest: githubWorkspace.sourceManifestDigest, fileCount: githubWorkspace.workspace.fileCount, totalBytes: githubWorkspace.workspace.totalBytes } : { fixtureId: FIXTURE_ID }),
+        ...(WORK_MODE === "github-source" ? { mode: WORK_MODE, sourceProvenance: githubWorkspace.sourceProvenance, sourceManifestDigest: githubWorkspace.sourceManifestDigest, fileCount: githubWorkspace.workspace.fileCount, totalBytes: githubWorkspace.workspace.totalBytes, inspection: sourceInspection ? { status: "completed", reportDigest: sourceInspection.reportDigest, summary: sourceInspection.report.summary } : { status: "not_started" } } : { fixtureId: FIXTURE_ID }),
         runState,
         runSummary,
         providerStatus,
