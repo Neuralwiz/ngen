@@ -70,8 +70,26 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
   function restore(events = []) {
     if (!Array.isArray(events)) throw new TypeError("WorldObserver restore requires journal events");
     for (const event of events) {
-      if (event?.workId !== workId || event.type !== "world.state.changed") continue;
+      if (event?.workId !== workId) continue;
       const p = event.payload ?? {};
+      if (event.type === "world.observation.recorded") {
+        if (typeof p.evidenceDigest !== "string" || !/^[a-f0-9]{64}$/.test(p.evidenceDigest) ||
+            typeof p.observationId !== "string" || !ID.test(p.observationId) ||
+            typeof p.subject !== "string" || !ID.test(p.subject) ||
+            !KINDS.has(p.kind) || typeof p.source !== "string" || !ID.test(p.source) ||
+            !Number.isFinite(p.confidence) || !TRUST.has(p.trust) || !p.evidenceRef) {
+          throw new Error("Invalid world observation event in journal");
+        }
+        seen.add(p.evidenceDigest);
+        observations.set(p.evidenceDigest, Object.freeze({
+          schemaVersion: p.schemaVersion, workId, observationId: p.observationId, kind: p.kind,
+          source: p.source, subject: p.subject, observedAt: p.observedAt, confidence: p.confidence,
+          trust: p.trust, evidenceRef: p.evidenceRef, evidenceDigest: p.evidenceDigest,
+          eventSequence: event.sequence, eventHash: event.hash, restored: true,
+        }));
+        continue;
+      }
+      if (event.type !== "world.state.changed") continue;
       if (typeof p.subject !== "string" || typeof p.stateDigest !== "string" || !/^[a-f0-9]{64}$/.test(p.stateDigest)) {
         throw new Error("Invalid world state event in journal");
       }
