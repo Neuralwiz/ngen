@@ -290,7 +290,6 @@ export function createWorkRuntime({
 
   return Object.freeze({
     async run(input) {
-      if (activeRun) throw new Error("work_runtime_already_active");
       const work = normalizeWorkInput(input, {
         workId,
         allowedPaths: normalizedAllowedPaths,
