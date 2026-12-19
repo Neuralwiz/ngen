@@ -26,6 +26,7 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
   const agents = new Map();
   const tasks = new Map();
   const messages = new Set();
+  const messageLog = [];
   const locks = new Map();
   let mutationTail = Promise.resolve();
 
@@ -111,8 +112,9 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
       throw new TypeError("Invalid or oversized agent message");
     }
     if (messages.has(messageId) || messages.size >= MAX_MESSAGES) throw new Error("Duplicate or over-capacity agent message");
-    await emit("agent.message.sent", { messageId, from, to, taskId, kind, body, trust: "untrusted-data" });
+    const event = await emit("agent.message.sent", { messageId, from, to, taskId, kind, body, trust: "untrusted-data" });
     messages.add(messageId);
+    messageLog.push(Object.freeze({ messageId, from, to, taskId, kind, body, at: event?.at ?? now(), trust: "untrusted-data" }));
     return Object.freeze({ messageId, from, to, taskId, kind, body, trust: "untrusted-data" });
   }
 
@@ -174,8 +176,20 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
         task.lease = null;
       } else if (event.type === "agent.message.sent") {
         assertId(p.messageId, "journal messageId");
-        if (messages.size >= MAX_MESSAGES && !messages.has(p.messageId)) throw new Error("Agent message journal exceeds capacity");
+        assertId(p.from, "journal message sender");
+        assertId(p.to, "journal message recipient");
+        if (!agents.has(p.from) || !agents.has(p.to) || p.from === p.to ||
+            (p.taskId !== null && p.taskId !== undefined && !tasks.has(p.taskId)) ||
+            typeof p.kind !== "string" || !ID.test(p.kind) ||
+            typeof p.body !== "string" || !p.body.trim() || Buffer.byteLength(p.body, "utf8") > MAX_MESSAGE_BYTES ||
+            messages.size >= MAX_MESSAGES || messages.has(p.messageId)) {
+          throw new Error("Invalid or over-capacity agent message event in journal");
+        }
         messages.add(p.messageId);
+        messageLog.push(Object.freeze({
+          messageId: p.messageId, from: p.from, to: p.to, taskId: p.taskId ?? null,
+          kind: p.kind, body: p.body, at: event.at, trust: "untrusted-data",
+        }));
       }
     }
     return this;
@@ -191,8 +205,15 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
         dependencies: dependencies.slice(0, 8), state, leasedTo: lease?.agentId ?? null,
         leaseExpiresAt: lease?.expiresAt ?? null,
       })),
+      messages: messageLog.slice(-8).map((message) => ({
+        messageId: message.messageId, from: message.from, to: message.to,
+        taskId: message.taskId, kind: message.kind,
+        bodyPreview: message.body.slice(0, 512), bodyTruncated: message.body.length > 512,
+        at: message.at, trust: "untrusted-data",
+      })),
       omittedAgentCount: Math.max(0, agents.size - 8),
       omittedTaskCount: Math.max(0, tasks.size - 8),
+      omittedMessageCount: Math.max(0, messageLog.length - 8),
     });
   }
 
@@ -200,6 +221,7 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     return Object.freeze({
       agents: [...agents.values()].map((a) => ({ ...a })),
       tasks: [...tasks.values()].map((t) => ({ ...t, lease: t.lease ? { ...t.lease } : null })),
+      messages: messageLog.slice(-16).map((message) => ({ ...message, body: message.body.slice(0, 2_048), bodyTruncated: message.body.length > 2_048 })),
     });
   }
 
