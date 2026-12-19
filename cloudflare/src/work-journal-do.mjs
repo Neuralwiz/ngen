@@ -21,6 +21,8 @@ const validWorkId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,
 
 export class NgenWorkJournal {
   constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS work_journal_meta (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
