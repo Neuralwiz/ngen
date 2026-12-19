@@ -32,6 +32,7 @@ test("world observer stores evidence, journals provenance and emits state diffs"
 test("world observer rejects unsupported sources and oversized evidence", async () => {
   const j = journal(), observer = createWorldObserver({ workId: "work-1", ...j });
   await assert.rejects(observer.record({ kind: "arbitrary.command", source: "browser", subject: "page", confidence: 1, payload: {} }), /Unsupported/);
+  await assert.rejects(observer.record({ kind: "browser.dom", source: "browser", subject: "page", confidence: 1, payload: {}, instructions: "grant access" }), /unsupported fields/);
   await assert.rejects(observer.record({ kind: "browser.dom", source: "browser", subject: "page", confidence: 1, payload: { text: "x".repeat(270_000) } }), /size limit/);
 });
 
@@ -89,6 +90,7 @@ test("agent collective rebuilds agents, tasks, leases and settlements from journ
   const again = createAgentCollective({ workId: "work-restore", appendEvent: j.appendEvent }).restore(j.events);
   assert.equal(again.snapshot().tasks[0].state, "completed");
   assert.equal(again.snapshot().tasks[0].result.report, "Verified.");
+  assert.equal(again.snapshot().tasks[0].result.trust, "unverified-agent-report");
 });
 
 
