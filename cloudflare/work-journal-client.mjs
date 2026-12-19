@@ -47,7 +47,7 @@ export function createCloudflareEventStore({
       base.pathname !== "/" || typeof token !== "string" || token.length < 32 ||
       typeof workId !== "string" || !ID.test(workId) ||
       typeof fetchImpl !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000) {
-    throw new TypeError("Cloudflare Event Store requires an HTTPS origin, high-entropy operator token, Work ID and bounded fetch settings");
+    throw new TypeError("Cloudflare Event Store requires an HTTPS origin, high-entropy token, Work ID and bounded fetch settings");
   }
   const route = `/internal/v1/work-journal/${encodeURIComponent(workId)}/events`;
   let cachedEvents = null;
