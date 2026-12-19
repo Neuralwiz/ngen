@@ -269,3 +269,18 @@ Next gates:
 3. Prove the three fixed terminal presets in a disposable, digest-pinned Cloudflare Container with network denial, resource limits and confirmed teardown.
 4. Implement the Experiment Contract as the immutable authority binding research, terminal runs, snapshots, artifacts and verifier receipts.
 5. Build Reality Maps only as traceable projections of journaled measurements; they cannot be verification oracles.
+
+
+## Experiment Contract authority update (2026-12-19)
+
+Added `kernel/experiment-contract.mjs` as a canonical immutable contract. It binds the Work/Experiment/target digest, path and domain scopes, execution and verification command grants, provider identities, research and execution budgets, holdout identities, and mandatory fail-closed stop conditions.
+
+The Work loop now:
+- stores and journals the contract artifact before Research Mesh execution;
+- verifies contract read-back and journal binding before Work acceptance;
+- rejects ResearchPlans outside contract provider/domain/task/concurrency grants;
+- checks live Gate execution/verifier identities against the contract;
+- clamps Work duration, command output bytes, execution attempts and repeated-failure escalation to contract budgets;
+- requires terminal commands to be in the contract execution grant.
+
+The holdout IDs are only reserved for future Mission Twin work; no holdout evaluation has been implemented. The contract does not itself prove container isolation. Live xAI and Cloudflare provider acceptance remains outstanding.
