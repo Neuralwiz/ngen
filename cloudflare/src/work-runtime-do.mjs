@@ -363,7 +363,7 @@ export class NgenWorkRuntime {
     if (state instanceof Error) return json({ error: "work_already_prepared" }, 409);
     return json(approvalView(state), 201);
   }
-  async appendJournalEvent({ eventId, type, payload }) {
+  async appendJournalEvent({ eventId, type, at, payload }) {
     const state = await this.ctx.storage.get("work-state");
     if (!state?.workId || typeof this.env.NGEN_WORK_JOURNAL_TOKEN !== "string" ||
         this.env.NGEN_WORK_JOURNAL_TOKEN.length < 32 || !this.env.NGEN_WORK_JOURNAL) {
@@ -377,7 +377,7 @@ export class NgenWorkRuntime {
         "x-ngen-work-id": state.workId,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ eventId, workId: state.workId, type, payload }),
+      body: JSON.stringify({ eventId, workId: state.workId, type, ...(at ? { at } : {}), payload }),
     }));
     if (!response.ok) throw new Error("work_journal_append_failed");
     const result = await response.json();
@@ -560,6 +560,7 @@ export class NgenWorkRuntime {
       approvalEvent = await this.appendJournalEvent({
         eventId: "execution-approved-" + transition.state.executionSpecHash,
         type: "work.execution_approved",
+        at: transition.state.executionApprovalCreatedAt,
         payload: {
           approvalId: transition.state.executionApprovalId,
           executionSpecHash: transition.state.executionSpecHash,
@@ -762,6 +763,7 @@ export class NgenWorkRuntime {
             eventId: "source-inspection-" + inspection.reportDigest,
             workId: state.workId,
             type: "source.inspection.completed",
+            at: inspectionEventAt,
             payload: {
               source: state.sourceProvenance,
               inspection: {
@@ -814,6 +816,7 @@ export class NgenWorkRuntime {
       await this.appendJournalEvent({
         eventId: "execution-provider-prepared-" + state.executionSpecHash,
         type: "work.execution_provider_prepared",
+        at: state.executionApprovedAt,
         payload: {
           executionSpecHash: state.executionSpecHash,
           sourceDigest: state.sourceProvenance.sourceDigest,
