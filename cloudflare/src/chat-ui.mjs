@@ -356,7 +356,131 @@ async function followWorkStream(workId) {
   $('work-description').textContent=verified?'Canonical journal integrity is valid and the independent verifier recorded PASS.':('No verified PASS. Runtime status: '+(status.status||'unknown')+'; verdict: '+(status.verdict||'unknown')+'.');
   addEvent(verified?'Independent verification passed':'Work ended without verified PASS',verified?'Runtime status and journal integrity agree on PASS.':'The result remains non-PASS until independently evidenced.','done');
 }
-$('run-fixture').addEventListener('click',startFixtureWork);
+function parsePathList(value) {
+  return [...new Set(String(value || '').split(',').map(part => part.trim()).filter(Boolean))];
+}
+function openGitHubModal() {
+  $('repo-error').textContent='';
+  $('repo-modal').hidden=false;
+  $('repo-owner').focus();
+}
+function closeGitHubModal() { $('repo-modal').hidden=true; }
+function addGitHubApprovalCard(result, paths) {
+  const card=document.createElement('section');
+  card.className='work-approval';
+  const heading=document.createElement('b'); heading.textContent='Approval required · pinned GitHub source';
+  const detail=document.createElement('p');
+  detail.textContent='Repository: '+result.source.owner+'/'+result.source.repo+' · Branch: '+result.source.ref+' · Commit: '+result.source.commitSha+' · Files: '+result.source.fileCount+' · Bytes: '+result.source.totalBytes+'. Potential repair paths: '+paths.allowed.join(', ')+'. Read-only: '+paths.readOnly.join(', ')+'. No repository code will run in this phase.';
+  const actions=document.createElement('div'); actions.className='work-approval-actions';
+  const approve=document.createElement('button'); approve.type='button'; approve.textContent='Approve read-only inspection';
+  const close=document.createElement('button'); close.type='button'; close.textContent='Close';
+  actions.append(approve,close); card.append(heading,detail,actions); $('messages').append(card); scrollBottom();
+  close.addEventListener('click',()=>card.remove(),{once:true});
+  approve.addEventListener('click',async()=>{
+    approve.disabled=true; close.disabled=true; approve.textContent='Starting inspection…';
+    let accepted=false;
+    try {
+      const response=await fetch('/api/work/'+encodeURIComponent(result.workId)+'/approve',{
+        method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},
+        body:JSON.stringify({approvalId:result.approvalId,specHash:result.specHash})
+      });
+      const receipt=await response.json().catch(()=>({}));
+      if(!response.ok||receipt.accepted!==true) throw new Error(receipt.error||'github_source_approval_failed');
+      accepted=true; card.remove();
+      $('work-state').textContent='SOURCE MATERIALIZING'; $('work-title').textContent=result.source.owner+'/'+result.source.repo;
+      $('work-description').textContent='The exact approved commit is being materialized and inspected read-only. Waiting for R2 read-back and the canonical journal receipt.';
+      $('proof-state').textContent='SOURCE REVIEW';
+      addEvent('GitHub source approved','Approval bound to commit '+result.source.commitSha+'. Repository code execution remains disabled.','done');
+      await followGitHubInspection(result.workId,result.source);
+    } catch(error) {
+      approve.disabled=false; close.disabled=false; approve.textContent='Retry read-only approval';
+      $('work-state').textContent=accepted?'INSPECTION INTERRUPTED':'APPROVAL FAILED';
+      $('work-description').textContent=error.message;
+      addEvent('GitHub inspection not verified',error.message,'done');
+    }
+  });
+}
+async function followGitHubInspection(workId, source) {
+  let lastStatus='';
+  for(let attempt=0;attempt<120;attempt++) {
+    const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
+    const status=await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(status.error||status.journal||'github_work_status_unavailable');
+    if(status.status!==lastStatus) {
+      lastStatus=status.status;
+      addEvent('Work · '+status.status,'Pinned commit '+source.commitSha.slice(0,12)+' · journal events '+(status.eventCount??0),'active');
+      $('work-state').textContent=status.status;
+    }
+    if(status.status==='SOURCE_INSPECTION_FAILED'||status.status==='START_FAILED') throw new Error(status.errorCode||status.status);
+    if(status.status==='SOURCE_INSPECTED') {
+      if(status.integrity?.valid!==true||status.source?.inspection?.verificationStatus!=='PASS'||status.source?.inspection?.evidenceReadBackVerified!==true) {
+        throw new Error('source_inspection_receipt_incomplete');
+      }
+      const evidenceResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/evidence',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
+      const evidence=await evidenceResponse.json().catch(()=>({}));
+      if(!evidenceResponse.ok||evidence.verification?.status!=='PASS'||evidence.reportDigest!==status.source.inspection.reportDigest) {
+        throw new Error(evidence.error||'source_evidence_readback_failed');
+      }
+      const report=evidence.report, summary=report.summary||{}, analysis=report.analysis||{};
+      const packageInfo=(summary.packageManifests||[]).map(item=>item.name||item.path).join(', ')||'No package manifest detected';
+      const entrypoints=(analysis.entrypointCandidates||[]).map(item=>item.path).slice(0,12).join(', ')||'No conventional entrypoint candidate';
+      const card=document.createElement('section'); card.className='repo-result';
+      const heading=document.createElement('b'); heading.textContent='Read-only repository map · evidence verified';
+      const detail=document.createElement('p');
+      detail.textContent='Commit '+source.commitSha+' · '+summary.fileCount+' files · '+summary.totalBytes+' bytes. Languages: '+Object.entries(summary.languageCounts||{}).map(([name,count])=>name+' '+count).join(', ')+'. Packages: '+packageInfo+'. Import observations: '+(analysis.importEdges||[]).length+'. Analysis classification: '+(analysis.status||'unknown')+'.';
+      const entry=document.createElement('p'); entry.textContent='Entrypoint candidates: '+entrypoints;
+      const receipt=document.createElement('p'); receipt.innerHTML='R2 SHA-256: <code>'+safe(evidence.reportDigest)+'</code><br>Journal hash: <code>'+safe(status.source.inspection.journalHash)+'</code>';
+      card.append(heading,detail,entry,receipt); $('messages').append(card); scrollBottom();
+      $('work-state').textContent='SOURCE INSPECTED'; $('work-title').textContent=source.owner+'/'+source.repo;
+      $('work-description').textContent='Pinned source inventory verified against the approved manifest. Static import map is heuristic only; no bug or security finding has been proven.';
+      $('proof-state').textContent='SOURCE VERIFIED';
+      $('proof-runtime').textContent='Read-only inspection · journal valid';
+      addEvent('R2 evidence read-back verified','Report '+evidence.reportDigest+' is present in R2 and bound to journal sequence '+status.source.inspection.journalSequence+'.','done');
+      addEvent('Repository map ready','Entrypoints, dependencies, tests and heuristic import edges are available for the next analysis phase.','done');
+      return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,1500));
+  }
+  throw new Error('github_source_inspection_timeout');
+}
+async function startGitHubInspection(event) {
+  event?.preventDefault();
+  if(busy||!authToken) { if(!authToken) showAuth(); return; }
+  const owner=$('repo-owner').value.trim(), repo=$('repo-name').value.trim(), branch=$('repo-branch').value.trim();
+  const goal=$('repo-goal').value.trim(), allowed=parsePathList($('repo-write-paths').value), readOnly=parsePathList($('repo-read-paths').value);
+  if(!/^[A-Za-z0-9_.-]{1,100}$/.test(owner)||!/^[A-Za-z0-9_.-]{1,100}$/.test(repo)||!branch||!goal||!allowed.length||!readOnly.length) {
+    $('repo-error').textContent='Enter a valid owner, repository, branch, objective and at least one path in each scope.';
+    return;
+  }
+  $('repo-submit').disabled=true; $('repo-submit').textContent='Resolving branch…'; $('repo-error').textContent='';
+  $('work-state').textContent='PREPARING SOURCE'; $('work-title').textContent=owner+'/'+repo;
+  $('work-description').textContent='Resolving the selected branch to an exact commit and building an approval preview. No source has been read yet.';
+  addEvent('GitHub inspection requested','Preparing a commit-pinned, read-only source review for '+owner+'/'+repo+'.','active');
+  try {
+    const response=await fetch('/api/work/prepare-github',{
+      method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},
+      body:JSON.stringify({
+        goal,owner,repo,branch,allowedPaths:allowed,readOnlyPaths:readOnly,
+        observePaths:[...new Set([...allowed,...readOnly])],
+        budget:{maxOperations:8,maxDurationMs:30000}
+      })
+    });
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(result.error||'github_source_prepare_failed');
+    if(result.status!=='AWAITING_APPROVAL'||!result.approvalRequired||!result.approvalId||!result.specHash||!result.source?.commitSha) {
+      throw new Error('github_source_approval_preview_incomplete');
+    }
+    closeGitHubModal();
+    $('work-state').textContent='AWAITING APPROVAL'; $('proof-state').textContent='NOT STARTED';
+    $('work-description').textContent='Review the exact repository, commit and read/write scopes before approving.';
+    addEvent('Pinned source ready','Branch resolved to '+result.source.commitSha+'. Approval is required before materialization.','done');
+    addGitHubApprovalCard(result,{allowed,readOnly});
+  } catch(error) {
+    $('work-state').textContent='NOT STARTED'; $('work-description').textContent=error.message;
+    $('repo-error').textContent=error.message; addEvent('GitHub source not prepared',error.message,'done');
+  } finally { $('repo-submit').disabled=false; $('repo-submit').innerHTML='Prepare source review <span>→</span>'; }
+}
+$('run-fixture').addEventListener('click',startFixtureWork);\n$('inspect-github').addEventListener('click',openGitHubModal);\n$('repo-cancel').addEventListener('click',closeGitHubModal);\n$('repo-close').addEventListener('click',closeGitHubModal);\n$('repo-form').addEventListener('submit',startGitHubInspection);
 $('send-button').addEventListener('click',()=>busy?controller?.abort():sendMessage($('composer').value));
 $('composer').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage($('composer').value)}});
 $('composer').addEventListener('input',()=>{const el=$('composer');el.style.height='auto';el.style.height=Math.min(el.scrollHeight,160)+'px'});
