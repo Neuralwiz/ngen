@@ -35,7 +35,7 @@ export function projectWorkStatus(snapshot) {
   return {state:"unknown",label:"Unrecognized state"};
 }
 export function projectWorkEvents(events) {
-  const labels={"browser.session.started":"Browser session started","browser.handoff.requested":"Human browser takeover requested","browser.handoff.returned":"Browser control returned","browser.handoff.blocked":"Human step needs review","browser.session.closed":"Browser session closed","work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
+  const labels={"browser.session.started":"Browser session started","browser.handoff.requested":"Human browser takeover requested","browser.handoff.returned":"Browser control returned","browser.handoff.blocked":"Human step needs review","browser.session.closed":"Browser session closed","browser.session.failed":"Browser session failed","work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
   const seen=new Set();
   return (Array.isArray(events)?events:[]).filter(e=>e&&Number.isSafeInteger(e.sequence)&&typeof e.type==="string"&&labels[e.type]&&!seen.has(e.sequence)&&seen.add(e.sequence)).slice(-8).map(e=>({sequence:e.sequence,label:labels[e.type],at:typeof e.at==="string"?e.at:null}));
 }
@@ -59,7 +59,7 @@ export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handof
       <button id="browser-close" type="button" class="browser-secondary" hidden>Close browser</button>
     </div>
     <div class="browser-session-status" id="browser-session-status" role="status">Start a Work session to attach a real browser.</div>
-    <p class="browser-session-note">The browser is restricted to explicitly allowed HTTPS hostnames. Your return is an operator confirmation; NGEN must still verify the page result independently.</p>
+    <p class="browser-session-note">This starts an isolated browser for this Work; it does not run agent steps by itself. Only explicitly allowed HTTPS hostnames are reachable. Your return is an operator confirmation, not proof.</p>
   </section>
   <div class="handoff-work-state" id="handoff-work-state"><div class="handoff-work-state-top"><span>WORK STATUS</span><b id="handoff-work-label">No active work</b></div><p id="handoff-work-detail">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class="handoff-work-events" id="handoff-work-events"></div></div>
   <div class="handoff-task-list" id="handoff-task-list"><div class="handoff-empty">Delegated tasks appear here when the runtime creates them.</div></div>
@@ -159,7 +159,7 @@ export const WEBAGENT_CONTROL_JS = `
     const labels = {
       IDLE: 'No browser session is attached to this Work.',
       RUNNING: 'Browser ready · ' + (data.hostname || 'allowlisted host') + ' · take over when you need to intervene.',
-      WAITING_FOR_HUMAN: 'Waiting for you · NGEN has paused this browser handoff.',
+      WAITING_FOR_HUMAN: 'Waiting for you · the live browser is ready for manual control.',
       OPERATOR_RETURNED: 'You returned control · same browser session preserved · independent verification pending.',
       NEEDS_REVIEW: 'Human step was not completed · browser session preserved for review.',
       CLOSING: 'Closing browser session · waiting for Cloudflare to confirm shutdown.',
