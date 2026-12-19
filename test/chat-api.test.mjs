@@ -58,20 +58,20 @@ test("operator auth rejects bearer tokens and requires a Cloudflare Access asser
   assert.equal(await isAuthorizedOperatorRequest(new Request("https://ngen.test/api/chat"),{NGEN_OPERATOR_TOKEN:token}),false);
 });
 
-test("status exposes configuration booleans, never secret material",async()=>{
+test("status exposes only non-secret configuration state",async()=>{
   const response=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{XAI_API_KEY:"xai-test-key-long-enough",NGEN_OPERATOR_TOKEN:token});
   const body=await response.json();
   assert.equal(body.xaiConfigured,true);
   const shortKeyResponse=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{XAI_API_KEY:"secret",NGEN_OPERATOR_TOKEN:token});
   assert.equal((await shortKeyResponse.json()).xaiConfigured,false);
-  assert.equal(body.operatorConfigured,true);
+  assert.equal("operatorConfigured" in body,false);
   assert.equal(body.authenticated,false);
   assert.equal(body.runtime.workGatewayConfigured,false);
   assert.equal(body.runtime.executionProviderConfigured,false);
   assert.equal(JSON.stringify(body).includes("secret"),false);
 });
 
-test("chat fails closed before contacting xAI when operator auth is missing",async()=>{
+test("chat fails closed before contacting xAI when the Access session is missing",async()=>{
   let called=false;
   const response=await handleChatRequest(new Request("https://ngen.test/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({messages})}),{XAI_API_KEY:"xai-test-key"},{fetchImpl:async()=>{called=true}});
   assert.equal(response.status,401);
