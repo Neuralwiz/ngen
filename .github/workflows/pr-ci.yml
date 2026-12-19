@@ -29,12 +29,3 @@ jobs:
         run: npm run test:ci
       - name: Validate Worker and Container bundle
         run: npm run cloudflare:dry-run
-      - name: Locate Wrangler's verified upload output
-        run: find .wrangler -type f -printf '%p %s bytes\n' | sort
-      - name: Preserve the verified Worker build output
-        uses: actions/upload-artifact@v4
-        with:
-          name: ngen-worker-bundle-${{ github.sha }}
-          path: .wrangler/
-          if-no-files-found: error
-          retention-days: 1
