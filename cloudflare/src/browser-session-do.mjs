@@ -11,8 +11,8 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
 const validWorkId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 const validHost = (value) => typeof value === "string" &&
   value.length <= 253 &&
-  !/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(value) &&
-  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(value);
+  !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) &&
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(value);
 const validAllowedHost = (value) => {
   const host = typeof value === "string" && value.startsWith("*.") ? value.slice(2) : value;
   return validHost(host);
