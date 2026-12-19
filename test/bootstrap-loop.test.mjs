@@ -1061,3 +1061,63 @@ test("World observation adapters cannot return unbounded observations or run wit
   });
   await assert.rejects(() => noObserver.run(work("world-no-observer-1"), async () => ({ type: "ASK_OWNER", reason: "blocked" })), /World Observer/);
 });
+
+
+test("an unresolved independently verified Red finding blocks PASS and rolls back a verified candidate", async (t) => {
+  const env = await fixture(t);
+  let findingAdded = false;
+  const store = {
+    ...env.store,
+    async appendEvent(event) {
+      const result = await env.store.appendEvent(event);
+      if (event.type === "verification.completed" && !findingAdded) {
+        findingAdded = true;
+        await env.store.appendEvent({
+          workId: event.workId,
+          type: "red.finding_adjudicated",
+          payload: { claimId: "red-claim-1", status: "verified_finding", adjudicationReceiptDigest: "f".repeat(64) },
+        });
+      }
+      return result;
+    },
+  };
+  const loop = createBootstrapLoop({ store, gate: env.gate, maxAttempts: 1, maxDecisions: 2 });
+  const result = await loop.run(work("red-block-1"), patchDecision());
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+  const events = await env.store.readEvents("red-block-1");
+  assert.ok(events.some((event) => event.type === "red.finding_adjudicated"));
+  assert.ok(events.some((event) => event.type === "operation.rolled_back" && event.payload.reason === "unresolved_verified_red_finding"));
+  assert.equal(events.some((event) => event.type === "work.completed"), false);
+});
+
+test("a resolved Red finding no longer blocks the canonical completion path", async (t) => {
+  const env = await fixture(t);
+  let findingAdded = false;
+  const store = {
+    ...env.store,
+    async appendEvent(event) {
+      const result = await env.store.appendEvent(event);
+      if (event.type === "verification.completed" && !findingAdded) {
+        findingAdded = true;
+        await env.store.appendEvent({
+          workId: event.workId,
+          type: "red.finding_adjudicated",
+          payload: { claimId: "red-claim-2", status: "verified_finding", adjudicationReceiptDigest: "e".repeat(64) },
+        });
+        await env.store.appendEvent({
+          workId: event.workId,
+          type: "red.finding_resolved",
+          payload: { claimId: "red-claim-2", resolutionEvidenceDigest: "d".repeat(64) },
+        });
+      }
+      return result;
+    },
+  };
+  const loop = createBootstrapLoop({ store, gate: env.gate, maxAttempts: 1, maxDecisions: 2 });
+  const result = await loop.run(work("red-resolved-1"), patchDecision());
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(result.verdict, "PASS");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 2;\n");
+});
