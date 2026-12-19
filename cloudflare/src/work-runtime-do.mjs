@@ -1391,12 +1391,19 @@ export class NgenWorkRuntime {
       return json({
         workId: state.workId, status, verdict,
         approvalRequired: status === "AWAITING_APPROVAL" || status === "AWAITING_EXECUTION_APPROVAL",
+        approvalId: state.approvalId ?? null,
+        specHash: state.specHash ?? null,
+        approvalExpiresAt: state.approvalExpiresAt ?? null,
+        scope: state.approvalSpec ? approvalView(state).scope : null,
+        connection: state.connection ?? null,
         executionApprovalRequired: status === "AWAITING_EXECUTION_APPROVAL",
         executionApprovalId: state.executionApprovalId ?? null,
         executionSpecHash: state.executionSpecHash ?? null,
         goal: state.workSpec.goal,
         source: {
-          ...state.sourceProvenance, fileCount: state.sourceManifest.files.length,
+          ...state.sourceProvenance,
+          branch: state.sourceProvenance.ref,
+          fileCount: state.sourceManifest.files.length,
           totalBytes: state.sourceManifest.totalBytes,
           materialized: Boolean(state.materializedAt),
           materializedAt: state.materializedAt ?? null,
@@ -1439,7 +1446,16 @@ export class NgenWorkRuntime {
       approvalRequired: status === "AWAITING_APPROVAL",
       goal: state.workSpec.goal,
       source: state.sourceKind === "connection"
-        ? { kind: "connection", provider: state.connectionProvider }
+        ? {
+            kind: "connection",
+            provider: state.connectionProvider,
+            ...(state.pendingGitHubRequest ? {
+              pending: true,
+              owner: state.pendingGitHubRequest.owner,
+              repo: state.pendingGitHubRequest.repo,
+              branch: state.pendingGitHubRequest.branch,
+            } : {}),
+          }
         : { kind: state.sourceKind || "fixture" },
       connection: state.connection ?? null,
       fixtureId: state.fixtureId,
