@@ -278,6 +278,8 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(statusPayload.source.materialized, true);
   assert.equal(statusPayload.source.inspected, true);
   assert.equal(statusPayload.source.inspection.verificationStatus, "PASS");
+  assert.equal(statusPayload.source.inspection.analysis.status, "HEURISTIC_NOT_EXECUTED");
+  assert.equal(statusPayload.source.inspection.analysis.method, "bounded-static-pattern-scan.v1");
   assert.equal(statusPayload.eventCount, 1);
   assert.equal(statusPayload.lastEvent, "source.inspection.completed");
   assert.equal(statusPayload.integrity.valid, true);
