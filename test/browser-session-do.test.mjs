@@ -11,6 +11,7 @@ function harness({ journalOk = true, sessionAlive = true } = {}) {
   const events = [];
   const calls = [];
   let live = sessionAlive;
+  let handoffActive = false;
   let target = { id: "target-123", type: "page", title: "Example", url: "https://example.com/login" };
   const browser = {
     async acquire(options) { calls.push({ method: "acquire", options }); return { sessionId: "session-secret-id" }; },
@@ -21,6 +22,13 @@ function harness({ journalOk = true, sessionAlive = true } = {}) {
     async getLiveView(sessionId, options) { calls.push({ method: "getLiveView", sessionId, options }); return { devtoolsFrontendUrl: "https://live.browser.run/ui/view?jwt=secret" }; },
     async script(code, options) {
       calls.push({ method: "script", code, options });
+      if (code.includes("Cloudflare.handoff")) {
+        handoffActive = true;
+        return Response.json({ success: true, result: { handoffId: "handoff-123" } });
+      }
+      if (code.includes("Cloudflare.getHandoffState")) {
+        return Response.json({ success: true, result: { active: handoffActive, handoffId: handoffActive ? "handoff-123" : null } });
+      }
       return Response.json({ success: true, result: {
         title: "Example",
         url: "https://example.com/login",
@@ -56,7 +64,7 @@ function harness({ journalOk = true, sessionAlive = true } = {}) {
     NGEN_WORK_JOURNAL: journal,
     NGEN_BROWSER: browser,
   };
-  return { instance: new NgenBrowserSession(ctx, env), values, events, calls, setTarget(value) { target = value; }, setLive(value) { live = value; } };
+  return { instance: new NgenBrowserSession(ctx, env), values, events, calls, setTarget(value) { target = value; }, setLive(value) { live = value; }, setHandoffActive(value) { handoffActive = value; } };
 }
 
 function request(path, { method = "GET", body, work = workId, auth = token } = {}) {
@@ -144,6 +152,12 @@ test("handoff issues a short-lived Live View URL and records explicit human retu
   assert.equal(data.liveViewUrl.includes("jwt=secret"), true);
   assert.equal(h.events.at(-1).payload.instructionProvided, true);
   assert.equal(JSON.stringify(h.events).includes("Complete login"), false);
+  const premature = await h.instance.fetch(request("/resume", {
+    method: "POST", body: { outcome: "done" },
+  }));
+  assert.equal(premature.status, 409);
+  assert.equal((await premature.json()).error, "browser_handoff_still_active");
+  h.setHandoffActive(false);
   const resumed = await h.instance.fetch(request("/resume", {
     method: "POST", body: { outcome: "done" },
   }));
@@ -154,6 +168,8 @@ test("handoff issues a short-lived Live View URL and records explicit human retu
   assert.equal(result.agentVerification, "required");
   assert.equal(result.verification, "pending_agent_verification");
   assert.equal(h.events.at(-1).type, "browser.handoff.returned");
+  assert.equal(h.events.at(-1).payload.handoffId, "handoff-123");
+  assert.equal(h.events.at(-1).payload.cloudflareHandoffActive, false);
 });
 
 test("browser session rejects a resumed page outside its immutable allowlist", async () => {
@@ -165,6 +181,7 @@ test("browser session rejects a resumed page outside its immutable allowlist", a
   await h.instance.fetch(request("/handoff", {
     method: "POST", body: { instructions: "Complete login." },
   }));
+  h.setHandoffActive(false);
   h.setTarget({ id: "target-123", type: "page", title: "Unexpected", url: "https://outside.example/" });
   const response = await h.instance.fetch(request("/resume", { method: "POST", body: { outcome: "done" } }));
   assert.equal(response.status, 403);
