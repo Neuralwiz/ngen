@@ -103,7 +103,8 @@ test("internal capabilities reject malformed, tampered and long-lived bearer val
   assert.equal(await isAuthorizedInternalCapability(valid, token, {
     audience: "work-journal", workId, scope: "journal:append",
   }), true);
-  const tampered = capability.slice(0, -1) + (capability.endsWith("A") ? "B" : "A");
+  const [prefix, payload, signature] = capability.split(".");
+  const tampered = `${prefix}.${payload}.${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`;
   assert.equal(await isAuthorizedInternalCapability(new Request("https://ngen.internal/events", {
     method: "POST", headers: { ...headers, authorization: "Bearer " + tampered },
   }), token, { audience: "work-journal", workId, scope: "journal:append" }), false);
