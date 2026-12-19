@@ -44,14 +44,16 @@ export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handof
   <div class="handoff-summary" id="handoff-summary" role="status">Waiting for an active Work session.</div>
   <section class="browser-session" id="browser-session" aria-labelledby="browser-session-title">
     <div class="browser-session-heading"><div><div class="handoff-eyebrow">CLOUDFLARE BROWSER RUN</div><h4 id="browser-session-title">Live browser handoff</h4></div><span class="browser-session-provider">SAME SESSION</span></div>
-    <label class="browser-session-label" for="browser-url">Website URL</label>
-    <input id="browser-url" type="url" inputmode="url" autocomplete="url" placeholder="https://example.com" maxlength="2048">
-    <label class="browser-session-label" for="browser-allowed-domains">Additional allowed hostnames (optional)</label>
-    <input id="browser-allowed-domains" type="text" maxlength="2048" placeholder="login.example.com, *.example.net">
-    <label class="browser-session-label" for="browser-instructions">What needs your attention?</label>
-    <input id="browser-instructions" type="text" maxlength="500" placeholder="Sign in, complete MFA, or inspect a page…">
+    <div id="browser-manual-controls">
+      <label class="browser-session-label" for="browser-url">Website URL</label>
+      <input id="browser-url" type="url" inputmode="url" autocomplete="url" placeholder="https://example.com" maxlength="2048">
+      <label class="browser-session-label" for="browser-allowed-domains">Additional allowed hostnames (optional)</label>
+      <input id="browser-allowed-domains" type="text" maxlength="2048" placeholder="login.example.com, *.example.net">
+      <label class="browser-session-label" for="browser-instructions">What needs your attention?</label>
+      <input id="browser-instructions" type="text" maxlength="500" placeholder="Sign in, complete MFA, or inspect a page…">
+      <div class="browser-session-actions"><button id="browser-start" type="button" class="browser-primary">Start browser</button></div>
+    </div>
     <div class="browser-session-actions">
-      <button id="browser-start" type="button" class="browser-primary">Start browser</button>
       <button id="browser-takeover" type="button" class="browser-secondary" hidden>Take over live browser</button>
       <a id="browser-live-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open live browser ↗</a>
       <button id="browser-return" type="button" class="browser-primary" hidden>I’m done — return to NGEN</button>
@@ -61,7 +63,7 @@ export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handof
     </div>
     <div class="browser-session-status" id="browser-session-status" role="status">Start a Work session to attach a real browser.</div>
     <pre class="browser-inspection" id="browser-inspection" hidden></pre>
-    <p class="browser-session-note">This starts an isolated browser for this Work; it does not run agent steps by itself. Only explicitly allowed HTTPS hostnames are reachable. Choose Done or Failed in Live View first, then confirm the same outcome here. Your return is not proof.</p>
+    <p class="browser-session-note" id="browser-session-note">This starts an isolated browser for this Work; it does not run agent steps by itself. Only explicitly allowed HTTPS hostnames are reachable. Choose Done or Failed in Live View first, then confirm the same outcome here. Your return is not proof.</p>
   </section>
   <div class="handoff-work-state" id="handoff-work-state"><div class="handoff-work-state-top"><span>WORK STATUS</span><b id="handoff-work-label">No active work</b></div><p id="handoff-work-detail">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class="handoff-work-events" id="handoff-work-events"></div></div>
   <div class="handoff-task-list" id="handoff-task-list"><div class="handoff-empty">Delegated tasks appear here when the runtime creates them.</div></div>
