@@ -307,6 +307,10 @@ export default {
       try { workId = decodeURIComponent(browserSessionMatch[1]); }
       catch { return json({ error: "invalid_work_id" }, 400); }
       if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+      const workStub = workRuntimeStub(env, workId);
+      if (!workStub) return json({ error: "work_runtime_not_configured" }, 503);
+      const workStatus = await forwardWorkRuntime(workStub, "/status", "GET", workId, env.NGEN_OPERATOR_TOKEN);
+      if (!workStatus.ok) return workStatus;
       if (!env.NGEN_BROWSER_SESSIONS) return json({ error: "browser_session_runtime_not_configured" }, 503);
       let body;
       if (["start", "handoff", "resume"].includes(action)) {
