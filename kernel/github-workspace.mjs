@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, open, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createWorkspaceSnapshot } from "./workspace-snapshot.mjs";
+import { createTrustedGitHubApiBase } from "./github-api-url.mjs";
 
 const DEFAULT_LIMITS = Object.freeze({
   maxFiles: 3_000,
@@ -132,10 +133,7 @@ export function createGitHubWorkspaceAdapter({
   }
   if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
   if (!limits || typeof limits !== "object" || Array.isArray(limits)) throw new TypeError("limits must be an object");
-  const apiBase = new URL(apiBaseUrl);
-  if (apiBase.protocol !== "https:" || apiBase.username || apiBase.password || apiBase.search || apiBase.hash) {
-    throw new TypeError("GitHub API base URL must be a clean HTTPS URL");
-  }
+  const apiBase = createTrustedGitHubApiBase(apiBaseUrl);
   const maxFiles = positiveLimit(limits.maxFiles ?? DEFAULT_LIMITS.maxFiles, "maxFiles");
   const maxFileBytes = positiveLimit(limits.maxFileBytes ?? DEFAULT_LIMITS.maxFileBytes, "maxFileBytes");
   const maxTotalBytes = positiveLimit(limits.maxTotalBytes ?? DEFAULT_LIMITS.maxTotalBytes, "maxTotalBytes");
