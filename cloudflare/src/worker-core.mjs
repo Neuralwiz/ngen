@@ -408,7 +408,7 @@ export default {
       return json({
         service: "NGEN",
         version,
-        architecture: "verified-autonomous-execution",
+        architecture: "approval-gated-work-runtime",
         model: {
           provider: "xai",
           configured: typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length > 0,
