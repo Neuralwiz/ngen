@@ -35,7 +35,7 @@ export function projectWorkStatus(snapshot) {
   return {state:"unknown",label:"Unrecognized state"};
 }
 export function projectWorkEvents(events) {
-  const labels={"browser.session.started":"Browser session started","browser.handoff.requested":"Human browser takeover requested","browser.handoff.returned":"Browser control returned","browser.handoff.blocked":"Human step needs review","browser.session.closed":"Browser session closed","browser.session.failed":"Browser session failed","work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
+  const labels={"browser.session.started":"Browser session started","browser.handoff.requested":"Human browser takeover requested","browser.handoff.returned":"Browser control returned","browser.handoff.blocked":"Human step needs review","browser.session.closed":"Browser session closed","browser.session.failed":"Browser session failed","browser.page.observed":"Browser page observed","work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
   const seen=new Set();
   return (Array.isArray(events)?events:[]).filter(e=>e&&Number.isSafeInteger(e.sequence)&&typeof e.type==="string"&&labels[e.type]&&!seen.has(e.sequence)&&seen.add(e.sequence)).slice(-8).map(e=>({sequence:e.sequence,label:labels[e.type],at:typeof e.at==="string"?e.at:null}));
 }
@@ -57,8 +57,10 @@ export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handof
       <button id="browser-return" type="button" class="browser-primary" hidden>I’m done — return to NGEN</button>
       <button id="browser-blocked" type="button" class="browser-secondary" hidden>Couldn’t complete</button>
       <button id="browser-close" type="button" class="browser-secondary" hidden>Close browser</button>
+      <button id="browser-inspect" type="button" class="browser-secondary" hidden>Inspect current page</button>
     </div>
     <div class="browser-session-status" id="browser-session-status" role="status">Start a Work session to attach a real browser.</div>
+    <pre class="browser-inspection" id="browser-inspection" hidden></pre>
     <p class="browser-session-note">This starts an isolated browser for this Work; it does not run agent steps by itself. Only explicitly allowed HTTPS hostnames are reachable. Your return is an operator confirmation, not proof.</p>
   </section>
   <div class="handoff-work-state" id="handoff-work-state"><div class="handoff-work-state-top"><span>WORK STATUS</span><b id="handoff-work-label">No active work</b></div><p id="handoff-work-detail">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class="handoff-work-events" id="handoff-work-events"></div></div>
@@ -88,7 +90,7 @@ export const WEBAGENT_CONTROL_CSS = `
 .browser-session-actions .browser-secondary{background:transparent;color:#d2ddca}.browser-session-actions button:disabled{opacity:.45}
 .browser-session-actions a{align-self:center;color:#c7d9bb;font-size:9px;text-decoration:underline}
 .browser-session-status{margin-top:9px;color:#b1bea8;font-size:9px;line-height:1.5}.browser-session-status[data-state="error"]{color:#e2a39b}.browser-session-status[data-state="verified"]{color:#b7d4a6}
-.browser-session-note{margin:8px 0 0;color:#84917f;font-size:8px;line-height:1.55}
+.browser-session-note{margin:8px 0 0;color:#84917f;font-size:8px;line-height:1.55}.browser-inspection{max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:9px 0 0;padding:9px;border:1px solid #39483a;border-radius:7px;background:#0b100b;color:#cbd6c4;font:8px/1.5 ui-monospace,monospace}
 
 .handoff-work-state{margin:10px 0;padding:10px;border:1px solid #394333;border-radius:9px;background:#11160f}.handoff-work-state-top{display:flex;align-items:center;justify-content:space-between;gap:8px}.handoff-work-state-top span{font-size:8px;letter-spacing:.1em;color:#9eae94}.handoff-work-state-top b{font-size:9px;color:#dce7d4}.handoff-work-state p{margin:7px 0 0;color:#9ca995;font-size:9px;line-height:1.55}.handoff-work-events{display:grid;gap:4px;margin-top:8px}.handoff-work-event{display:flex;justify-content:space-between;gap:8px;color:#9ba795;font-size:8px;line-height:1.45}.handoff-work-event span:last-child{flex:none;color:#71806a;font-variant-numeric:tabular-nums}.handoff-work-state[data-state="verified"]{border-color:#647a55}.handoff-work-state[data-state="failed"]{border-color:#79534c}.handoff-task{padding:10px;border:1px solid #394333;border-radius:9px;background:#11160f}.handoff-task-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .handoff-task-title{font-size:11px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}.handoff-task-state{flex:none;color:#a8b79c;font-size:8px;letter-spacing:.08em;text-transform:uppercase}
@@ -126,7 +128,7 @@ export const WEBAGENT_CONTROL_JS = `
   const leaseKey = (taskId) => 'ngen.operatorLease.' + workId + '.' + taskId;
   function switchWorkId(next) {
     if (typeof next !== 'string' || !next) return;
-    if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); browserLiveViewUrl = ''; browserLiveViewExpiresAt = 0; }
+    if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); browserLiveViewUrl = ''; browserLiveViewExpiresAt = 0; $('browser-inspection').hidden = true; $('browser-inspection').textContent = ''; }
     workId = next; sessionStorage.setItem('ngen.activeWorkId', workId);
   }
   function message(value, error) { summary.textContent = value; summary.style.color = error ? '#e2a39b' : ''; }
@@ -154,6 +156,7 @@ export const WEBAGENT_CONTROL_JS = `
     $('browser-return').hidden = state !== 'WAITING_FOR_HUMAN';
     $('browser-blocked').hidden = state !== 'WAITING_FOR_HUMAN';
     $('browser-close').hidden = !activeSession;
+    $('browser-inspect').hidden = !activeSession;
     $('browser-live-link').hidden = !browserLiveViewUrl || !['RUNNING', 'WAITING_FOR_HUMAN'].includes(state);
     $('browser-live-link').href = browserLiveViewUrl || '#';
     const labels = {
@@ -241,6 +244,27 @@ export const WEBAGENT_CONTROL_JS = `
       if (!data.closureVerified) browserMessage('Close requested, but remote closure is not yet verified. The session remains reserved.', 'error');
     } catch (error) { browserMessage('Browser closure could not be verified: ' + error.message, 'error'); }
     finally { $('browser-close').disabled = false; }
+  }
+  async function inspectBrowser() {
+    $('browser-inspect').disabled = true;
+    try {
+      const data = await api(browserEndpoint('inspect'), { method: 'POST', body: JSON.stringify({}) });
+      const observation = data.observation;
+      const view = {
+        title: observation.title,
+        url: observation.url,
+        textSha256: observation.textSha256,
+        trust: observation.trust,
+        independentVerification: observation.independentVerification,
+        pageText: observation.text,
+        controls: observation.controls,
+      };
+      $('browser-inspection').textContent = JSON.stringify(view, null, 2);
+      $('browser-inspection').hidden = false;
+      browserMessage('Read-only page observation captured and journaled. Page content remains untrusted until independently checked.', 'normal');
+      await refresh();
+    } catch (error) { browserMessage('Page inspection failed: ' + error.message, 'error'); }
+    finally { $('browser-inspect').disabled = false; }
   }
   function button(label, fn) { const b=document.createElement('button'); b.type='button'; b.textContent=label; b.addEventListener('click',fn); return b; }
   function render() {
@@ -333,6 +357,7 @@ export const WEBAGENT_CONTROL_JS = `
   $('browser-return').addEventListener('click',()=>returnFromBrowser('done'));
   $('browser-blocked').addEventListener('click',()=>returnFromBrowser('blocked'));
   $('browser-close').addEventListener('click',closeBrowser);
+  $('browser-inspect').addEventListener('click',inspectBrowser);
   $('handoff-complete').addEventListener('click',()=>settle('completed'));
   $('handoff-inconclusive').addEventListener('click',()=>settle('inconclusive'));
   $('handoff-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(packet());message('Handoff packet copied · explicitly marked unverified.');}catch{message('Clipboard unavailable in this browser session.',true);}});
