@@ -65,7 +65,7 @@ export const CHAT_HTML = `<!doctype html>
   <aside class="activity-panel" id="activity-panel">
     <div class="activity-header"><div><div class="panel-eyebrow">OBSERVABILITY</div><h2>Live activity</h2></div><span class="live-badge"><i></i> LIVE</span></div>
     <div class="work-card"><div class="work-card-top"><span class="work-symbol">◈</span><span class="work-state" id="work-state">IDLE</span></div><b id="work-title">No active work</b><p id="work-description">Chat requests are not Work objects. Runtime integration is still pending.</p></div>
-    <div class="timeline-heading"><span>REQUEST TRACE</span><span id="event-total">0 events</span></div>
+    <div class="timeline-heading"><span>CHAT TRACE</span><span id="event-total">0 events</span></div>
     <div class="timeline" id="timeline"><div class="timeline-empty">Waiting for your first message.</div></div>
     <div class="proof-card"><div class="proof-card-head"><span>PROOF STATUS</span><span class="proof-neutral" id="proof-state">NOT STARTED</span></div><div class="proof-row"><span>Model response</span><b id="proof-model">—</b></div><div class="proof-row"><span>Runtime execution</span><b class="muted" id="proof-runtime">Not connected</b></div><div class="proof-row"><span>Independent verifier</span><b class="muted">Not started</b></div><div class="proof-row"><span>Evidence receipt</span><b class="muted">None</b></div></div>
     <div class="panel-foot"><span class="shield">⛨</span><span>Claims are not proof.<br><b>Receipts decide what is real.</b></span></div>
@@ -205,7 +205,7 @@ async function sendMessage(value) {
           const data=line.slice(5).trim(); if(!data || data==='[DONE]') continue;
           let packet; try{packet=JSON.parse(data)}catch{continue}
           if(packet.type==='ngen.activity') {
-            addEvent(packet.title || 'Runtime activity',packet.detail || 'Worker activity event.',packet.state || 'done');
+            addEvent(packet.title || 'Model activity',packet.detail || 'Chat response event.',packet.state || 'done');
             continue;
           }
           const delta=packet.choices?.[0]?.delta?.content;
@@ -253,7 +253,7 @@ $('auth-form').addEventListener('submit',async event=>{
 $('send-button').addEventListener('click',()=>busy?controller?.abort():sendMessage($('composer').value));
 $('composer').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage($('composer').value)}});
 $('composer').addEventListener('input',()=>{const el=$('composer');el.style.height='auto';el.style.height=Math.min(el.scrollHeight,160)+'px'});
-$('clear-button').addEventListener('click',()=>{if(busy)controller?.abort();messages.length=0;$('messages').replaceChildren();$('welcome').hidden=false;$('timeline').innerHTML='<div class="timeline-empty">Waiting for your first message.</div>';eventCount=0;$('event-total').textContent='0 events';$('activity-count').textContent='0';$('work-state').textContent='IDLE';$('work-title').textContent='No active work';$('work-description').textContent='Start a conversation to see the model and runtime activity here.';$('proof-state').textContent='NOT STARTED'});
+$('clear-button').addEventListener('click',()=>{if(busy)controller?.abort();messages.length=0;$('messages').replaceChildren();$('welcome').hidden=false;$('timeline').innerHTML='<div class="timeline-empty">Waiting for your first message.</div>';eventCount=0;$('event-total').textContent='0 events';$('activity-count').textContent='0';$('work-state').textContent='IDLE';$('work-title').textContent='No active work';$('work-description').textContent='Chat responses appear here. Work execution and repository repair are not connected to this surface yet.';$('proof-state').textContent='NOT STARTED'});
 $('new-work').addEventListener('click',()=>$('clear-button').click());
 $('activity-toggle').addEventListener('click',()=>$('activity-panel').classList.toggle('open'));
 $('activity-nav').addEventListener('click',()=>$('activity-panel').classList.toggle('open'));
