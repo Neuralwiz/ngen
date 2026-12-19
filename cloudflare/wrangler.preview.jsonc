@@ -4,6 +4,9 @@
   "main": "src/index.mjs",
   "compatibility_date": "2026-12-18",
   "workers_dev": true,
+  "vars": {
+    "NGEN_ENVIRONMENT": "preview"
+  },
   "limits": {
     "cpu_ms": 30000
   },
