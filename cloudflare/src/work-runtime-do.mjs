@@ -264,9 +264,11 @@ export class NgenWorkRuntime {
     }).catch((error) => error);
     if (result instanceof Error) return json({ error: "work_already_prepared" }, 409);
     try {
-      await this.appendJournalEvent("connection.started", {
-        provider: "github",
-        status: "AWAITING_CONNECTION",
+      await this.appendJournalEvent({
+        eventId: "connection-started-" + crypto.randomUUID(),
+        type: "connection.started",
+        at: new Date().toISOString(),
+        payload: { provider: "github", status: "AWAITING_CONNECTION" },
       });
     } catch {
       await this.ctx.storage.delete("work-state");
@@ -325,11 +327,16 @@ export class NgenWorkRuntime {
       connectedAt: new Date().toISOString(),
     };
     try {
-      await this.appendJournalEvent("connection.completed", {
-        provider: "github",
-        accountLogin: input.accountLogin,
-        appSlug: input.appSlug,
-        repositorySelection: input.repositorySelection,
+      await this.appendJournalEvent({
+        eventId: "connection-completed-" + crypto.randomUUID(),
+        type: "connection.completed",
+        at: new Date().toISOString(),
+        payload: {
+          provider: "github",
+          accountLogin: input.accountLogin,
+          appSlug: input.appSlug,
+          repositorySelection: input.repositorySelection,
+        },
       });
     } catch {
       return json({ error: "connection_journal_unavailable" }, 503);
