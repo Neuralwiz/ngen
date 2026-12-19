@@ -603,6 +603,8 @@ export function createBootstrapLoop({
             ...worldContext.observations.map((observation) => observation.evidenceRef).filter(Boolean),
           ],
           allowedCapabilities: [
+            "fs.list",
+            "fs.read",
             "fs.patch_cas",
             ...(executionCommandIds.length > 0 ? ["exec.run_allowlisted", "terminal.run"] : []),
           ],
@@ -631,7 +633,44 @@ export function createBootstrapLoop({
         assertOnlyKeys(decision, ["type", "operation"], "PROPOSE_OP");
         const operation = decision.operation;
         await recordDecision({ workId: work.id, attempt: attempts + 1, decisionNumber: decisions, decision, ...decisionContext });
-        assertOnlyKeys(operation, ["capability", "path", "expectedSha256", "content", "commandId", "mode"], "PROPOSE_OP.operation");
+        assertOnlyKeys(operation, ["capability", "path", "expectedSha256", "content", "commandId", "mode", "maxEntries"], "PROPOSE_OP.operation");
+        if (operation?.capability === "fs.list" || operation?.capability === "fs.read") {
+          const listing = operation.capability === "fs.list";
+          assertOnlyKeys(operation, listing ? ["capability", "path", "maxEntries"] : ["capability", "path"], listing ? "fs.list operation" : "fs.read operation");
+          if (typeof operation.path !== "string" || !operation.path || (listing && (!Number.isSafeInteger(operation.maxEntries) || operation.maxEntries < 1 || operation.maxEntries > 200))) throw new TypeError("Invalid filesystem discovery operation");
+          gate.ensureCapacity(1);
+          const idempotencyKey = sha256(canonicalJson({ workId: work.id, attempt: attempts + 1, capability: operation.capability, path: operation.path, ...(listing ? { maxEntries: operation.maxEntries } : {}) }));
+          await store.appendEvent({ workId: work.id, type: "operation.started", payload: { idempotencyKey, capability: operation.capability, path: operation.path, ...(listing ? { maxEntries: operation.maxEntries } : {}) } });
+          try {
+            const result = listing ? await gate.list(operation.path, { maxEntries: operation.maxEntries }) : await gate.read(operation.path);
+            let evidenceRef;
+            let evidenceDigest;
+            let preview;
+            let byteLength;
+            if (listing) {
+              const serialized = JSON.stringify({ schemaVersion: "ngen.filesystem-list.v1", workId: work.id, ...result });
+              evidenceDigest = sha256(serialized);
+              byteLength = Buffer.byteLength(serialized);
+              evidenceRef = await store.putArtifact(serialized, { mediaType: "application/vnd.ngen.filesystem-list+json" });
+              preview = serialized.slice(0, 8_000);
+            } else {
+              evidenceDigest = result.sha256;
+              byteLength = result.byteLength;
+              evidenceRef = await store.putArtifact(result.bytes, { mediaType: "application/octet-stream" });
+              try { preview = new TextDecoder("utf-8", { fatal: true }).decode(result.bytes).slice(0, 8_000); }
+              catch { preview = "[Binary file: content stored as evidence; UTF-8 preview unavailable]"; }
+            }
+            await store.appendEvent({ workId: work.id, type: "operation.settled", payload: { idempotencyKey, capability: operation.capability, path: operation.path, outcome: "observed", evidenceRef, evidenceDigest, byteLength, ...(listing ? { entryCount: result.entries.length, truncated: result.truncated } : {}) } });
+            lastExecutionResult = { capability: operation.capability, outcome: "observed", path: operation.path, preview, evidenceRef, evidenceDigest, byteLength, ...(listing ? { entryCount: result.entries.length, truncated: result.truncated } : {}) };
+            if (worldObserver?.record) await worldObserver.record({ kind: listing ? "filesystem.directory" : "filesystem.file", source: "execution-gate", subject: "path-" + sha256(operation.path).slice(0, 32), confidence: 1, trust: "untrusted", payload: { capability: operation.capability, path: operation.path, evidenceRef, evidenceDigest, byteLength, preview: preview.slice(0, 512), ...(listing ? { entryCount: result.entries.length, truncated: result.truncated } : {}) } });
+          } catch (error) {
+            const reason = String(error?.message ?? "filesystem_observation_failed").slice(0, 500);
+            await store.appendEvent({ workId: work.id, type: "operation.settled", payload: { idempotencyKey, capability: operation.capability, path: operation.path, outcome: "inconclusive", error: reason } });
+            lastExecutionResult = { capability: operation.capability, outcome: "inconclusive", path: operation.path, error: reason };
+          }
+          attempts += 1;
+          continue;
+        }
         if (operation?.capability === "exec.run_allowlisted" || operation?.capability === "terminal.run") {
           const terminal = operation.capability === "terminal.run";
           assertOnlyKeys(operation, terminal ? ["capability", "commandId", "mode"] : ["capability", "commandId"],

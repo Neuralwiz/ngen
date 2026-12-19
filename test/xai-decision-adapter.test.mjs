@@ -102,3 +102,15 @@ test("decision adapter enforces the response byte ceiling before JSON parsing", 
   });
   await assert.rejects(() => oversized({ stateSummary, allowedCapabilities }), /response exceeded the size limit/);
 });
+
+test("decision adapter accepts bounded adaptive filesystem discovery operations", () => {
+  const list = { type: "PROPOSE_OP", operation: { capability: "fs.list", path: "repository/src", maxEntries: 75 } };
+  const read = { type: "PROPOSE_OP", operation: { capability: "fs.read", path: "repository/src/index.mjs" } };
+  assert.deepEqual(validateXaiDecision(list, ["fs.list"]), list);
+  assert.deepEqual(validateXaiDecision(read, ["fs.read"]), read);
+});
+
+test("decision adapter rejects unbounded filesystem discovery proposals", () => {
+  assert.throws(() => validateXaiDecision({ type: "PROPOSE_OP", operation: { capability: "fs.list", path: "repository", maxEntries: 201 } }, ["fs.list"]), /Invalid fs.list/);
+  assert.throws(() => validateXaiDecision({ type: "PROPOSE_OP", operation: { capability: "fs.read", path: "repository/README.md", extra: true } }, ["fs.read"]), /Invalid fs.read/);
+});

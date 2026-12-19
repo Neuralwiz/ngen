@@ -4,7 +4,7 @@ import { createWorkspaceSnapshot, verifyWorkspaceSnapshot } from "./workspace-sn
 import { assertAdversarialStopDecision } from "./adversarial-policy.mjs";
 import { canonicalJson } from "./store.mjs";
 import { spawn } from "node:child_process";
-import { lstat, open, readFile, realpath, rename, rm } from "node:fs/promises";
+import { lstat, open, opendir, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -284,6 +284,37 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, readOnlyPaths
     return { path: normalized, bytes, sha256: digest(bytes), byteLength: bytes.byteLength };
   }
 
+  async function list(relativePath, { maxEntries = 100 } = {}) {
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > 200) throw new TypeError("Directory listing maxEntries must be between 1 and 200");
+    const normalized = assertPathGranted(relativePath, { readOnly: true });
+    consumeOperation();
+    const root = await realpath(rootInput);
+    const candidate = path.resolve(root, normalized);
+    if (!isWithin(root, candidate)) throw new Error("Directory path escapes the granted workspace");
+    const actual = await realpath(candidate);
+    if (!isWithin(root, actual)) throw new Error("Directory symlink escapes the granted workspace");
+    const stat = await lstat(candidate);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("Only regular, non-symlink directories can be listed");
+    const directory = await opendir(candidate);
+    const entries = [];
+    let truncated = false;
+    for await (const entry of directory) {
+      const childPath = normalized + "/" + entry.name;
+      const segments = childPath.toLowerCase().split("/");
+      const sensitive = segments.some((segment) => segment === ".git" || segment === ".ssh" || segment === ".aws" || segment === "secrets" || segment === "credentials" || segment === ".env" || segment.startsWith(".env.") || /(^|[-_.])(credential|credentials|secret|token)([-_.]|$)/i.test(segment) || /\.(pem|key|p12|pfx)$/i.test(segment));
+      if (sensitive) continue;
+      if (entries.length >= maxEntries) { truncated = true; break; }
+      const child = path.join(candidate, entry.name);
+      const childStat = await lstat(child);
+      let kind = "other";
+      if (childStat.isSymbolicLink()) kind = "symlink";
+      else if (childStat.isDirectory()) kind = "directory";
+      else if (childStat.isFile()) kind = "file";
+      entries.push({ name: entry.name, path: childPath, kind, ...(kind === "file" ? { byteLength: childStat.size } : {}), executable: kind === "file" ? Boolean(childStat.mode & 0o111) : false });
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    return { path: normalized, entries, truncated };
+  }
   async function patchCas({ path: relativePath, expectedSha256, content }) {
     const normalized = assertPathGranted(relativePath);
     if (scopeAllows(protectedPathScopes, normalized)) throw new Error(`Path is protected from agent writes: ${normalized}`);
@@ -667,5 +698,5 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, readOnlyPaths
     });
   }
 
-  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, resumeAfterAdversarialAdjudication, endWork, hasCommand, getCommandMode, getProviderIdentities });
+  return Object.freeze({ beginWork, read, list, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, resumeAfterAdversarialAdjudication, endWork, hasCommand, getCommandMode, getProviderIdentities });
 }

@@ -120,8 +120,8 @@ function createRuntime(githubWorkSpec = null) {
       verificationCommandIds: githubWorkSpec.verificationCommandIds,
       sourceProvenance: githubWorkspace.sourceProvenance,
       limits: githubWorkSpec.budget,
-      maxAttempts: 2,
-      maxDecisions: 4,
+      maxAttempts: 8,
+      maxDecisions: 12,
       model: MODEL,
     });
   }
