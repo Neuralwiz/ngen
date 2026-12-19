@@ -39,7 +39,7 @@ const provider = {
       sources: [{
         sourceId, url: "https://docs.example.com/api", title: "Official API",
         domain: "docs.example.com", retrievedAt: "2026-12-19T00:00:01.000Z",
-        contentScope: "provider_excerpt", contentDigest: digest("API excerpt"), excerpt: "The API requires a stable identifier.",
+        contentScope: "provider_excerpt", contentDigest: digest("The API requires a stable identifier."), excerpt: "The API requires a stable identifier.",
       }],
       claims: [{
         claimId, text: "The API requires a stable identifier.", status: "supported",
