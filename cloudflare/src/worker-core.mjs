@@ -242,7 +242,7 @@ export default {
     }
 
     const worldAgentMatch = /^\/api\/work\/([^/]+)\/(observe|agents|agents\/register|agents\/tasks|agents\/lease|agents\/settle|agents\/message)$/.exec(url.pathname);
-    if (worldAgentMatch && ((worldAgentMatch[2] === "agents" && request.method === "GET") ||
+    if (worldAgentMatch && (((worldAgentMatch[2] === "agents" || worldAgentMatch[2] === "world") && request.method === "GET") ||
         (worldAgentMatch[2] !== "agents" && request.method === "POST"))) {
       const authError = await authorizeOperator(request, env);
       if (authError) return authError;
