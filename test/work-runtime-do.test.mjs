@@ -13,15 +13,21 @@ const image = `registry.example/ngen/work-runtime@sha256:${"a".repeat(64)}`;
 
 function makeInspectionPayload(state) {
   const files = state.sourceManifest.files.map((entry) => {
-    const extension = entry.path.endsWith(".mjs") ? ".mjs" : ".md";
-    const language = extension === ".mjs" ? "javascript" : "markdown";
-    const category = extension === ".mjs" ? "source" : "documentation";
+    const extension = entry.path.endsWith(".mjs") ? ".mjs" : entry.path.endsWith(".json") ? ".json" : ".md";
+    const language = extension === ".mjs" ? "javascript" : extension === ".json" ? "json" : "markdown";
+    const category = entry.path.startsWith("test/") ? "test" :
+      entry.path.startsWith("docs/") ? "documentation" :
+      entry.path === "package.json" ? "configuration" : "source";
     return { ...entry, sha256: "f".repeat(64), extension, language, category };
   });
+  const countBy = (field) => {
+    const counts = Object.create(null);
+    for (const file of files) counts[file[field]] = (counts[file[field]] ?? 0) + 1;
+    return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
+  };
   const report = {
     schemaVersion: "ngen.github-source-inspection.v1",
     workId,
-    generatedAt: "2026-12-19T00:00:00.000Z",
     source: {
       kind: "github", owner: state.sourceProvenance.owner, repo: state.sourceProvenance.repo,
       ref: state.sourceProvenance.ref, commitSha: state.sourceProvenance.commitSha,
@@ -35,10 +41,10 @@ function makeInspectionPayload(state) {
     summary: {
       fileCount: files.length,
       totalBytes: files.reduce((sum, file) => sum + file.byteLength, 0),
-      topLevelEntries: ["docs", "src"],
-      extensionCounts: { ".md": 1, ".mjs": 1 },
-      languageCounts: { javascript: 1, markdown: 1 },
-      categoryCounts: { documentation: 1, source: 1 },
+      topLevelEntries: [...new Set(files.map((file) => file.path.split("/")[0]))].sort(),
+      extensionCounts: countBy("extension"),
+      languageCounts: countBy("language"),
+      categoryCounts: countBy("category"),
       packageManifests: [],
     },
     files,
@@ -85,7 +91,24 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
             const state = values.get("work-state");
             return Response.json(makeInspectionPayload(state));
           }
-          if (pathname === "/run") return new Response(JSON.stringify({ accepted: true }), { status: 202 });
+          if (pathname === "/execution/prepare") {
+            const payload = JSON.parse(init.body);
+            return Response.json({
+              workId, ready: true, executionEnabled: true,
+              networkAccess: false, credentialsAccess: false,
+              executionCommandIds: payload.executionCommandIds,
+              verificationCommandIds: payload.verificationCommandIds,
+              commandContracts: payload.commandContracts,
+              providerStatus: {
+                executionProvider: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "a".repeat(64) },
+                verificationProvider: { id: "cloudflare.verification-container", version: "1.0.0", runtimeDigest: "b".repeat(64) },
+              },
+            });
+          }
+          if (pathname === "/run") {
+            runtimeState = "RUNNING";
+            return new Response(JSON.stringify({ accepted: true }), { status: 202 });
+          }
           return Response.json({ error: "not_found" }, { status: 404 });
         },
       };
@@ -108,6 +131,8 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
               tree: [
                 { type: "blob", path: "src/index.mjs", sha: "c".repeat(40), size: 12, mode: "100644" },
                 { type: "blob", path: "docs/README.md", sha: "d".repeat(40), size: 8, mode: "100644" },
+                { type: "blob", path: "test/index.test.mjs", sha: "f".repeat(40), size: 16, mode: "100644" },
+                { type: "blob", path: "package.json", sha: "1".repeat(40), size: 20, mode: "100644" },
                 { type: "blob", path: ".env", sha: "e".repeat(40), size: 3, mode: "100644" },
               ],
             });
@@ -199,18 +224,18 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   const response = await h.runtime.fetch(apiRequest("/prepare-github", "POST", {
     workId, goal: "Inspect this repository and identify a reproducible defect.",
     owner: "acme", repo: "demo", branch: "main", commitSha: "a".repeat(40),
-    allowedPaths: ["src"], readOnlyPaths: ["docs"],
-    observePaths: ["src/index.mjs", "docs/README.md"],
+    allowedPaths: ["src"], readOnlyPaths: ["docs", "test", "package.json"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
     budget: { maxOperations: 8, maxDurationMs: 30000 },
   }));
   assert.equal(response.status, 201);
   const approval = await response.json();
   assert.equal(approval.status, "AWAITING_APPROVAL");
   assert.equal(approval.source.commitSha, "a".repeat(40));
-  assert.equal(approval.source.fileCount, 2);
+  assert.equal(approval.source.fileCount, 4);
   assert.equal(approval.scope.sourceProvenance.kind, "github");
   assert.deepEqual(approval.scope.writablePaths, ["src"]);
-  assert.deepEqual(approval.scope.readOnlyPaths, ["docs"]);
+  assert.deepEqual(approval.scope.readOnlyPaths, ["docs", "package.json", "test"]);
   assert.equal("bridgeToken" in approval, false);
   const state = h.values.get("work-state");
   assert.equal(state.sourceManifest.files.some((file) => file.path === ".env"), false);
@@ -234,6 +259,7 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(h.startOptions.env.NGEN_WORK_MODE, "github-source");
   assert.equal(h.startOptions.env.NGEN_SOURCE_COMMIT_SHA, "a".repeat(40));
   assert.equal(h.startOptions.env.NGEN_SOURCE_EXPECTED_DIGEST, state.sourceProvenance.sourceDigest);
+  assert.equal(h.startOptions.env.NGEN_SOURCE_GOAL, "Inspect this repository and identify a reproducible defect.");
   assert.equal("NGEN_MODEL" in h.startOptions.env, false);
   assert.deepEqual(h.intercepts.map((item) => item.host), ["github.internal"]);
   assert.ok(h.exportProps.some((entry) => entry.name === "GitHubReadGateway"));
@@ -250,6 +276,78 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(evidencePayload.verification.status, "PASS");
   assert.equal(evidencePayload.report.schemaVersion, "ngen.github-source-inspection.v1");
   assert.equal(evidencePayload.reportDigest, statusPayload.source.inspection.reportDigest);
+
+  const executionPlan = await h.runtime.fetch(apiRequest("/prepare-execution", "POST", {
+    allowedPaths: ["src"],
+    readOnlyPaths: ["docs", "package.json", "test"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+    executionCommandIds: ["ngen.github.node-tests"],
+    verificationCommandIds: ["ngen.github.node-tests"],
+  }));
+  assert.equal(executionPlan.status, 201);
+  const plan = await executionPlan.json();
+  assert.equal(plan.status, "AWAITING_EXECUTION_APPROVAL");
+  assert.equal(plan.approvalRequired, true);
+  assert.deepEqual(plan.scope.executionCommands, ["ngen.github.node-tests"]);
+  assert.deepEqual(plan.scope.verificationCommands, ["ngen.github.node-tests"]);
+  assert.equal(plan.scope.networkAccess, false);
+  assert.equal(plan.scope.credentialsAccess, false);
+  assert.equal(plan.scope.githubWrites, false);
+  assert.equal(plan.scope.testPolicy, "node-test-runner-no-dependency-install");
+  assert.equal(plan.scope.dependencyInstallAllowed, false);
+  assert.equal(plan.scope.packageManagerCommandsAllowed, false);
+  assert.equal(plan.scope.verificationProviderDistinct, true);
+  assert.equal(plan.scope.commandContracts.execution.definition.executable, "node");
+  assert.deepEqual(plan.scope.commandContracts.execution.definition.args, ["--test"]);
+  assert.equal(plan.scope.commandContracts.execution.digest.length, 64);
+  assert.equal(plan.scope.commandContracts.verification.digest.length, 64);
+  const duplicatePlanResponse = await h.runtime.fetch(apiRequest("/prepare-execution", "POST", {
+    allowedPaths: ["src"],
+    readOnlyPaths: ["docs", "package.json", "test"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+    executionCommandIds: ["ngen.github.node-tests"],
+    verificationCommandIds: ["ngen.github.node-tests"],
+  }));
+  assert.equal(duplicatePlanResponse.status, 200);
+  const duplicatePlan = await duplicatePlanResponse.json();
+  assert.equal(duplicatePlan.duplicate, true);
+  assert.equal(duplicatePlan.approvalId, plan.approvalId);
+  assert.equal(duplicatePlan.specHash, plan.specHash);
+
+  const wrongExecutionApproval = await h.runtime.fetch(apiRequest("/approve-execution", "POST", {
+    workId, approvalId: plan.approvalId, specHash: "0".repeat(64),
+  }));
+  assert.equal(wrongExecutionApproval.status, 404);
+
+  const executionApproved = await h.runtime.fetch(apiRequest("/approve-execution", "POST", {
+    workId, approvalId: plan.approvalId, specHash: plan.specHash,
+  }));
+  assert.equal(executionApproved.status, 202);
+  await Promise.all(h.background);
+  assert.equal(h.values.get("work-state").status, "RUNNING");
+  assert.ok(h.proxiedPaths.includes("/execution/prepare"));
+  assert.ok(h.proxiedPaths.includes("/run"));
+  assert.deepEqual(h.intercepts.map((item) => item.host).sort(), [
+    "execution.internal", "github.internal", "journal.internal", "snapshot.internal",
+    "verification.internal", "xai.internal",
+  ]);
+  const runningStatusResponse = await h.runtime.fetch(apiRequest("/status", "GET"));
+  assert.equal(runningStatusResponse.status, 200);
+  const runningStatus = await runningStatusResponse.json();
+  assert.equal(runningStatus.status, "RUNNING");
+  assert.equal(runningStatus.eventCount, 3);
+  assert.equal(runningStatus.lastEvent, "work.execution_provider_prepared");
+  assert.equal(runningStatus.integrity.valid, true);
+  assert.equal(runningStatus.execution.providerStatus.identities.execution.id, "cloudflare.do-container");
+  assert.equal(runningStatus.execution.providerStatus.identities.verification.id, "cloudflare.verification-container");
+  const duplicateApproval = await h.runtime.fetch(apiRequest("/approve-execution", "POST", {
+    workId, approvalId: plan.approvalId, specHash: plan.specHash,
+  }));
+  assert.equal(duplicateApproval.status, 202);
+  assert.equal((await duplicateApproval.json()).duplicate, true);
+  assert.equal(h.journalReceipts.length, 3);
 });
 
 test("GitHub source preparation rejects branch movement and overlapping scopes", async () => {
@@ -435,4 +533,50 @@ test("Work Durable Object proxies read-only World snapshots only while the appro
   const denied = await stopped.runtime.fetch(apiRequest("/world", "GET"));
   assert.equal(denied.status, 409);
   assert.equal((await denied.json()).error, "work_runtime_not_running");
+});
+
+test("GitHub execution refuses zero-test snapshots and writable test suites", async () => {
+  const noTests = makeHarness();
+  const preparedNoTests = await noTests.runtime.fetch(apiRequest("/prepare-github", "POST", {
+    workId, goal: "Inspect repository.", owner: "acme", repo: "demo", branch: "main",
+    commitSha: "a".repeat(40), allowedPaths: ["src"], readOnlyPaths: ["docs"],
+    observePaths: ["src/index.mjs", "docs/README.md"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+  }));
+  const noTestsApproval = await preparedNoTests.json();
+  await noTests.runtime.fetch(apiRequest("/approve", "POST", {
+    workId, approvalId: noTestsApproval.approvalId, specHash: noTestsApproval.specHash,
+  }));
+  await Promise.all(noTests.background);
+  const noTestsPlan = await noTests.runtime.fetch(apiRequest("/prepare-execution", "POST", {
+    allowedPaths: ["src"], readOnlyPaths: ["docs"],
+    observePaths: ["src/index.mjs", "docs/README.md"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+    executionCommandIds: ["ngen.github.node-tests"],
+    verificationCommandIds: ["ngen.github.node-tests"],
+  }));
+  assert.equal(noTestsPlan.status, 400);
+  assert.equal((await noTestsPlan.json()).error, "github_node_tests_require_pinned_test_files");
+
+  const writableTests = makeHarness();
+  const preparedWritable = await writableTests.runtime.fetch(apiRequest("/prepare-github", "POST", {
+    workId, goal: "Inspect repository.", owner: "acme", repo: "demo", branch: "main",
+    commitSha: "a".repeat(40), allowedPaths: ["src", "test"], readOnlyPaths: ["docs", "package.json"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+  }));
+  const writableApproval = await preparedWritable.json();
+  await writableTests.runtime.fetch(apiRequest("/approve", "POST", {
+    workId, approvalId: writableApproval.approvalId, specHash: writableApproval.specHash,
+  }));
+  await Promise.all(writableTests.background);
+  const writablePlan = await writableTests.runtime.fetch(apiRequest("/prepare-execution", "POST", {
+    allowedPaths: ["src", "test"], readOnlyPaths: ["docs", "package.json"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+    executionCommandIds: ["ngen.github.node-tests"],
+    verificationCommandIds: ["ngen.github.node-tests"],
+  }));
+  assert.equal(writablePlan.status, 400);
+  assert.equal((await writablePlan.json()).error, "github_test_files_must_be_read_only");
 });

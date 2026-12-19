@@ -1,10 +1,13 @@
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { mkdir, rm, cp, copyFile } from "node:fs/promises";
 import path from "node:path";
 import { createWorkRuntime } from "./work-runtime.mjs";
 import { createGitHubWorkspaceBootstrap } from "./github-workspace-bootstrap.mjs";
 import { inspectGitHubWorkspace } from "./github-source-inspection.mjs";
-import { isAuthorizedGatewayRequest } from "../cloudflare/work-journal-protocol.mjs";
+import { REMOTE_EXECUTION_COMMANDS } from "../cloudflare/src/remote-command-registry.mjs";
+import { REMOTE_VERIFICATION_COMMANDS } from "../cloudflare/src/verification-command-registry.mjs";
+import { canonicalJson, isAuthorizedGatewayRequest } from "../cloudflare/work-journal-protocol.mjs";
 
 const PORT = 8080;
 const WORK_ID = process.env.NGEN_WORK_ID;
@@ -16,6 +19,7 @@ const SOURCE_REPO = process.env.NGEN_SOURCE_REPO;
 const SOURCE_BRANCH = process.env.NGEN_SOURCE_BRANCH;
 const SOURCE_COMMIT_SHA = process.env.NGEN_SOURCE_COMMIT_SHA;
 const SOURCE_EXPECTED_DIGEST = process.env.NGEN_SOURCE_EXPECTED_DIGEST;
+const SOURCE_GOAL = process.env.NGEN_SOURCE_GOAL;
 const SOURCE_ALLOWED_PATHS = JSON.parse(process.env.NGEN_SOURCE_ALLOWED_PATHS || "[]");
 const SOURCE_READ_ONLY_PATHS = JSON.parse(process.env.NGEN_SOURCE_READ_ONLY_PATHS || "[]");
 let githubWorkspace = null;
@@ -97,7 +101,30 @@ async function prepareWorkspace() {
   await copyFile("/app/test/security/bola-api.test.mjs", testTarget);
 }
 
-function createRuntime() {
+function createRuntime(githubWorkSpec = null) {
+  if (WORK_MODE === "github-source") {
+    if (!githubWorkspace || !githubWorkSpec) throw new Error("github_execution_spec_required");
+    const commands = { ...REMOTE_EXECUTION_COMMANDS, ...REMOTE_VERIFICATION_COMMANDS };
+    return createWorkRuntime({
+      endpoint: CONTROL_PLANE_ORIGIN,
+      bridgeToken: BRIDGE_TOKEN,
+      workId: WORK_ID,
+      workspaceRoot: githubWorkspace.workspace.workspaceRoot,
+      allowedPaths: githubWorkSpec.allowedPaths,
+      readOnlyPaths: githubWorkSpec.readOnlyPaths,
+      observePaths: githubWorkSpec.observePaths,
+      protectedPaths: githubWorkSpec.readOnlyPaths,
+      snapshotReadOnlyPaths: githubWorkSpec.readOnlyPaths,
+      commands,
+      executionCommandIds: githubWorkSpec.executionCommandIds,
+      verificationCommandIds: githubWorkSpec.verificationCommandIds,
+      sourceProvenance: githubWorkspace.sourceProvenance,
+      limits: githubWorkSpec.budget,
+      maxAttempts: 2,
+      maxDecisions: 4,
+      model: MODEL,
+    });
+  }
   return createWorkRuntime({
     endpoint: CONTROL_PLANE_ORIGIN,
     bridgeToken: BRIDGE_TOKEN,
@@ -149,8 +176,8 @@ if (typeof WORK_ID !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(WORK_ID) ||
 }
 
 await prepareWorkspace();
-const runtime = WORK_MODE === "github-source" ? null : createRuntime();
-const providerStatus = runtime ? await runtime.status() : null;
+let runtime = WORK_MODE === "github-source" ? null : createRuntime();
+let providerStatus = runtime ? await runtime.status() : null;
 
 let runState = WORK_MODE === "github-source" ? "SOURCE_READY" : "READY";
 let runSummary = null;
@@ -211,10 +238,70 @@ const server = createServer(async (request, response) => {
       }
     }
 
+    if (request.method === "POST" && url.pathname === "/execution/prepare") {
+      if (WORK_MODE !== "github-source" || !githubWorkspace) return sendJson(response, 404, { error: "github_source_not_loaded" });
+      if (runtime) return sendJson(response, 409, { error: "github_execution_already_prepared" });
+      let payload;
+      try { payload = JSON.parse(body.toString("utf8")); }
+      catch { return sendJson(response, 400, { error: "invalid_json" }); }
+      if (!exactKeys(payload, ["workId", "goal", "allowedPaths", "readOnlyPaths", "observePaths", "budget", "executionCommandIds", "verificationCommandIds", "commandContracts"]) ||
+          payload.workId !== WORK_ID || payload.goal !== SOURCE_GOAL ||
+          typeof payload.goal !== "string" || !payload.goal.trim() || payload.goal.length > 2000 ||
+          !Array.isArray(payload.allowedPaths) || payload.allowedPaths.length < 1 || payload.allowedPaths.length > 64 ||
+          !Array.isArray(payload.readOnlyPaths) || payload.readOnlyPaths.length > 64 ||
+          !Array.isArray(payload.observePaths) || payload.observePaths.length < 1 || payload.observePaths.length > 64 ||
+          !payload.budget || typeof payload.budget !== "object" || Array.isArray(payload.budget) ||
+          !exactKeys(payload.budget, ["maxOperations", "maxDurationMs"]) ||
+          !Number.isSafeInteger(payload.budget.maxOperations) || payload.budget.maxOperations < 1 || payload.budget.maxOperations > 16 ||
+          !Number.isSafeInteger(payload.budget.maxDurationMs) || payload.budget.maxDurationMs < 1000 || payload.budget.maxDurationMs > 120000 ||
+          JSON.stringify(payload.executionCommandIds) !== JSON.stringify(["ngen.github.node-tests"]) ||
+          JSON.stringify(payload.verificationCommandIds) !== JSON.stringify(["ngen.github.node-tests"]) ||
+          !payload.commandContracts || !exactKeys(payload.commandContracts, ["execution", "verification"])) {
+        return sendJson(response, 400, { error: "github_execution_spec_invalid" });
+      }
+      const commandDigest = (definition) => createHash("sha256").update(canonicalJson(definition)).digest("hex");
+      const executionContract = payload.commandContracts.execution;
+      const verificationContract = payload.commandContracts.verification;
+      const githubTestCommand = "ngen.github.node-tests";
+      const validContract = (contract, registry) => contract && exactKeys(contract, ["id", "definition", "digest"]) &&
+        contract.id === githubTestCommand &&
+        JSON.stringify(contract.definition) === JSON.stringify(registry[githubTestCommand]) &&
+        contract.digest === commandDigest(registry[githubTestCommand]);
+      if (!validContract(executionContract, REMOTE_EXECUTION_COMMANDS) ||
+          !validContract(verificationContract, REMOTE_VERIFICATION_COMMANDS)) {
+        return sendJson(response, 409, { error: "github_execution_command_contract_mismatch" });
+      }
+      const within = (value, scopes) => scopes.some((scope) => value === scope || value.startsWith(scope + "/"));
+      if (payload.allowedPaths.some((scope) => !within(scope, SOURCE_ALLOWED_PATHS)) ||
+          payload.readOnlyPaths.some((scope) => !within(scope, SOURCE_READ_ONLY_PATHS)) ||
+          payload.observePaths.some((filePath) => !within(filePath, [...payload.allowedPaths, ...payload.readOnlyPaths])) ||
+          payload.readOnlyPaths.some((readScope) => payload.allowedPaths.some((writeScope) =>
+            readScope === writeScope || readScope.startsWith(writeScope + "/") || writeScope.startsWith(readScope + "/")))) {
+        return sendJson(response, 403, { error: "github_execution_scope_exceeded" });
+      }
+      try {
+        runtime = createRuntime(payload);
+        providerStatus = await runtime.status();
+        runState = "READY";
+        return sendJson(response, 200, {
+          workId: WORK_ID, ready: true, executionEnabled: true,
+          networkAccess: false, credentialsAccess: false,
+          executionCommandIds: payload.executionCommandIds,
+          verificationCommandIds: payload.verificationCommandIds,
+          commandContracts: payload.commandContracts,
+          providerStatus,
+        });
+      } catch (error) {
+        runtime = null;
+        providerStatus = null;
+        return sendJson(response, 503, { error: String(error?.message ?? "github_execution_runtime_unavailable").slice(0, 120) });
+      }
+    }
+
     if (request.method === "GET" && url.pathname === "/status") {
       return sendJson(response, 200, {
         workId: WORK_ID,
-        ...(WORK_MODE === "github-source" ? { mode: WORK_MODE, sourceProvenance: githubWorkspace.sourceProvenance, sourceManifestDigest: githubWorkspace.sourceManifestDigest, fileCount: githubWorkspace.workspace.fileCount, totalBytes: githubWorkspace.workspace.totalBytes, inspection: sourceInspection ? { status: "completed", reportDigest: sourceInspection.reportDigest, summary: sourceInspection.report.summary } : { status: "not_started" } } : { fixtureId: FIXTURE_ID }),
+        ...(WORK_MODE === "github-source" ? { mode: WORK_MODE, sourceProvenance: githubWorkspace.sourceProvenance, sourceManifestDigest: githubWorkspace.sourceManifestDigest, fileCount: githubWorkspace.workspace.fileCount, totalBytes: githubWorkspace.workspace.totalBytes, inspection: sourceInspection ? { status: "completed", reportDigest: sourceInspection.reportDigest, summary: sourceInspection.report.summary } : { status: "not_started" }, executionEnabled: Boolean(runtime) } : { fixtureId: FIXTURE_ID }),
         runState,
         runSummary,
         providerStatus,

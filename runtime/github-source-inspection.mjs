@@ -161,7 +161,6 @@ export async function inspectGitHubWorkspace({ workspace, workId, maxFiles = MAX
   const report = {
     schemaVersion: "ngen.github-source-inspection.v1",
     workId,
-    generatedAt: new Date().toISOString(),
     source: {
       kind: "github",
       owner: workspace.owner,

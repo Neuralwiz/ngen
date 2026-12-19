@@ -42,6 +42,8 @@ async function fixture(t, files = {
 test("read-only inspection inventories pinned files without executing repository code", async (t) => {
   const input = await fixture(t);
   const result = await inspectGitHubWorkspace(input);
+  const replay = await inspectGitHubWorkspace(input);
+  assert.equal(replay.reportDigest, result.reportDigest);
   assert.equal(result.report.schemaVersion, "ngen.github-source-inspection.v1");
   assert.equal(result.report.workId, input.workId);
   assert.equal(result.report.policy.readOnly, true);
