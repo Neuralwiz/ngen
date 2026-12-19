@@ -23,7 +23,7 @@ The Event Journal, Materialized State and Artifact Store are distinct responsibi
 
 ## Current implementation candidate
 
-The stacked implementation work is being consolidated in [PR #31](https://github.com/Neuralwiz/ngen/pull/31). It includes the Bootstrap Core and the follow-on work represented by PRs #7–30.
+The stacked implementation work is being consolidated in [draft PR #32](https://github.com/Neuralwiz/ngen/pull/32). It includes the Bootstrap Core and the follow-on work represented by PRs #7–30.
 
 - `kernel/loop.mjs`: bounded evidence-first Engineering loop with structured decisions, CAS patching, verification and rollback.
 - `kernel/gate.mjs`: scoped reads/writes, protected paths, fixed command IDs, execution/verification command grants and fail-closed provider selection.
