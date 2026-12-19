@@ -384,3 +384,17 @@ A focused integration branch now connects the existing adversarial finding contr
 **Validation status:** Source changes and test cases are committed to the draft PR. No CI run or local test execution has been confirmed yet. G2/G3 remain unaccepted. This work does not establish production sandbox isolation, provider-level cancellation guarantees, full Red probe execution, regression closure, or production readiness.
 
 Next: obtain passing full CI, exercise real provider teardown and fencing, complete the independent regression lane, and replay the entire lifecycle through PHANTOM before promoting this integration to main.
+
+
+## Delivery control and branch consolidation update (2026-12-19)
+
+- `main` is the only intended long-lived branch. New work should be short-lived, issue-linked, and independently reviewable; avoid stacked PR chains.
+- Added `.github/workflows/pr-ci.yml` to `main` so pull-request verification is defined on the PR base branch. The required job name is `NGEN / verify`; it checks out the PR merge commit, runs `npm run test:ci`, and runs the pinned Wrangler dry-run.
+- The integration branch now defines shared scripts in `package.json`: `test:ci`, `cloudflare:dry-run`, and a Wrangler-pinned `cloudflare:deploy`. The branch-local duplicate PR workflow was removed to avoid two competing CI definitions.
+- Removed the separate GitHub production deployment workflow. Added a manual, read-only production smoke-check workflow instead.
+- Cloudflare Workers Builds is configured for repository `Neuralwiz/ngen`, production branch `main`, root `/`, Node `22.16.0`, build command `npm run test:ci`, deploy command `npm run cloudflare:deploy`, build caching enabled, and previews disabled. This makes Cloudflare the single automatic production deploy authority.
+- A Cloudflare build was triggered by the workflow-only commit to `main` before the new settings were applied. It failed because the current `main` baseline has no `package.json`; no production deployment occurred. The integration branch contains the application manifest. The next production-branch build after the integration is merged will run the configured test gate before deploy.
+- The latest PR #32 head at this update is `3b6ecc5742d89fcc3aa1a178e16ac927cad5381b`. It remains draft and GitHub reports merge state `dirty`; it must not be merged until conflicts are resolved and the exact head has a completed `NGEN / verify` run.
+- GitHub branch protection could not be inspected or changed through the connected integration (rulesets list is empty; branch-protection read returned 403). Configure the `main` ruleset manually before relying on required checks: require PRs, require `NGEN / verify`, require up-to-date branch and conversation resolution, disallow force-push/deletion, and allow squash merge.
+- No branch was deleted as part of this cleanup. PRs may be closed as superseded only after ancestry checks prove their commits are already contained in the canonical integration branch; keep their branch refs until integration acceptance.
+- Repository Work Provider remains a separate next implementation milestone: read-only GitHub intake and immutable snapshot first, then repository inventory, then approval-bound repair, isolated execution, independent verification and draft-PR publication. No general repository repair is claimed implemented.
