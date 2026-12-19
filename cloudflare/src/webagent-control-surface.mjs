@@ -39,7 +39,7 @@ export function projectWorkEvents(events) {
   const seen=new Set();
   return (Array.isArray(events)?events:[]).filter(e=>e&&Number.isSafeInteger(e.sequence)&&typeof e.type==="string"&&labels[e.type]&&!seen.has(e.sequence)&&seen.add(e.sequence)).slice(-8).map(e=>({sequence:e.sequence,label:labels[e.type],at:typeof e.at==="string"?e.at:null}));
 }
-export const WEBAGENT_CONTROL_HTML = \`<section class="handoff-module" id="handoff-module" aria-labelledby="handoff-title">
+export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handoff-module" aria-labelledby="handoff-title">
   <div class="handoff-heading"><div><div class="handoff-eyebrow">HUMAN + AGENT CONTROL</div><h3 id="handoff-title">Takeover &amp; handoff</h3></div><button class="handoff-refresh" id="handoff-refresh" type="button" aria-label="Refresh delegated tasks">↻</button></div>
   <div class="handoff-summary" id="handoff-summary" role="status">Waiting for an active Work session.</div><div class="handoff-work-state" id="handoff-work-state"><div class="handoff-work-state-top"><span>WORK STATUS</span><b id="handoff-work-label">No active work</b></div><p id="handoff-work-detail">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class="handoff-work-events" id="handoff-work-events"></div></div>
   <div class="handoff-task-list" id="handoff-task-list"><div class="handoff-empty">Delegated tasks appear here when the runtime creates them.</div></div>
@@ -52,8 +52,8 @@ export const WEBAGENT_CONTROL_HTML = \`<section class="handoff-module" id="hando
     <div class="handoff-trust-note">Submission is journaled as an operator report — not independent verification or proof of completion.</div>
   </div>
   <div class="handoff-footnote">Takeovers use fenced runtime leases. Active leases are never silently stolen; expired leases can be reclaimed.</div>
-</section>\`;
-export const WEBAGENT_CONTROL_CSS = \`
+</section>`;
+export const WEBAGENT_CONTROL_CSS = `
 .handoff-module{margin:0 0 16px;padding:15px;border:1px solid #3b4637;border-radius:13px;background:linear-gradient(145deg,#1b211a,#151a14);color:#e6ecdf}
 .handoff-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.handoff-eyebrow{font-size:8px;letter-spacing:.16em;color:#a6b69b;font-weight:700}
 .handoff-heading h3{margin:5px 0 0;font-size:15px;font-weight:570;letter-spacing:-.025em}.handoff-refresh{width:29px;height:29px;border:1px solid #46513f;border-radius:8px;background:#ffffff06;color:#dce5d4;font-size:17px}
@@ -73,8 +73,8 @@ export const WEBAGENT_CONTROL_CSS = \`
 .handoff-active-actions .handoff-secondary{background:transparent;color:#d2ddca}.handoff-trust-note{margin-top:9px;color:#9da991;font-size:8px;line-height:1.55}
 .handoff-footnote{margin-top:11px;color:#879381;font-size:8px;line-height:1.55}
 @media(max-width:760px){.handoff-module{padding:13px}.handoff-active-actions button{flex:1}}
-\`;
-export const WEBAGENT_CONTROL_JS = \`
+`;
+export const WEBAGENT_CONTROL_JS = `
 (() => {
   const panel = document.getElementById('activity-panel');
   if (!panel || document.getElementById('handoff-module')) return;
@@ -208,4 +208,4 @@ export const WEBAGENT_CONTROL_JS = \`
   };
   if(workId) refresh();
   window.setInterval(()=>{if(workId&&!document.hidden)refresh();if(activeLease){const left=Math.max(0,activeLease.expiresAt-Date.now());$('handoff-lease-clock').textContent=left?'LEASE · '+Math.ceil(left/60000)+'m left':'LEASE EXPIRED';}},8000);
-})();\`;
+})();`;
