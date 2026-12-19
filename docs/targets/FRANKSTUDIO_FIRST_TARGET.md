@@ -4,7 +4,8 @@
 
 - Repository: `Neuralwiz/frankstudio` (private)
 - Default branch: `main`
-- Target commit: resolve `main` to a full 40-character commit SHA at Work preparation; never follow a moving branch during an accepted Work.
+- Observed `main` baseline (2026-12-19): commit `8c16cb1f6359dc2546fdba051ff81730a47422e0`, tree `37ee5f11d7f222fb46c7634a0b4aa5943a06bd80`.
+- At Work preparation, resolve `main` again and compare it with this baseline. If it moved, create a new pinned target version; never follow a moving branch during an accepted Work.
 - Purpose: first real-world repository archaeology and verification exercise for NGEN.
 - This document is a target profile, not evidence that a live NGEN Work has already inspected or executed the repository.
 
@@ -31,7 +32,15 @@ The first Work must be read-only and must not run repository code.
 
 The current GitHub intake implementation on `main` enforces these hard bounds: at most 20,000 tree entries, 3,000 selected files, 16 MiB aggregate selected source, and 1 MiB per file. A Work accepts at most 64 path entries per path-scope list, 32 operations and 120 seconds. These are intake ceilings, not a promise that a broad repository snapshot will fit comfortably.
 
-Frankstudio's repository size is approximately 180 MB, so a whole-repository snapshot is not the first mission. Select narrow, explicit path scopes and split the archaeology into separately pinned Works when needed. Start with `README.md`, `OPERATOR.md`, root `package.json`, `_floor/package.json`, `_floor/.env.example`, then the source and tests under `_floor/` and `_chrome/` in bounded slices. If the repository tree or selected scope exceeds a provider/workspace budget, stop with an explicit incomplete result and propose smaller scopes. Never silently truncate and then describe the map as complete.
+The pinned tree contains 1,642 entries (1,402 files, 240 directories) and is not truncated. The repository is approximately 180 MB, with 97 files above the intake's 1 MiB per-file ceiling. The intake filters by path scope before applying the per-file ceiling, so these large assets do not prevent a carefully selected source-only Work.
+
+Use explicit source paths rather than selecting all of `_floor/`, `_floor/scripts/`, `_chrome/`, or any game folder wholesale. Those directories contain generated bundles, screenshots, audio and/or large brand assets. Initial safe source slices:
+
+- Root: `README.md`, `OPERATOR.md`, `CHANGELOG.md`, `package.json`, `games.json`.
+- Floor app: `_floor/package.json`, `_floor/.env.example`, `_floor/index.html`, `_floor/tsconfig.json`, `_floor/vite.config.ts`, `_floor/src/`, `_floor/scripts/cashier-api.mjs`, `_floor/scripts/cashier-store.mjs`, `_floor/scripts/scan.mjs`, `_floor/scripts/start.mjs`, and the four `_floor/scripts/test-*.ts` files.
+- Shared HUD: `_chrome/README.md`, `_chrome/clock.ts`, `_chrome/forge-boot.css`, `_chrome/hud-editor.css`, `_chrome/hud-editor.ts`, `_chrome/hud-layout.css`, `_chrome/pngo.css`, `_chrome/pngo.ts`, `_chrome/sota-hud.css`, `_chrome/sota-hud.ts`, `_chrome/_hud-editor-css-append.css`.
+
+Do not include `_floor/scripts/shots/`, `_chrome/brand/`, `dist/`, `public/assets/`, `_recover_*`, `_bad_backup_*`, `qa-out/`, `node_modules/`, screenshots or audio in the first source manifest. Split further into separately pinned Works if any selected scope exceeds the limits. If the tree itself is ever truncated, stop with an explicit incomplete result; never silently truncate and then describe the map as complete.
 
 ## Safety and authorization boundaries
 
