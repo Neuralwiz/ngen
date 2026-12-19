@@ -905,7 +905,7 @@ export class NgenWorkRuntime {
           distinctExecutionAndVerificationProviders: true,
         },
       });
-      const current = await this.ctx.storage.get("work-state");
+      current = await this.ctx.storage.get("work-state");
       if (current?.status !== "EXECUTION_APPROVED_STARTING" ||
           current.executionSpecHash !== state.executionSpecHash) {
         throw new Error("github_execution_approval_no_longer_current");
