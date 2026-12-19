@@ -620,3 +620,21 @@ This is a fixed-preset terminal capability, not a general interactive shell, per
 2. Add further build/profile commands only as reviewed, fixed registry entries with explicit mode, timeout, output and resource budgets.
 3. Add a stream projection over the existing Work journal; do not create a second terminal log or event store.
 4. Bind command definitions and mode metadata to the same experiment contract and portable proof package.
+
+
+## 23. Experiment Contract implementation slice — current branch
+
+`kernel/experiment-contract.mjs` now defines the immutable `ngen/experiment-contract.v1` authority. It binds:
+
+- Work ID, Experiment ID and the exact initial target snapshot digest;
+- allowed relative paths, explicitly authorized research domains, execution command IDs and verification command IDs;
+- research, execution and verification provider identities, with execution and verification required to be distinct;
+- research fan-out/concurrency, execution-attempt, wall-time and output-byte budgets;
+- baseline, candidate and private holdout identities;
+- mandatory stop conditions for scope violations, isolation failures and unknown teardown, plus the repeated-failure threshold.
+
+The Work loop stores the canonical contract as a content-addressed artifact and journals `experiment.contract_locked`. Before consuming ResearchBundle or beginning execution it reads the contract artifact back, verifies its digest and journal binding, checks Work path/command grants, and compares the declared execution/verifier identities with the live Gate. ResearchPlan must use the contract's research provider, domain allowlist, task cap and concurrency cap. The contract's execution-attempt, duration, output-byte and repeated-failure limits are applied to the Work loop and Gate.
+
+The terminal command is additionally checked against the contract's execution command grant. This keeps the ResearchPlan, terminal operation and Work acceptance under one immutable authority rather than separate model-authored permissions.
+
+The contract's holdout identifiers are currently reserved for the upcoming Mission Twin implementation; no holdout evaluation or promotion decision is implied by their presence. Provider identity checks are only as trustworthy as the configured Gate provider identity and its independent verification provider; a contract does not create isolation by itself.
