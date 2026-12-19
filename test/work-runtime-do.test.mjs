@@ -98,6 +98,7 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
               networkAccess: false, credentialsAccess: false,
               executionCommandIds: payload.executionCommandIds,
               verificationCommandIds: payload.verificationCommandIds,
+              commandContracts: payload.commandContracts,
               providerStatus: { execution: "isolated", verification: "separate" },
             });
           }
@@ -294,6 +295,10 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(plan.scope.dependencyInstallAllowed, false);
   assert.equal(plan.scope.packageManagerCommandsAllowed, false);
   assert.equal(plan.scope.verificationProviderDistinct, true);
+  assert.equal(plan.scope.commandContracts.execution.definition.executable, "node");
+  assert.deepEqual(plan.scope.commandContracts.execution.definition.args, ["--test"]);
+  assert.equal(plan.scope.commandContracts.execution.digest.length, 64);
+  assert.equal(plan.scope.commandContracts.verification.digest.length, 64);
   const duplicatePlanResponse = await h.runtime.fetch(apiRequest("/prepare-execution", "POST", {
     allowedPaths: ["src"],
     readOnlyPaths: ["docs", "package.json", "test"],
