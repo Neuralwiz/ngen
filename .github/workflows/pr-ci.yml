@@ -29,3 +29,10 @@ jobs:
         run: npm run test:ci
       - name: Validate Worker and Container bundle
         run: npm run cloudflare:dry-run
+      - name: Preserve the verified Worker bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ngen-worker-bundle-${{ github.sha }}
+          path: .wrangler/deploy-dry-run/
+          if-no-files-found: error
+          retention-days: 1
