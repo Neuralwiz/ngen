@@ -1,253 +1,33 @@
-import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
-import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
-import { NgenWorkJournal } from "./work-journal-do.mjs";
-import { XaiGateway, JournalGateway, SnapshotGateway, ExecutionGateway, VerificationGateway } from "./internal-gateways.mjs";
-import { isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
+import { WorkerEntrypoint } from "cloudflare:workers";
+import worker from "./worker-core.mjs";
+import {
+  XaiGateway as XaiGatewayCore,
+  JournalGateway as JournalGatewayCore,
+  SnapshotGateway as SnapshotGatewayCore,
+  ExecutionGateway as ExecutionGatewayCore,
+  VerificationGateway as VerificationGatewayCore,
+} from "./internal-gateways.mjs";
 
-export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, XaiGateway, JournalGateway, SnapshotGateway, ExecutionGateway, VerificationGateway };
-
-const VERSION = "0.1.0-edge-bootstrap";
-
-const securityHeaders = Object.freeze({
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-  "referrer-policy": "no-referrer",
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY",
-  "permissions-policy": "camera=(), microphone=(), geolocation=()",
-  "cache-control": "no-store",
-});
-
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data, null, 2), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      ...securityHeaders,
-    },
-  });
+export class XaiGateway extends WorkerEntrypoint {
+  fetch(request) { return new XaiGatewayCore(this.ctx, this.env).fetch(request); }
+}
+export class JournalGateway extends WorkerEntrypoint {
+  fetch(request) { return new JournalGatewayCore(this.ctx, this.env).fetch(request); }
+}
+export class SnapshotGateway extends WorkerEntrypoint {
+  fetch(request) { return new SnapshotGatewayCore(this.ctx, this.env).fetch(request); }
+}
+export class ExecutionGateway extends WorkerEntrypoint {
+  fetch(request) { return new ExecutionGatewayCore(this.ctx, this.env).fetch(request); }
+}
+export class VerificationGateway extends WorkerEntrypoint {
+  fetch(request) { return new VerificationGatewayCore(this.ctx, this.env).fetch(request); }
 }
 
-function page(version) {
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">
-<title>NGEN — Verified Autonomous Execution</title>
-<style>
-:root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#080b12;color:#edf2fa}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:28px;background:radial-gradient(ellipse at 50% 0%,#17243a 0,transparent 58%),#080b12}
-main{width:min(720px,100%);border:1px solid #263449;border-radius:22px;padding:clamp(26px,6vw,48px);background:linear-gradient(145deg,rgba(18,27,42,.96),rgba(10,15,24,.98));box-shadow:0 28px 90px #0008}
-.mark{display:inline-flex;align-items:center;gap:10px;color:#a8c8ff;font-size:12px;letter-spacing:.18em;font-weight:700}
-.dot{width:8px;height:8px;border-radius:50%;background:#76d6a5;box-shadow:0 0 16px #76d6a588}
-h1{font-size:clamp(42px,8vw,64px);letter-spacing:-.065em;margin:28px 0 8px;line-height:1}
-h1 span{color:#8bb7ff}p{color:#9eacc0;line-height:1.7;max-width:560px}
-.rule{height:1px;background:#263449;margin:32px 0}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.item{border:1px solid #27364b;border-radius:13px;padding:15px;background:#0b111c}
-.label{font-size:11px;color:#8192a9;text-transform:uppercase;letter-spacing:.12em}
-.value{font-size:14px;margin-top:8px;color:#e3ebf7;font-weight:600}
-.note{font-size:12px;color:#7f8ea3;margin-top:26px}
-a{color:#9fc2ff;text-decoration:none}a:hover{text-decoration:underline}
-@media(max-width:520px){.grid{grid-template-columns:1fr}}
-</style>
-</head>
-<body><main>
-<div class="mark"><span class="dot"></span> NGEN / CONTROL PLANE</div>
-<h1>Work with<br><span>proof.</span></h1>
-<p>NGEN is an evidence-first system for verified autonomous execution. Models may propose. Trusted runtime code must authorize, execute and independently verify.</p>
-<div class="rule"></div>
-<div class="grid">
-<div class="item"><div class="label">Edge gateway</div><div class="value">Online</div></div>
-<div class="item"><div class="label">Execution</div><div class="value">Disabled — not yet isolated</div></div>
-<div class="item"><div class="label">Verification</div><div class="value">Local prototype only</div></div>
-<div class="item"><div class="label">Evidence</div><div class="value">Remote store not configured</div></div>
-</div>
-<p class="note">Bootstrap endpoint · ${version} · <a href="/health">health</a> · <a href="/api/status">runtime status</a></p>
-</main></body></html>`;
-  return new Response(html, {
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      ...securityHeaders,
-    },
-  });
-}
+export {
+  NgenExecutionContainer,
+  NgenVerificationContainer,
+  NgenWorkJournal,
+} from "./worker-core.mjs";
 
-
-async function forwardWorkJournalRequest(request, env, workId) {
-  if (!await isAuthorizedJournalRequest(request, env.NGEN_WORK_JOURNAL_TOKEN)) {
-    return json({ error: "unauthorized" }, 401);
-  }
-  if (!env.NGEN_WORK_JOURNAL) return json({ error: "work_journal_not_configured" }, 503);
-  if (request.method !== "GET" && request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-  let body;
-  if (request.method === "POST") {
-    const declared = Number(request.headers.get("content-length"));
-    if (Number.isFinite(declared) && declared > 256 * 1024) return json({ error: "request_too_large" }, 413);
-    body = await request.arrayBuffer();
-    if (body.byteLength > 256 * 1024) return json({ error: "request_too_large" }, 413);
-  }
-  const id = env.NGEN_WORK_JOURNAL.idFromName(workId);
-  return env.NGEN_WORK_JOURNAL.get(id).fetch(new Request("https://ngen.internal/events", {
-    method: request.method,
-    headers: {
-      authorization: request.headers.get("authorization") ?? "",
-      "x-ngen-work-id": workId,
-      ...(request.method === "POST" ? { "content-type": "application/json" } : {}),
-    },
-    ...(request.method === "POST" ? { body } : {}),
-  }));
-}
-
-async function forwardCancellation(request, env, role) {
-  if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
-  const binding = role === "verification" ? env.NGEN_VERIFICATION : env.NGEN_EXECUTION;
-  if (!binding) return json({ error: `${role}_provider_not_configured` }, 503);
-  const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > 8_192) return json({ error: "request_too_large" }, 413);
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > 8_192) return json({ error: "request_too_large" }, 413);
-  let payload;
-  try {
-    payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    if (payload?.protocolVersion !== "ngen.execution.cancel.v1" ||
-        typeof payload.workId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(payload.workId) ||
-        typeof payload.attemptId !== "string" ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.attemptId)) {
-      throw new Error("invalid_cancel_identity");
-    }
-  } catch { return json({ error: "invalid_cancel_request" }, 400); }
-  const id = binding.idFromName(`${payload.workId}:${payload.attemptId}`);
-  return binding.get(id).fetch(new Request("https://ngen.internal/cancel", {
-    method: "POST",
-    headers: request.headers,
-    body: bytes,
-  }));
-}
-
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    const version = env.CF_VERSION_METADATA?.id || VERSION;
-    const journalMatch = /^\/internal\/v1\/work-journal\/([^/]+)\/events$/.exec(url.pathname);
-    if (journalMatch) {
-      let workId;
-      try { workId = decodeURIComponent(journalMatch[1]); }
-      catch { return json({ error: "invalid_work_id" }, 400); }
-      if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(workId)) return json({ error: "invalid_work_id" }, 400);
-      return forwardWorkJournalRequest(request, env, workId);
-    }
-    if (url.pathname === "/internal/v1/executions/cancel" && request.method === "POST") {
-      return forwardCancellation(request, env, "execution");
-    }
-    if (url.pathname === "/internal/v1/verifications/cancel" && request.method === "POST") {
-      return forwardCancellation(request, env, "verification");
-    }
-    if (url.pathname === "/internal/v1/executions/runtime" && request.method === "GET") {
-      if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
-      if (!env.NGEN_EXECUTION) return json({ error: "execution_provider_not_configured" }, 503);
-      const id = env.NGEN_EXECUTION.idFromName("ngen-runtime-metadata");
-      return env.NGEN_EXECUTION.get(id).fetch(new Request("https://ngen.internal/runtime", {
-        method: "GET",
-        headers: request.headers,
-      }));
-    }
-
-
-    if (url.pathname === "/internal/v1/verifications/runtime" && request.method === "GET") {
-      if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
-      if (!env.NGEN_VERIFICATION) return json({ error: "verification_provider_not_configured" }, 503);
-      const id = env.NGEN_VERIFICATION.idFromName("ngen-verifier-runtime-metadata");
-      return env.NGEN_VERIFICATION.get(id).fetch(new Request("https://ngen.internal/runtime", {
-        method: "GET", headers: request.headers,
-      }));
-    }
-
-    if (url.pathname === "/internal/v1/verifications" && request.method === "POST") {
-      if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
-      if (!env.NGEN_VERIFICATION) return json({ error: "verification_provider_not_configured" }, 503);
-      const declared = Number(request.headers.get("content-length"));
-      if (Number.isFinite(declared) && declared > 32_768) return json({ error: "request_too_large" }, 413);
-      const bytes = await request.arrayBuffer();
-      if (bytes.byteLength > 32_768) return json({ error: "request_too_large" }, 413);
-      let identity;
-      try {
-        const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-        if (typeof payload?.workId !== "string" || typeof payload?.attemptId !== "string") throw new Error("invalid_identity");
-        identity = `${payload.workId}:${payload.attemptId}`;
-      } catch { return json({ error: "invalid_verification_request" }, 400); }
-      const id = env.NGEN_VERIFICATION.idFromName(identity);
-      return env.NGEN_VERIFICATION.get(id).fetch(new Request("https://ngen.internal/run", {
-        method: "POST", headers: request.headers, body: bytes,
-      }));
-    }
-
-    if (url.pathname === "/internal/v1/executions" && request.method === "POST") {
-      if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
-      if (!env.NGEN_EXECUTION) return json({ error: "execution_provider_not_configured" }, 503);
-      const declared = Number(request.headers.get("content-length"));
-      if (Number.isFinite(declared) && declared > 32_768) return json({ error: "request_too_large" }, 413);
-      const bytes = await request.arrayBuffer();
-      if (bytes.byteLength > 32_768) return json({ error: "request_too_large" }, 413);
-      let identity;
-      try {
-        const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-        if (typeof payload?.workId !== "string" || typeof payload?.attemptId !== "string") throw new Error("invalid_identity");
-        identity = `${payload.workId}:${payload.attemptId}`;
-      } catch { return json({ error: "invalid_execution_request" }, 400); }
-      const id = env.NGEN_EXECUTION.idFromName(identity);
-      return env.NGEN_EXECUTION.get(id).fetch(new Request("https://ngen.internal/run", {
-        method: "POST",
-        headers: request.headers,
-        body: bytes,
-      }));
-    }
-
-    const snapshotResponse = await handleSnapshotStoreRequest(request, env);
-    if (snapshotResponse) return snapshotResponse;
-
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      return json({ error: "method_not_allowed" }, 405);
-    }
-
-    if (url.pathname === "/health") {
-      return json({
-        ok: true,
-        service: "ngen",
-        version,
-        state: "edge-online",
-        executionEnabled: false,
-      });
-    }
-
-    if (url.pathname === "/api/status") {
-      return json({
-        service: "NGEN",
-        version,
-        architecture: "verified-autonomous-execution",
-        planes: {
-          control: "edge-bootstrap-online",
-          execution: env.NGEN_EXECUTION ? "container-provider-configured" : "not-configured",
-          verification: env.NGEN_VERIFICATION ? "container-provider-configured" : "local-prototype",
-          workKernel: "not-connected",
-          journal: env.NGEN_WORK_JOURNAL && env.NGEN_WORK_JOURNAL_TOKEN ? "durable-object-sqlite-configured" : "not-configured",
-          evidence: env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
-        },
-        safety: {
-          untrustedRepositoryExecution: "blocked",
-          remoteSandbox: env.NGEN_EXECUTION ? "container-provider-configured-work-runtime-not-connected" : "not-configured",
-          productionMutations: "not-enabled",
-        },
-      });
-    }
-
-    if (url.pathname === "/" || url.pathname === "/index.html") {
-      return request.method === "HEAD"
-        ? new Response(null, { headers: { "content-type": "text/html; charset=utf-8", ...securityHeaders } })
-        : page(version);
-    }
-
-    return json({ error: "not_found" }, 404);
-  },
-};
+export default worker;
