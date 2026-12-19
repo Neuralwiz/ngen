@@ -167,6 +167,17 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, { ok: true, ready: true, workId: WORK_ID, mode: WORK_MODE, ...(WORK_MODE === "github-source" ? { sourceProvenance: githubWorkspace.sourceProvenance } : { fixtureId: FIXTURE_ID }) });
     }
 
+    if (request.method === "GET" && url.pathname === "/source/status") {
+      if (WORK_MODE !== "github-source" || !githubWorkspace) return sendJson(response, 404, { error: "github_source_not_loaded" });
+      return sendJson(response, 200, {
+        workId: WORK_ID, ready: true, readOnly: true, executionEnabled: false,
+        sourceProvenance: githubWorkspace.sourceProvenance,
+        sourceManifestDigest: githubWorkspace.sourceManifestDigest,
+        fileCount: githubWorkspace.workspace.fileCount,
+        totalBytes: githubWorkspace.workspace.totalBytes,
+      });
+    }
+
     if (request.method === "GET" && url.pathname === "/status") {
       return sendJson(response, 200, {
         workId: WORK_ID,
@@ -178,6 +189,7 @@ const server = createServer(async (request, response) => {
     }
 
     if (request.method === "POST" && url.pathname === "/run") {
+      if (!runtime) return sendJson(response, 409, { error: "github_source_mode_is_read_only" });
       if (runPromise) return sendJson(response, 409, { error: "work_already_started", runState });
       let payload;
       try { payload = JSON.parse(body.toString("utf8")); }
@@ -216,14 +228,17 @@ const server = createServer(async (request, response) => {
     }
 
     if (request.method === "GET" && url.pathname === "/agents") {
+      if (!runtime) return sendJson(response, 409, { error: "github_source_mode_is_read_only" });
       return sendJson(response, 200, runtime.getAgentSnapshot());
     }
 
     if (request.method === "GET" && url.pathname === "/world") {
+      if (!runtime) return sendJson(response, 409, { error: "github_source_mode_is_read_only" });
       return sendJson(response, 200, runtime.getWorldSnapshot());
     }
 
     if (request.method === "POST" && ["/observe", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
+      if (!runtime) return sendJson(response, 409, { error: "github_source_mode_is_read_only" });
       let payload;
       try { payload = JSON.parse(body.toString("utf8")); }
       catch { return sendJson(response, 400, { error: "invalid_json" }); }
