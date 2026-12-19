@@ -136,6 +136,12 @@ export function createWorkRuntime({
   if (!Array.isArray(executionCommandIds) || !Array.isArray(verificationCommandIds) || verificationCommandIds.length === 0) {
     throw new TypeError("A separate verification command allowlist is required");
   }
+  const trustedExecutionCommandIds = Object.freeze([...executionCommandIds]);
+  const trustedVerificationCommandIds = Object.freeze([...verificationCommandIds]);
+  const trustedCommands = Object.freeze(Object.fromEntries(Object.entries(commands).map(([id, definition]) => [
+    id,
+    Object.freeze({ ...definition, args: Object.freeze([...(definition.args ?? [])]) }),
+  ])));
   if (!trustedVerificationCommandIds.every((id) => typeof id === "string" && Object.hasOwn(trustedCommands, id)) ||
       !trustedExecutionCommandIds.every((id) => typeof id === "string" && Object.hasOwn(trustedCommands, id))) {
     throw new Error("Runtime command grants must reference trusted command definitions");
@@ -145,12 +151,6 @@ export function createWorkRuntime({
   }
   const normalizedAllowedPaths = Object.freeze(allowedPaths.map(normalizeScopePath));
   const normalizedObservePaths = Object.freeze(observePaths.map(normalizeScopePath));
-  const trustedExecutionCommandIds = Object.freeze([...executionCommandIds]);
-  const trustedVerificationCommandIds = Object.freeze([...verificationCommandIds]);
-  const trustedCommands = Object.freeze(Object.fromEntries(Object.entries(commands).map(([id, definition]) => [
-    id,
-    Object.freeze({ ...definition, args: Object.freeze([...(definition.args ?? [])]) }),
-  ])));
   if (normalizedObservePaths.some((item) => !withinGrantedScope(item, normalizedAllowedPaths))) {
     throw new Error("Runtime observation paths exceed the trusted path grant");
   }
