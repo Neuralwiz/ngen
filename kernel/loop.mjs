@@ -76,6 +76,33 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
     return store.appendEvent({ workId, type: "work.transition", payload: { state, ...payload } });
   }
 
+  async function recordDecision({ workId, attempt, decisionNumber, decision, stateSummary, recentEvidence, allowedCapabilities }) {
+    const operation = decision.operation ?? {};
+    const evidenceRefs = recentEvidence
+      .filter((ref) => ref?.algorithm === "sha256" && /^[a-f0-9]{64}$/.test(ref.digest ?? ""))
+      .map((ref) => ({ algorithm: ref.algorithm, digest: ref.digest }));
+    await store.appendEvent({
+      workId,
+      type: "decision.recorded",
+      payload: {
+        attempt,
+        decisionNumber,
+        decisionType: decision.type,
+        contextDigest: sha256(canonicalJson({ stateSummary, recentEvidence, allowedCapabilities })),
+        decisionDigest: sha256(canonicalJson(decision)),
+        evidenceRefs,
+        worldObservationDigests: (stateSummary.worldContext?.observations ?? []).map((item) => item.evidenceDigest).filter(Boolean),
+        agentTaskIds: (stateSummary.agentContext?.tasks ?? []).map((item) => item.taskId),
+        proposedCapability: operation.capability ?? null,
+        proposedPath: operation.path ?? null,
+        commandId: operation.commandId ?? null,
+        proposedContentDigest: typeof operation.content === "string"
+          ? sha256(Buffer.from(operation.content, "utf8"))
+          : null,
+      },
+    });
+  }
+
   async function run(work, decide) {
     assertWork(work);
     if (typeof decide !== "function") throw new TypeError("A structured decision adapter is required");
@@ -218,7 +245,7 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
         };
 
         await transition(work.id, "DECIDE", { decisionNumber: decisions + 1 });
-        const decision = await decide({
+        const decisionContext = {
           stateSummary,
           recentEvidence: [
             ...(lastResult?.evidenceRefs ?? []),
@@ -229,7 +256,8 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
             "fs.patch_cas",
             ...(executionCommandIds.length > 0 ? ["exec.run_allowlisted"] : []),
           ],
-        });
+        };
+        const decision = await decide(decisionContext);
         decisions += 1;
 
         if (!decision || !["PLAN_UPDATE", "PROPOSE_OP", "ASK_OWNER"].includes(decision.type)) {
@@ -238,12 +266,14 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
         if (decision.type === "PLAN_UPDATE") {
           assertOnlyKeys(decision, ["type", "summary"], "PLAN_UPDATE");
           if (decision.summary !== undefined && typeof decision.summary !== "string") throw new TypeError("PLAN_UPDATE summary must be text");
+          await recordDecision({ workId: work.id, attempt: attempts + 1, decisionNumber: decisions, decision, ...decisionContext });
           await store.appendEvent({ workId: work.id, type: "plan.updated", payload: { summary: String(decision.summary ?? "").slice(0, 1000) } });
           continue;
         }
         if (decision.type === "ASK_OWNER") {
           assertOnlyKeys(decision, ["type", "reason"], "ASK_OWNER");
           if (decision.reason !== undefined && typeof decision.reason !== "string") throw new TypeError("ASK_OWNER reason must be text");
+          await recordDecision({ workId: work.id, attempt: attempts + 1, decisionNumber: decisions, decision, ...decisionContext });
           await store.appendEvent({ workId: work.id, type: "work.waiting_owner", payload: { reason: String(decision.reason ?? "Owner input required").slice(0, 1000) } });
           return { status: "WAITING_OWNER", verdict: "INCONCLUSIVE", reason: decision.reason ?? "Owner input required" };
         }
@@ -251,6 +281,7 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
         assertOnlyKeys(decision, ["type", "operation"], "PROPOSE_OP");
         const operation = decision.operation;
         assertOnlyKeys(operation, ["capability", "path", "expectedSha256", "content", "commandId"], "PROPOSE_OP.operation");
+        await recordDecision({ workId: work.id, attempt: attempts + 1, decisionNumber: decisions, decision, ...decisionContext });
         if (operation?.capability === "exec.run_allowlisted") {
           assertOnlyKeys(operation, ["capability", "commandId"], "exec.run_allowlisted operation");
           if (typeof operation.commandId !== "string" || !executionCommandIds.includes(operation.commandId)) {
