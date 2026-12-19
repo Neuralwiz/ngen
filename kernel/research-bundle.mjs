@@ -103,7 +103,7 @@ function validateResearchBody(body) {
     if (url.protocol !== "https:" || url.username || url.password) throw new TypeError("Research sources must be credential-free HTTPS URLs");
     assertText(source.title, `sources[${index}].title`, 500);
     if (typeof source.domain !== "string" || source.domain.toLowerCase() !== url.hostname.toLowerCase() ||
-        !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(source.domain)) {
+        !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(source.domain)) {
       throw new TypeError(`sources[${index}].domain must match the source URL hostname`);
     }
     assertIsoDate(source.retrievedAt, `sources[${index}].retrievedAt`);
