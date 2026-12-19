@@ -52,11 +52,10 @@ test("status does not call a partially configured Work gateway ready",async()=>{
   assert.equal(JSON.stringify(body).includes("secret"),false);
 });
 
-test("operator authentication compares the bearer token without exposing it",async()=>{
+test("operator auth rejects bearer tokens and requires a Cloudflare Access assertion",async()=>{
   const request=new Request("https://ngen.test/api/chat",{headers:{authorization:"Bearer "+token}});
-  assert.equal(await isAuthorizedOperatorRequest(request,{NGEN_OPERATOR_TOKEN:token}),true);
+  assert.equal(await isAuthorizedOperatorRequest(request,{NGEN_OPERATOR_TOKEN:token}),false);
   assert.equal(await isAuthorizedOperatorRequest(new Request("https://ngen.test/api/chat"),{NGEN_OPERATOR_TOKEN:token}),false);
-  assert.equal(await isAuthorizedOperatorRequest(new Request("https://ngen.test/api/chat",{headers:{authorization:"Bearer wrong"}}),{NGEN_OPERATOR_TOKEN:token}),false);
 });
 
 test("status exposes configuration booleans, never secret material",async()=>{
@@ -75,15 +74,15 @@ test("status exposes configuration booleans, never secret material",async()=>{
 test("chat fails closed before contacting xAI when operator auth is missing",async()=>{
   let called=false;
   const response=await handleChatRequest(new Request("https://ngen.test/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({messages})}),{XAI_API_KEY:"xai-test-key"},{fetchImpl:async()=>{called=true}});
-  assert.equal(response.status,503);
-  assert.equal((await response.json()).error,"operator_auth_not_configured");
+  assert.equal(response.status,401);
+  assert.equal((await response.json()).error,"access_session_required");
   assert.equal(called,false);
 });
 
 test("chat forwards a validated stream and never returns the API key",async()=>{
   let captured;
   const upstream=new Response("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n",{headers:{"content-type":"text/event-stream"}});
-  const response=await handleChatRequest(new Request("https://ngen.test/api/chat",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},body:JSON.stringify({messages})}),{XAI_API_KEY:"xai-private-test-key",NGEN_OPERATOR_TOKEN:token},{fetchImpl:async(url,options)=>{captured={url,options};return upstream}});
+  const response=await handleChatRequest(new Request("https://ngen.test/api/chat",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},body:JSON.stringify({messages})}),{XAI_API_KEY:"xai-private-test-key",NGEN_OPERATOR_TOKEN:token},{fetchImpl:async(url,options)=>{captured={url,options};return upstream},accessAuth:async()=>true});
   assert.equal(response.status,200);
   assert.match(response.headers.get("content-type"),/text\/event-stream/);
   const streamed=await response.text();
@@ -101,7 +100,7 @@ test("chat forwards a validated stream and never returns the API key",async()=>{
 
 test("chat maps upstream auth and rate-limit errors to safe public errors",async()=>{
   for (const [status,expected] of [[401,"model_auth_failed"],[429,"model_rate_limited"]]) {
-    const response=await handleChatRequest(new Request("https://ngen.test/api/chat",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},body:JSON.stringify({messages})}),{XAI_API_KEY:"xai-test-key",NGEN_OPERATOR_TOKEN:token},{fetchImpl:async()=>new Response("private upstream body",{status})});
+    const response=await handleChatRequest(new Request("https://ngen.test/api/chat",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},body:JSON.stringify({messages})}),{XAI_API_KEY:"xai-test-key",NGEN_OPERATOR_TOKEN:token},{fetchImpl:async()=>new Response("private upstream body",{status}),accessAuth:async()=>true});
     assert.equal(response.status,status===429?429:502);
     assert.equal((await response.json()).error,expected);
   }
