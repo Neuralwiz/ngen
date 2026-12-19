@@ -2,11 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { NgenWorkRuntime } from "../cloudflare/src/work-runtime-do.mjs";
+import { isAuthorizedInternalCapability } from "../cloudflare/work-journal-protocol.mjs";
 
 const workId = "work-runtime-do-test";
 const operatorToken = "test-operator-token-0123456789abcdef";
-const journalToken = "test-journal-token-0123456789abcdef";
-const snapshotToken = "test-snapshot-token-0123456789abcdef";
 const xaiKey = "test-xai-api-key-0123456789abcdef";
 const bridgeHeader = `Bearer ${operatorToken}`;
 const image = `registry.example/ngen/work-runtime@sha256:${"a".repeat(64)}`;
@@ -162,13 +161,15 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
   const env = {
     NGEN_OPERATOR_TOKEN: configured ? operatorToken : undefined,
     XAI_API_KEY: configured ? xaiKey : undefined,
-    NGEN_WORK_JOURNAL_TOKEN: configured ? journalToken : undefined,
-    NGEN_SNAPSHOT_INGEST_TOKEN: configured ? snapshotToken : undefined,
     NGEN_WORK_JOURNAL: configured ? {
       idFromName(name) { return name; },
       get(id) {
         return {
           async fetch(request) {
+            assert.equal(await isAuthorizedInternalCapability(request, operatorToken, {
+              audience: "work-journal", workId: id,
+              scope: request.method === "GET" ? "journal:read" : "journal:append",
+            }), true);
             if (request.method === "POST") {
               const input = await request.json();
               const event = {
