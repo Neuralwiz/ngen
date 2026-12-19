@@ -89,15 +89,6 @@ export const CHAT_HTML = `<!doctype html>
     <div class="repo-error" id="repo-error" role="alert"></div>
   </form>
 </div>
-<div class="auth-overlay" id="auth-overlay" hidden>
-  <form class="auth-card" id="auth-form">
-    <div class="auth-mark">N</div><div class="eyebrow">PRIVATE OPERATOR SESSION</div>
-    <h2>Welcome to NGEN.</h2><p>Enter your operator access token to open this private workspace. The token stays in this browser session.</p>
-    <label for="operator-token">Operator token</label><input id="operator-token" type="password" autocomplete="current-password" placeholder="Paste your NGEN operator token" required>
-    <div class="auth-error" id="auth-error"></div><button class="auth-submit" type="submit">Open workspace <span>→</span></button>
-    <small>Access is checked by the NGEN Worker. Your xAI key is never sent to the browser.</small>
-  </form>
-</div>
 </body>
 </html>`;
 
@@ -129,7 +120,7 @@ const messages = [];
 let busy = false;
 let controller = null;
 let eventCount = 0;
-let authToken = sessionStorage.getItem('ngen.operator.token') || '';
+
 const safe = (value) => String(value ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
 const time = () => new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
 function addEvent(title, detail, state='done') {
@@ -167,7 +158,6 @@ function setBusy(value) {
   $('composer').disabled=value; $('composer-status').textContent=value?'Streaming response…':'Ready when you are';
   $('streaming-indicator').hidden=!value; $('streaming-label').textContent=value?'Grok is streaming':'NGEN is responding';
 }
-function showAuth() { $('auth-overlay').hidden=false; $('operator-token').focus(); }
 async function checkStatus() {
   try {
     const response=await fetch('/api/chat/status',{cache:'no-store'});
@@ -206,8 +196,8 @@ async function sendMessage(value) {
   $('work-description').textContent='Chat response in progress. No NGEN Work has been accepted or executed.';
   setBusy(true); controller=new AbortController();
   try {
-    const response=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},body:JSON.stringify({messages:messages.slice(-24)}),signal:controller.signal});
-    if (response.status===401) { sessionStorage.removeItem('ngen.operator.token'); authToken=''; showAuth(); throw new Error('Operator token was rejected. Enter a valid NGEN operator token.'); }
+    const response=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json',},body:JSON.stringify({messages:messages.slice(-24)}),signal:controller.signal});
+    if (response.status===401 || response.status===403) throw new Error('Cloudflare Access session expired. Sign in again and retry.');
     if (!response.ok) {
       const problem=await response.json().catch(()=>({}));
       throw new Error(problem.error==='model_not_configured'?'The NGEN Worker needs the XAI_API_KEY secret.':problem.error==='operator_auth_not_configured'?'The NGEN Worker needs the NGEN_OPERATOR_TOKEN secret.':problem.error||'The model request failed ('+response.status+').');
@@ -257,19 +247,6 @@ async function sendMessage(value) {
     setBusy(false); controller=null; $('composer').disabled=false; $('composer').focus(); scrollBottom();
   }
 }
-$('auth-form').addEventListener('submit',async event=>{
-  event.preventDefault(); const value=$('operator-token').value.trim(); if(!value)return;
-  authToken=value; sessionStorage.setItem('ngen.operator.token',value); $('auth-error').textContent='';
-  try {
-    const response=await fetch('/api/chat/status',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
-    if(response.status===401) throw new Error('This token is not accepted.');
-    if(!response.ok) {
-      const problem=await response.json().catch(()=>({}));
-      throw new Error(problem.error==='operator_auth_not_configured'?'NGEN_OPERATOR_TOKEN is not configured on the Worker.':'Unable to authenticate this session.');
-    }
-    $('auth-overlay').hidden=true; $('operator-token').value='';
-  } catch(error) { $('auth-error').textContent=error.message; authToken=''; sessionStorage.removeItem('ngen.operator.token'); }
-});
 async function startFixtureWork() {
   const button=$('run-fixture');
   if (busy || button.disabled) return;
@@ -280,7 +257,7 @@ async function startFixtureWork() {
   $('proof-state').textContent='AWAITING PREPARATION';
   addEvent('Work preparation requested','Fixed fixture: synthetic BOLA / IDOR. No repository or external target.','active');
   try {
-    const response=await fetch('/api/work/prepare',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},body:JSON.stringify({goal:'Run the bounded synthetic BOLA/IDOR security benchmark and independently verify the result.',fixtureId:'bola-api'})});
+    const response=await fetch('/api/work/prepare',{method:'POST',headers:{'content-type':'application/json',},body:JSON.stringify({goal:'Run the bounded synthetic BOLA/IDOR security benchmark and independently verify the result.',fixtureId:'bola-api'})});
     const result=await response.json().catch(()=>({}));
     if(!response.ok) throw new Error(result.error==='runtime_not_configured'?'Work runtime is not ready: '+(result.missing||[]).join(', '):result.error||'work_prepare_failed');
     if(result.status!=='AWAITING_APPROVAL'||!result.approvalRequired||!result.approvalId||!result.specHash) throw new Error('Work returned an incomplete approval preview. No execution was started.');
@@ -301,7 +278,7 @@ async function startFixtureWork() {
       approve.disabled=true; cancel.disabled=true; approve.textContent='Starting…';
       let acceptedByRuntime=false;
       try {
-        const accepted=await fetch('/api/work/'+encodeURIComponent(result.workId)+'/approve',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},body:JSON.stringify({approvalId:result.approvalId,specHash:result.specHash})});
+        const accepted=await fetch('/api/work/'+encodeURIComponent(result.workId)+'/approve',{method:'POST',headers:{'content-type':'application/json',},body:JSON.stringify({approvalId:result.approvalId,specHash:result.specHash})});
         const receipt=await accepted.json().catch(()=>({}));
         if(!accepted.ok||receipt.accepted!==true) throw new Error(receipt.error||'work_approval_failed');
         acceptedByRuntime=true;
@@ -326,7 +303,7 @@ async function startFixtureWork() {
   }
 }
 async function followWorkStream(workId) {
-  const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/stream',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
+  const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/stream',{headers:{authorization:'Bearer '+},cache:'no-store'});
   if(!response.ok||!response.body) throw new Error('work_event_stream_unavailable');
   const reader=response.body.getReader(), decoder=new TextDecoder(); let buffer='';
   while(true) {
@@ -347,7 +324,7 @@ async function followWorkStream(workId) {
       }
     }
   }
-  const statusResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
+  const statusResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{authorization:'Bearer '+},cache:'no-store'});
   const status=await statusResponse.json().catch(()=>({}));
   const verified=statusResponse.ok&&status.integrity?.valid===true&&status.status==='COMPLETED'&&status.verdict==='PASS';
   $('proof-state').textContent=verified?'PASS · JOURNAL INTEGRITY VALID':status.verdict==='FAIL'?'FAIL':'INCONCLUSIVE';
@@ -381,7 +358,7 @@ function addGitHubApprovalCard(result, paths) {
     let accepted=false;
     try {
       const response=await fetch('/api/work/'+encodeURIComponent(result.workId)+'/approve',{
-        method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},
+        method:'POST',headers:{'content-type':'application/json',},
         body:JSON.stringify({approvalId:result.approvalId,specHash:result.specHash})
       });
       const receipt=await response.json().catch(()=>({}));
@@ -403,7 +380,7 @@ function addGitHubApprovalCard(result, paths) {
 async function followGitHubInspection(workId, source) {
   let lastStatus='';
   for(let attempt=0;attempt<120;attempt++) {
-    const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
+    const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{authorization:'Bearer '+},cache:'no-store'});
     const status=await response.json().catch(()=>({}));
     if(!response.ok) throw new Error(status.error||status.journal||'github_work_status_unavailable');
     if(status.status!==lastStatus) {
@@ -416,7 +393,7 @@ async function followGitHubInspection(workId, source) {
       if(status.integrity?.valid!==true||status.source?.inspection?.verificationStatus!=='PASS'||status.source?.inspection?.evidenceReadBackVerified!==true) {
         throw new Error('source_inspection_receipt_incomplete');
       }
-      const evidenceResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/evidence',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
+      const evidenceResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/evidence',{headers:{authorization:'Bearer '+},cache:'no-store'});
       const evidence=await evidenceResponse.json().catch(()=>({}));
       if(!evidenceResponse.ok||evidence.verification?.status!=='PASS'||evidence.reportDigest!==status.source.inspection.reportDigest) {
         throw new Error(evidence.error||'source_evidence_readback_failed');
@@ -445,7 +422,7 @@ async function followGitHubInspection(workId, source) {
 }
 async function startGitHubInspection(event) {
   event?.preventDefault();
-  if(busy||!authToken) { if(!authToken) showAuth(); return; }
+  if(busy||!) { if(!) showAuth(); return; }
   const owner=$('repo-owner').value.trim(), repo=$('repo-name').value.trim(), branch=$('repo-branch').value.trim();
   const goal=$('repo-goal').value.trim(), allowed=parsePathList($('repo-write-paths').value), readOnly=parsePathList($('repo-read-paths').value);
   if(!/^[A-Za-z0-9_.-]{1,100}$/.test(owner)||!/^[A-Za-z0-9_.-]{1,100}$/.test(repo)||!branch||!goal||!allowed.length||!readOnly.length) {
@@ -458,7 +435,7 @@ async function startGitHubInspection(event) {
   addEvent('GitHub inspection requested','Preparing a commit-pinned, read-only source review for '+owner+'/'+repo+'.','active');
   try {
     const response=await fetch('/api/work/prepare-github',{
-      method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},
+      method:'POST',headers:{'content-type':'application/json',},
       body:JSON.stringify({
         goal,owner,repo,branch,allowedPaths:allowed,readOnlyPaths:readOnly,
         observePaths:[...new Set([...allowed,...readOnly])],
@@ -488,11 +465,7 @@ $('clear-button').addEventListener('click',()=>{if(busy)controller?.abort();mess
 $('new-work').addEventListener('click',()=>$('clear-button').click());
 $('activity-toggle').addEventListener('click',()=>$('activity-panel').classList.toggle('open'));
 $('activity-nav').addEventListener('click',()=>$('activity-panel').classList.toggle('open'));
-$('settings-button').addEventListener('click',()=>{sessionStorage.removeItem('ngen.operator.token');authToken='';showAuth()});
+$('settings-button').addEventListener('click',()=>{location.href='/cdn-cgi/access/logout?returnTo='+encodeURIComponent(location.origin)});
 document.querySelectorAll('[data-prompt]').forEach(button=>button.addEventListener('click',()=>sendMessage(button.dataset.prompt)));
 checkStatus();
-if(!authToken) showAuth();
-else {
-  fetch('/api/chat/status',{headers:{authorization:'Bearer '+authToken}}).then(r=>{if(r.status===401){authToken='';sessionStorage.removeItem('ngen.operator.token');showAuth()}}).catch(()=>{});
-}
 `;
