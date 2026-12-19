@@ -44,8 +44,8 @@ function makeFactories(capture = {}) {
       capture.gateOptions = options;
       return { trustedGate: true };
     },
-    createBootstrapLoop: ({ store, gate, maxAttempts, maxDecisions }) => {
-      capture.loopOptions = { gate, maxAttempts, maxDecisions };
+    createBootstrapLoop: ({ store, gate, worldObserver, agentCollective, maxAttempts, maxDecisions }) => {
+      capture.loopOptions = { gate, worldObserver, agentCollective, maxAttempts, maxDecisions };
       return {
         async run(work, decide) {
           capture.work = work;
@@ -119,6 +119,8 @@ test("Work runtime composes the kernel, independent providers, R2 artifacts, jou
   assert.equal(capture.gateOptions.workspaceRoot, workspaceRoot);
   assert.equal(capture.gateOptions.executionProvider.identity.id, "cloudflare.do-container");
   assert.equal(capture.gateOptions.verificationProvider.identity.id, "cloudflare.verification-container");
+  assert.equal(typeof capture.loopOptions.worldObserver.contextSnapshot, "function");
+  assert.equal(typeof capture.loopOptions.agentCollective.contextSnapshot, "function");
   assert.equal(capture.artifactOptions.workId, workId);
   assert.equal(capture.artifactOptions.attemptId, "123e4567-e89b-42d3-a456-426614174000");
   assert.equal(result.providerIdentities.verification.id, "cloudflare.verification-container");
