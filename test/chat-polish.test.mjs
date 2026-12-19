@@ -16,14 +16,14 @@ test("premium console layer includes keyboard focus and reduced-motion support",
 });
 
 test("console labels request transport telemetry honestly", () => {
-  assert.match(CHAT_HTML, /REQUEST TRACE/);
+  assert.match(CHAT_HTML, /LIVE WORKSPACE/);
   assert.doesNotMatch(CHAT_HTML, /<i><\/i> LIVE/);
-  assert.match(CHAT_HTML, /evidence when connected/);
+  assert.match(CHAT_HTML, /what was said, what ran, and what was proven/);
 });
 
 test("console exposes explicit synthetic and GitHub source approval paths", () => {
-  assert.match(CHAT_HTML, /Run isolated benchmark/);
-  assert.match(CHAT_HTML, /Inspect GitHub/);
+  assert.match(CHAT_HTML, /Benchmark/);
+  assert.match(CHAT_HTML, /Repository/);
   assert.match(CHAT_HTML, /repo-modal/);
   assert.match(CHAT_JS, /\/api\/work\/prepare/);
   assert.match(CHAT_JS, /Approve this exact run/);
