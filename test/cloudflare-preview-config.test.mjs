@@ -40,5 +40,6 @@ test("dedicated staging Worker isolates R2 and Container state from production",
   }
 
   assert.equal(pkg.scripts["cloudflare:preview-dry-run"].includes("wrangler.preview.jsonc"), true);
-  assert.equal(pkg.scripts["cloudflare:deploy-preview"].includes("wrangler deploy"), true);
+  assert.equal(pkg.scripts["cloudflare:deploy-preview"].includes("deploy --config cloudflare/wrangler.preview.jsonc"), true);
+  assert.equal(pkg.scripts["cloudflare:deploy-preview"].includes("wrangler preview"), false);
 });
