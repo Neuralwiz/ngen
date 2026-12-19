@@ -69,7 +69,10 @@ test("xAI adapter accepts only sources present in provider citation metadata", a
 });
 
 test("xAI adapter rejects citations outside the authorized domain scope", async () => {
-  const mock = mockFetch({ citations: ["https://docs.example.com.attacker.invalid/reference"] });
+  const outsideUrl = "https://docs.example.com.attacker.invalid/reference";
+  const outsidePayload = payload();
+  outsidePayload.sources[0].url = outsideUrl;
+  const mock = mockFetch({ body: outsidePayload, citations: [outsideUrl] });
   const provider = createXaiResponsesResearchProvider({ apiKey: API_KEY, fetchImpl: mock.fetchImpl });
   await assert.rejects(() => provider.searchTask({
     task, allowedDomains: ["example.com"], signal: undefined,
