@@ -83,14 +83,21 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
       authenticated:authorized,
       executionToolsConnected:false,
       runtime:{
+        // Configuration is not proof of a live runtime. Keep readiness separate
+        // from the successful health/acceptance checks performed by a Work run.
         workGatewayConfigured:Boolean(
-          env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL &&
-          env.NGEN_OPERATOR_TOKEN && env.NGEN_WORK_JOURNAL_TOKEN
+          env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL && env.NGEN_SNAPSHOTS &&
+          env.NGEN_EXECUTION && env.NGEN_VERIFICATION &&
+          typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32 &&
+          typeof env.NGEN_WORK_JOURNAL_TOKEN === "string" && env.NGEN_WORK_JOURNAL_TOKEN.length >= 32 &&
+          typeof env.NGEN_SNAPSHOT_INGEST_TOKEN === "string" && env.NGEN_SNAPSHOT_INGEST_TOKEN.length >= 32 &&
+          typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length >= 16
         ),
         workKernelConnected:false,
         executionProviderConfigured:Boolean(env.NGEN_EXECUTION),
         verificationProviderConfigured:Boolean(env.NGEN_VERIFICATION),
-        snapshotStoreConfigured:Boolean(env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN),
+        snapshotStoreConfigured:Boolean(env.NGEN_SNAPSHOTS && typeof env.NGEN_SNAPSHOT_INGEST_TOKEN === "string" && env.NGEN_SNAPSHOT_INGEST_TOKEN.length >= 32),
+        liveAcceptance:"not_checked",
       },
     });
   }
