@@ -98,5 +98,5 @@
       "type": "durable-object",
       "storage": "sqlite"
     }
-  },
+  }
 }
