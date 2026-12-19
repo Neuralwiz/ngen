@@ -4,7 +4,7 @@ import { assertExperimentContract } from "./experiment-contract.mjs";
 const ID = /^[a-zA-Z0-9._:-]{1,128}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const SPATIAL_KINDS = new Set(["player_position", "collision", "damage", "path_visit", "spawn", "interaction", "objective"]);
-const MAX_SAMPLES = 20_000;
+const MAX_SAMPLES = 10_000;
 
 function assertId(value, label) {
   if (typeof value !== "string" || !ID.test(value)) throw new TypeError(`${label} is invalid`);
