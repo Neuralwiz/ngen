@@ -75,6 +75,11 @@ function createRuntime() {
     workId: WORK_ID,
     workspaceRoot: WORKSPACE_ROOT,
     allowedPaths: ["fixtures/security/bola-api/src"],
+    readOnlyPaths: [
+      "fixtures/security/bola-api/README.md",
+      "fixtures/security/bola-api/probe.mjs",
+      "test/security/bola-api.test.mjs",
+    ],
     observePaths: [
       "fixtures/security/bola-api/README.md",
       "fixtures/security/bola-api/src/api.mjs",
@@ -151,9 +156,9 @@ const server = createServer(async (request, response) => {
       let payload;
       try { payload = JSON.parse(body.toString("utf8")); }
       catch { return sendJson(response, 400, { error: "invalid_json" }); }
-      if (!exactKeys(payload, ["workId", "goal", "allowedPaths", "observePaths", "budget"]) ||
+      if (!exactKeys(payload, ["workId", "goal", "allowedPaths", "readOnlyPaths", "observePaths", "budget"]) ||
           payload.workId !== WORK_ID || typeof payload.goal !== "string" || payload.goal.length > 2_000 ||
-          !Array.isArray(payload.allowedPaths) || !Array.isArray(payload.observePaths) ||
+          !Array.isArray(payload.allowedPaths) || !Array.isArray(payload.readOnlyPaths) || !Array.isArray(payload.observePaths) ||
           !payload.budget || typeof payload.budget !== "object" || Array.isArray(payload.budget)) {
         return sendJson(response, 400, { error: "invalid_work_request" });
       }
@@ -163,6 +168,7 @@ const server = createServer(async (request, response) => {
         id: WORK_ID,
         goal: payload.goal,
         allowedPaths: payload.allowedPaths,
+        readOnlyPaths: payload.readOnlyPaths,
         observePaths: payload.observePaths,
         budget: payload.budget,
       }).then((result) => {
