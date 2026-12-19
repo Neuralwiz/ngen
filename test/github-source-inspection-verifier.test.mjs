@@ -26,7 +26,10 @@ const report = () => ({
     languageCounts: { javascript: 1, markdown: 1 },
     categoryCounts: { documentation: 1, source: 1 },
     packageManifests: [],
+    testFiles: [],
+    configurationFiles: [],
   },
+  analysis: { method: "bounded-static-pattern-scan.v1", status: "HEURISTIC_NOT_EXECUTED", importEdges: [], entrypointCandidates: [], limitations: [] },
   files: [
     { path: "README.md", byteLength: 4, gitBlobSha: "a".repeat(40), sha256: "1".repeat(64), mode: "100644", extension: ".md", language: "markdown", category: "documentation" },
     { path: "src/index.mjs", byteLength: 8, gitBlobSha: "b".repeat(40), sha256: "2".repeat(64), mode: "100644", extension: ".mjs", language: "javascript", category: "source" },
