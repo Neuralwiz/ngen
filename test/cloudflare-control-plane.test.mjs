@@ -31,7 +31,7 @@ test("homepage renders a clear bootstrap state and security headers", async () =
   const html = await response.text();
   assert.match(html, /NGEN/);
   assert.match(html, /Execution/);
-  assert.match(html, /Disabled — not yet isolated/);
+  assert.match(html, /One conversation\. A real runtime/);
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"), true);
 });
