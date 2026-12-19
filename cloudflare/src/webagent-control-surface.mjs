@@ -61,7 +61,7 @@ export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handof
     </div>
     <div class="browser-session-status" id="browser-session-status" role="status">Start a Work session to attach a real browser.</div>
     <pre class="browser-inspection" id="browser-inspection" hidden></pre>
-    <p class="browser-session-note">This starts an isolated browser for this Work; it does not run agent steps by itself. Only explicitly allowed HTTPS hostnames are reachable. Your return is an operator confirmation, not proof.</p>
+    <p class="browser-session-note">This starts an isolated browser for this Work; it does not run agent steps by itself. Only explicitly allowed HTTPS hostnames are reachable. Choose Done or Failed in Live View first, then confirm the same outcome here. Your return is not proof.</p>
   </section>
   <div class="handoff-work-state" id="handoff-work-state"><div class="handoff-work-state-top"><span>WORK STATUS</span><b id="handoff-work-label">No active work</b></div><p id="handoff-work-detail">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class="handoff-work-events" id="handoff-work-events"></div></div>
   <div class="handoff-task-list" id="handoff-task-list"><div class="handoff-empty">Delegated tasks appear here when the runtime creates them.</div></div>
@@ -162,7 +162,7 @@ export const WEBAGENT_CONTROL_JS = `
     const labels = {
       IDLE: 'No browser session is attached to this Work.',
       RUNNING: 'Browser ready · ' + (data.hostname || 'allowlisted host') + ' · take over when you need to intervene.',
-      WAITING_FOR_HUMAN: 'Waiting for you · the live browser is ready for manual control.',
+      WAITING_FOR_HUMAN: 'Cloudflare handoff active · finish in Live View, then return here.',
       OPERATOR_RETURNED: 'You returned control · same browser session preserved · independent verification pending.',
       NEEDS_REVIEW: 'Human step was not completed · browser session preserved for review.',
       CLOSING: 'Closing browser session · waiting for Cloudflare to confirm shutdown.',
