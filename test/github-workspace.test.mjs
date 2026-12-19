@@ -311,3 +311,12 @@ test("refuses a candidate workspace changed after the exact verifier snapshot", 
   );
   await adapter.disposeWorkspace(workspace);
 });
+
+
+test("rejects non-canonical API origins before sending the repository token", () => {
+  assert.throws(() => createGitHubWorkspaceAdapter({
+    token: TOKEN,
+    apiBaseUrl: "https://attacker.example/",
+    fetchImpl: async () => { throw new Error("must not send credentials"); },
+  }), /canonical api\\.github\\.com HTTPS origin/i);
+});
