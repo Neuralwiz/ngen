@@ -10,6 +10,7 @@ NGEN is a clean-generation project. Existing projects (NyaNinja, Ninja, Planka a
 ## Start here
 
 1. [Project status](PROJECT_STATUS.md)
+2. [Development operating model](docs/operations/DEVELOPMENT_OPERATING_MODEL.md)
 2. [Build constitution](docs/governance/BUILD_CONSTITUTION.md)
 3. [Architecture blueprint](docs/architecture/ARCHITECTURE_BLUEPRINT.md)
 4. [Architecture maps](docs/architecture/ARCHITECTURE_MAP.md)
