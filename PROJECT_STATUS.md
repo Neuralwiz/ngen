@@ -243,3 +243,29 @@ Added `kernel/adversarial-policy.mjs` and focused tests.
 - Missing or unauthenticated verifier evidence is INCONCLUSIVE; a model-supplied status cannot create a verified finding.
 
 The policy is now connected to the execution gate and Cloudflare provider cancellation API. The gate can stop the exact active provider attempt, pause the Work so only the independent verifier can run, and resume Red only after a trusted callback reloads the verifier receipt from the canonical Event/Artifact Store. Cloudflare Durable Objects persist cancel-before-start tombstones, destroy the container and inspect teardown; ambiguous prior outcomes remain INCONCLUSIVE. Stop intent and enforcement outcomes are journaled and PHANTOM checks their order and binding. This is still a prototype: durable Mission-level permit revocation, queued-job cancellation, Red probe orchestration and live Cloudflare Container/R2 acceptance are not complete.
+
+
+## Research Mesh and typed terminal update (2026-12-19)
+
+The current integration candidate is tracked in [draft PR #32](https://github.com/Neuralwiz/ngen/pull/32). This is still a prototype/integration branch; G2/G3 are not accepted and no production deployment is authorized.
+
+Implemented in this branch:
+- Immutable source-linked ResearchBundle and bounded ResearchPlan contracts.
+- Parallel Research Mesh runner with a maximum of four concurrent tasks, explicit task outcomes, trusted domain/concurrency authorization, and artifacts/events persisted through the existing Event/Artifact Store interfaces.
+- xAI Responses API Web Search adapter with domain filters, citation allow-checking, provider excerpt provenance, request timeout/cancellation, redirect rejection and provider usage metadata.
+- Work-loop handoff: ResearchBundle is read back, digest-checked and matched to the same Work ID, Experiment ID, Experiment Contract digest and journal receipt before the planner can consume it. Incomplete/partial research blocks execution.
+- Typed `terminal.run` capability with registry-bound modes and fixed syntax-check, Node test and bootstrap replay commands. Lifecycle is journaled and full output is retained as a content-addressed artifact.
+
+Verification:
+- GitHub Actions run [#50416848580](https://github.com/Neuralwiz/ngen/actions/runs/50416848580): **201 tests passed, 0 failed**, plus the end-to-end bootstrap demo.
+- The xAI adapter is tested with HTTP contract doubles only. No live xAI API key/request has been used.
+- Terminal command modes and lifecycle are tested through the Work loop with contract doubles. No live Cloudflare Container execution has been accepted.
+- No production Worker route, R2-backed ResearchBundle restart/read-back test, streamed terminal UI, Reality Map implementation, general shell, or arbitrary repository execution is accepted.
+- Research source excerpts are explicitly labeled provider excerpts. They are provenance leads, not independent proof of source truth.
+
+Next gates:
+1. Validate one low-cost xAI request with explicit operator authorization and inspect real citation/usage response behavior.
+2. Prove ResearchBundle plan and artifact read-back against the R2-backed store after restart.
+3. Prove the three fixed terminal presets in a disposable, digest-pinned Cloudflare Container with network denial, resource limits and confirmed teardown.
+4. Implement the Experiment Contract as the immutable authority binding research, terminal runs, snapshots, artifacts and verifier receipts.
+5. Build Reality Maps only as traceable projections of journaled measurements; they cannot be verification oracles.
