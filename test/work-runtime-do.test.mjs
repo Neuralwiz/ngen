@@ -101,7 +101,7 @@ test("Work preparation requires configured secrets and an immutable synthetic sc
     workId, goal: "Prove the synthetic BOLA defect and repair it.", fixtureId: "bola-api",
   }));
   assert.equal(denied.status, 503);
-  assert.equal((await denied.json()).error, "runtime_not_configured");
+  assert.equal((await denied.json()).error, "operator_auth_not_configured");
 
   const h = makeHarness();
   const response = await h.runtime.fetch(apiRequest("/prepare", "POST", {
