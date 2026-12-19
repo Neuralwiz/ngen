@@ -13,6 +13,7 @@ exercised.
   the canonical Work journal.
 - [x] Observation and state transition committed as one canonical journal event.
 - [x] World projection and observation deduplication rebuilt from journal events.
+- [x] Bounded World Observer context and Agent Collective state injected into canonical planner decisions.
 - [x] Specialist registry, dependency-aware tasks, leases, fencing and resource locks.
 - [x] Agent mutations serialized; journal append succeeds before in-memory state changes.
 - [x] Agent/task/lease/message projections rebuilt from the canonical journal.
@@ -26,6 +27,7 @@ exercised.
 - [x] Runtime starts with outbound internet disabled and fixed internal gateway hosts.
 - [x] Durable Object alarm supervision implemented for long-running container work.
 - [x] Container inactivity timeout re-armed after Durable Object reconstruction.
+- [x] Durable alarm keeps long-running Work alive and settles only from canonical journal receipts.
 - [x] A stopped container without a terminal journal receipt becomes OUTCOME_UNKNOWN.
 - [x] A container's self-reported terminal state cannot settle Work without journal proof.
 - [ ] Latest CI run passes on the current PR head (pending after lifecycle/recovery changes).
