@@ -91,6 +91,16 @@ function missingRuntimeConfiguration(env, ctx) {
   return missing;
 }
 
+function missingGitHubSourceConfiguration(env, ctx) {
+  const missing = [];
+  if (typeof env.NGEN_GITHUB_APP_ID !== "string" || !env.NGEN_GITHUB_APP_ID) missing.push("NGEN_GITHUB_APP_ID");
+  if (typeof env.NGEN_GITHUB_INSTALLATION_ID !== "string" || !env.NGEN_GITHUB_INSTALLATION_ID) missing.push("NGEN_GITHUB_INSTALLATION_ID");
+  if (typeof env.NGEN_GITHUB_APP_PRIVATE_KEY !== "string" || env.NGEN_GITHUB_APP_PRIVATE_KEY.length < 100) missing.push("NGEN_GITHUB_APP_PRIVATE_KEY");
+  if (!ctx.container?.images?.workRuntime || !/@sha256:[a-f0-9]{64}$/i.test(String(ctx.container.images.workRuntime))) missing.push("pinned_work_runtime_image");
+  for (const method of ["start", "getTcpPort", "setInactivityTimeout", "interceptOutboundHttp"]) if (typeof ctx.container?.[method] !== "function") missing.push("container_api:" + method);
+  if (typeof ctx.exports?.GitHubReadGateway !== "function") missing.push("entrypoint:GitHubReadGateway");
+  return missing;
+}
 function terminalFromEvents(events) {
   const event = [...events].reverse().find((item) =>
     ["work.completed", "work.inconclusive", "work.waiting_owner", "work.failed", "work.cancelled", "work.stopped"].includes(item.type));
@@ -362,8 +372,7 @@ export class NgenWorkRuntime {
         return { error: "approval_not_found", status: 404 };
       }
       if (state.status !== "AWAITING_APPROVAL") return { state, duplicate: true };
-      if (state.sourceKind === "github") { state.status = "SOURCE_APPROVED"; state.approvedAt = new Date().toISOString(); await this.ctx.storage.put("work-state", state); return { state, duplicate: false, sourceOnly: true }; }
-      const missing = missingRuntimeConfiguration(this.env, this.ctx);
+      const missing = state.sourceKind === "github" ? missingGitHubSourceConfiguration(this.env, this.ctx) : missingRuntimeConfiguration(this.env, this.ctx);
       if (missing.length) return { error: "runtime_not_configured", status: 503, missing };
       state.status = "APPROVED_STARTING";
       state.approvedAt = new Date().toISOString();
@@ -373,7 +382,6 @@ export class NgenWorkRuntime {
     if (transition.error) return json({ error: transition.error, missing: transition.missing }, transition.status);
     if (transition.duplicate) return json({ ...approvalView(transition.state), duplicate: true }, 202);
 
-    if (transition.sourceOnly) return json({ workId: input.workId, status: "SOURCE_APPROVED", accepted: true, executionStarted: false }, 202);
     this.ctx.waitUntil(this.startAndLaunch(transition.state));
     return json({ workId: input.workId, status: "APPROVED_STARTING", accepted: true }, 202);
   }
@@ -393,13 +401,14 @@ export class NgenWorkRuntime {
       const container = this.ctx.container;
       const image = container?.images?.workRuntime;
       if (!image || !/@sha256:[a-f0-9]{64}$/i.test(String(image))) throw new Error("work_runtime_image_not_pinned");
-      const props = { workId: state.workId, bridgeToken: state.bridgeToken, model: XAI_DECISION_DEFAULT_MODEL };
+      const props = { workId: state.workId, bridgeToken: state.bridgeToken, model: XAI_DECISION_DEFAULT_MODEL, ...(state.sourceKind === "github" ? { owner: state.sourceProvenance.owner, repo: state.sourceProvenance.repo } : {}) };
       const bindings = [
         [INTERNAL_GATEWAY_HOSTS.xai, this.ctx.exports.XaiGateway({ props })],
         [INTERNAL_GATEWAY_HOSTS.execution, this.ctx.exports.ExecutionGateway({ props })],
         [INTERNAL_GATEWAY_HOSTS.verification, this.ctx.exports.VerificationGateway({ props })],
         [INTERNAL_GATEWAY_HOSTS.snapshot, this.ctx.exports.SnapshotGateway({ props })],
         [INTERNAL_GATEWAY_HOSTS.journal, this.ctx.exports.JournalGateway({ props })],
+        ...(state.sourceKind === "github" ? [[INTERNAL_GATEWAY_HOSTS.github, this.ctx.exports.GitHubReadGateway({ props })]] : []),
       ];
       for (const [hostname, binding] of bindings) await container.interceptOutboundHttp(hostname, binding);
 
@@ -411,8 +420,19 @@ export class NgenWorkRuntime {
           env: {
             NGEN_WORK_ID: state.workId,
             NGEN_WORK_BRIDGE_TOKEN: state.bridgeToken,
-            NGEN_WORK_FIXTURE_ID: state.fixtureId,
-            NGEN_MODEL: XAI_DECISION_DEFAULT_MODEL,
+            ...(state.sourceKind === "github" ? {
+              NGEN_WORK_MODE: "github-source",
+              NGEN_SOURCE_OWNER: state.sourceProvenance.owner,
+              NGEN_SOURCE_REPO: state.sourceProvenance.repo,
+              NGEN_SOURCE_BRANCH: state.sourceProvenance.ref,
+              NGEN_SOURCE_COMMIT_SHA: state.sourceProvenance.commitSha,
+              NGEN_SOURCE_EXPECTED_DIGEST: state.sourceProvenance.sourceDigest,
+              NGEN_SOURCE_ALLOWED_PATHS: JSON.stringify(state.workSpec.allowedPaths),
+              NGEN_SOURCE_READ_ONLY_PATHS: JSON.stringify(state.workSpec.readOnlyPaths),
+            } : {
+              NGEN_WORK_FIXTURE_ID: state.fixtureId,
+              NGEN_MODEL: XAI_DECISION_DEFAULT_MODEL,
+            }),
             NGEN_WORK_ROOT: "/workspace",
             NGEN_CONTROL_PLANE_ORIGIN: "https://ngen.cryptchat.chat",
           },
@@ -443,6 +463,26 @@ export class NgenWorkRuntime {
       if (!nodeStatusResponse.ok) throw new Error("work_runtime_status_unavailable");
       const nodeStatus = await nodeStatusResponse.json();
       if (nodeStatus.workId !== state.workId) throw new Error("work_runtime_scope_mismatch");
+      if (state.sourceKind === "github") {
+        const sourceResponse = await port.fetch("http://container/source/status", {
+          headers: { authorization: "Bearer " + state.bridgeToken },
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!sourceResponse.ok) throw new Error("github_source_status_unavailable");
+        const source = await sourceResponse.json();
+        if (source.workId !== state.workId || source.ready !== true || source.readOnly !== true ||
+            source.executionEnabled !== false || source.sourceManifestDigest !== state.sourceProvenance.sourceDigest ||
+            source.sourceProvenance?.owner !== state.sourceProvenance.owner ||
+            source.sourceProvenance?.repo !== state.sourceProvenance.repo ||
+            source.sourceProvenance?.ref !== state.sourceProvenance.ref ||
+            source.sourceProvenance?.commitSha !== state.sourceProvenance.commitSha ||
+            source.sourceProvenance?.treeSha !== state.sourceProvenance.treeSha ||
+            source.fileCount !== state.sourceManifest.files.length || source.totalBytes !== state.sourceManifest.totalBytes) {
+          throw new Error("github_source_materialization_mismatch");
+        }
+        await this.updateState({ status: "SOURCE_MATERIALIZED", materializedAt: new Date().toISOString(), materializedFileCount: source.fileCount, materializedTotalBytes: source.totalBytes });
+        return;
+      }
       if (nodeStatus.runState !== "READY") {
         await this.updateState({ status: "RUNNING", startedAt: state.startedAt ?? new Date().toISOString() });
         return;
@@ -535,6 +575,7 @@ export class NgenWorkRuntime {
   async status() {
     const state = await this.ctx.storage.get("work-state");
     if (!state) return json({ error: "work_not_found" }, 404);
+    if (state.sourceKind === "github") return json({ workId: state.workId, status: state.status, verdict: null, approvalRequired: state.status === "AWAITING_APPROVAL", goal: state.workSpec.goal, source: { ...state.sourceProvenance, fileCount: state.sourceManifest.files.length, totalBytes: state.sourceManifest.totalBytes, materialized: state.status === "SOURCE_MATERIALIZED", materializedAt: state.materializedAt ?? null }, errorCode: state.errorCode ?? null });
     let events = [];
     let integrity = null;
     try {
