@@ -82,7 +82,7 @@ export const CHAT_HTML = `<!doctype html>
       <label>Branch<input id="repo-branch" autocomplete="off" value="main" required maxlength="256"></label>
       <label class="wide">Objective<input id="repo-goal" value="Map the project architecture, entrypoints, dependencies and tests. Identify areas that need deeper investigation." required maxlength="2000"></label>
       <label class="wide">Potential repair paths<input id="repo-write-paths" value="src" required maxlength="512"></label>
-      <label class="wide">Read-only paths<input id="repo-read-paths" value="docs, test, tests, package.json" maxlength="1024"></label>
+      <label class="wide">Read-only paths<input id="repo-read-paths" value="README.md, docs, test, tests, spec, specs, package.json, package-lock.json, pnpm-lock.yaml, yarn.lock, tsconfig.json, .github, config, wrangler.jsonc" maxlength="1024"></label>
     </div>
     <div class="repo-note">No code is executed in this phase. Sensitive files are excluded. The initial approval only authorizes pinned source materialization and static inspection.</div>
     <div class="repo-actions"><button class="repo-cancel" id="repo-cancel" type="button">Cancel</button><button class="repo-submit" id="repo-submit" type="submit">Prepare source review <span>→</span></button></div>
