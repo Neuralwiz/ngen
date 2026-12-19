@@ -146,10 +146,10 @@ if (typeof WORK_ID !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(WORK_ID) ||
 }
 
 await prepareWorkspace();
-const runtime = createRuntime();
-const providerStatus = await runtime.status();
+const runtime = WORK_MODE === "github-source" ? null : createRuntime();
+const providerStatus = runtime ? await runtime.status() : null;
 
-let runState = "READY";
+let runState = WORK_MODE === "github-source" ? "SOURCE_READY" : "READY";
 let runSummary = null;
 let runPromise = null;
 
@@ -164,13 +164,13 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://container");
 
     if (request.method === "GET" && url.pathname === "/health") {
-      return sendJson(response, 200, { ok: true, ready: true, workId: WORK_ID, fixtureId: FIXTURE_ID });
+      return sendJson(response, 200, { ok: true, ready: true, workId: WORK_ID, mode: WORK_MODE, ...(WORK_MODE === "github-source" ? { sourceProvenance: githubWorkspace.sourceProvenance } : { fixtureId: FIXTURE_ID }) });
     }
 
     if (request.method === "GET" && url.pathname === "/status") {
       return sendJson(response, 200, {
         workId: WORK_ID,
-        fixtureId: FIXTURE_ID,
+        ...(WORK_MODE === "github-source" ? { mode: WORK_MODE, sourceProvenance: githubWorkspace.sourceProvenance, sourceManifestDigest: githubWorkspace.sourceManifestDigest, fileCount: githubWorkspace.workspace.fileCount, totalBytes: githubWorkspace.workspace.totalBytes } : { fixtureId: FIXTURE_ID }),
         runState,
         runSummary,
         providerStatus,
