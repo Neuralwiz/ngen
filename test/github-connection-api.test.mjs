@@ -22,14 +22,14 @@ class MemoryR2 {
   async delete(key) { this.objects.delete(key); }
 }
 
-function harness() {
+function harness({ pendingWorkId = null } = {}) {
   const calls = [];
   const consumed = new Set();
   const bucket = new MemoryR2();
   const browserStub = {
     async fetch(request) {
       const body = await request.json();
-      calls.push({ kind: "browser-start", body });
+      calls.push({ kind: "browser-start", body, workId: request.headers.get("x-ngen-work-id") });
       return new Response(JSON.stringify({
         sessionId: "browser-session-1",
         state: "RUNNING",
@@ -54,6 +54,13 @@ function harness() {
     workRuntimeStub: () => ({}),
     forwardWorkRuntime: async (_stub, path, method, workId, _token, body) => {
       calls.push({ kind: "work-runtime", path, method, workId, body });
+      if (path === "/status" && pendingWorkId && workId === pendingWorkId) {
+        return new Response(JSON.stringify({
+          workId,
+          status: "AWAITING_CONNECTION",
+          source: { kind: "connection", provider: "github", pending: true },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
       if (path === "/consume-connection-state") {
         const key = body.stage + ":" + body.nonce;
         if (consumed.has(key)) return new Response(JSON.stringify({ error: "already_used" }), { status: 409 });
@@ -180,4 +187,25 @@ test("public callback handler rejects expired state and never exposes other work
     h.dependencies,
   );
   assert.equal(hidden, null);
+});
+
+
+test("GitHub authorization attaches to an existing pending repository work ID", async () => {
+  const pendingWorkId = "work-pending-github-123";
+  const h = harness({ pendingWorkId });
+  const response = await handleGitHubConnectionRequest(
+    new Request("https://ngen.cryptchat.chat/api/connections/github/start", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workId: pendingWorkId }),
+    }),
+    h.env,
+    h.dependencies,
+  );
+  assert.equal(response.status, 201);
+  const body = await response.json();
+  assert.equal(body.workId, pendingWorkId);
+  assert.equal(h.calls.some(call => call.path === "/status"), true);
+  assert.equal(h.calls.some(call => call.path === "/prepare-connection"), false);
+  assert.equal(h.calls.find(call => call.kind === "browser-start").workId, pendingWorkId);
 });
