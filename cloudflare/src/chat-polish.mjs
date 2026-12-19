@@ -110,6 +110,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .connection-card p{margin:6px 0 10px;color:#98a5b6;font-size:10px;line-height:1.6}
 .connection-card a{color:#b9cde9;font-size:9px;text-decoration:none}
 .connection-card a:hover{text-decoration:underline}
+.connection-card-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}.connection-card-actions small{min-width:0;color:#8f9cad;font-size:9px;line-height:1.45}.connection-action{flex:0 0 auto;min-height:30px;padding:0 12px;border:1px solid #87977d;border-radius:8px;background:#d5e0cb;color:#172016;font-size:10px;font-weight:650}.connection-action:disabled{opacity:.5;cursor:wait}.connection-action[hidden]{display:none}
 .menu-footnote{margin:13px 2px;color:#7f8b9b;font-size:9px;line-height:1.65}
 .settings-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 12px;border:1px solid #ffffff13;border-radius:12px;background:#171e27}
 .settings-row span:first-child{display:grid;gap:5px}
