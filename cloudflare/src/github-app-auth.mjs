@@ -1,0 +1,174 @@
+const API_VERSION = "2022-11-28";
+const MAX_RESPONSE_BYTES = 64 * 1024;
+
+function concatBytes(parts) {
+  const size = parts.reduce((total, part) => total + part.length, 0);
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function derLength(length) {
+  if (length < 128) return Uint8Array.of(length);
+  const bytes = [];
+  let remaining = length;
+  while (remaining > 0) {
+    bytes.unshift(remaining & 0xff);
+    remaining >>>= 8;
+  }
+  return Uint8Array.from([0x80 | bytes.length, ...bytes]);
+}
+
+function der(tag, content) {
+  return concatBytes([Uint8Array.of(tag), derLength(content.length), content]);
+}
+
+function pkcs1ToPkcs8(pkcs1) {
+  const version = Uint8Array.of(0x02, 0x01, 0x00);
+  const rsaEncryptionOid = Uint8Array.from([0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]);
+  const algorithm = der(0x30, concatBytes([rsaEncryptionOid, Uint8Array.of(0x05, 0x00)]));
+  const privateKey = der(0x04, pkcs1);
+  return der(0x30, concatBytes([version, algorithm, privateKey]));
+}
+
+function pemPrivateKey(pem) {
+  if (typeof pem !== "string" || pem.length > 16_384 || /\0/.test(pem)) {
+    throw new TypeError("GitHub App private key PEM is invalid");
+  }
+  const match = pem.trim().match(/^-----BEGIN (RSA )?PRIVATE KEY-----([\s\S]+?)-----END (?:RSA )?PRIVATE KEY-----$/);
+  if (!match) throw new TypeError("GitHub App private key must be PKCS#8 or RSA PKCS#1 PEM");
+  const encoded = match[2].replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw new TypeError("GitHub App private key base64 is invalid");
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return match[1] ? pkcs1ToPkcs8(bytes) : bytes;
+}
+
+function base64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function encodeJson(value) {
+  return base64Url(new TextEncoder().encode(JSON.stringify(value)));
+}
+
+function validId(value, name) {
+  const text = String(value ?? "");
+  if (!/^[0-9]{1,20}$/.test(text)) throw new TypeError("Invalid GitHub App " + name);
+  return text;
+}
+
+function validIdentity(value, name) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(value) || value === "." || value === "..") {
+    throw new TypeError("Invalid GitHub " + name);
+  }
+  return value;
+}
+
+export function createGitHubAppTokenBroker({
+  appId,
+  installationId,
+  privateKeyPem,
+  fetchImpl = globalThis.fetch,
+  apiBaseUrl = "https://api.github.com/",
+  now = () => Date.now(),
+} = {}) {
+  appId = validId(appId, "App ID");
+  installationId = validId(installationId, "installation ID");
+  const privateKeyBytes = pemPrivateKey(privateKeyPem);
+  if (typeof fetchImpl !== "function" || typeof now !== "function") {
+    throw new TypeError("GitHub App broker requires fetch and clock functions");
+  }
+  const apiBase = new URL(apiBaseUrl);
+  if (apiBase.protocol !== "https:" || apiBase.username || apiBase.password || apiBase.search || apiBase.hash) {
+    throw new TypeError("GitHub API base URL must be a clean HTTPS URL");
+  }
+
+  async function signedAppJwt() {
+    const currentSeconds = Math.floor(now() / 1000);
+    const header = encodeJson({ alg: "RS256", typ: "JWT" });
+    const payload = encodeJson({ iat: currentSeconds - 60, exp: currentSeconds + 480, iss: appId });
+    const signingInput = header + "." + payload;
+    const key = await crypto.subtle.importKey(
+      "pkcs8",
+      privateKeyBytes,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      "RSASSA-PKCS1-v1_5",
+      key,
+      new TextEncoder().encode(signingInput),
+    ));
+    return signingInput + "." + base64Url(signature);
+  }
+
+  async function request(path, { method = "GET", jwt, token, body } = {}) {
+    const authorization = jwt ? "Bearer " + jwt : "Bearer " + token;
+    const response = await fetchImpl(new URL(path.replace(/^\/+/, ""), apiBase), {
+      method,
+      redirect: "error",
+      headers: {
+        authorization,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+        "x-github-api-version": API_VERSION,
+        "user-agent": "NGEN-GitHubAppTokenBroker/0.1",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const raw = await response.text();
+    if (raw.length > MAX_RESPONSE_BYTES) throw new Error("GitHub App response exceeded its size limit");
+    let payload;
+    try { payload = raw ? JSON.parse(raw) : {}; } catch { throw new Error("GitHub App returned invalid JSON"); }
+    if (!response.ok) throw new Error("GitHub App API request failed with HTTP " + response.status);
+    return payload;
+  }
+
+  async function getInstallationToken({ owner, repo } = {}) {
+    owner = validIdentity(owner, "owner");
+    repo = validIdentity(repo, "repository");
+    const jwt = await signedAppJwt();
+    const repository = await request("repos/" + owner + "/" + repo, { jwt });
+    if (!Number.isSafeInteger(repository?.id) || repository.id < 1) {
+      throw new Error("GitHub App could not resolve the target repository identity");
+    }
+    const issued = await request("app/installations/" + installationId + "/access_tokens", {
+      method: "POST",
+      jwt,
+      body: {
+        repository_ids: [repository.id],
+        permissions: { contents: "write", pull_requests: "write" },
+      },
+    });
+    if (typeof issued?.token !== "string" || issued.token.length < 20 ||
+        typeof issued.expires_at !== "string" || !Number.isFinite(Date.parse(issued.expires_at))) {
+      throw new Error("GitHub App returned an invalid installation token");
+    }
+    const expiresAt = Date.parse(issued.expires_at);
+    if (expiresAt <= now() + 30_000 || expiresAt > now() + 3_700_000) {
+      throw new Error("GitHub installation token expiry is outside the expected short-lived window");
+    }
+    if (issued.permissions?.contents !== "write" || issued.permissions?.pull_requests !== "write") {
+      throw new Error("GitHub installation token lacks the required repository-scoped permissions");
+    }
+    return Object.freeze({
+      token: issued.token,
+      expiresAt: issued.expires_at,
+      repositoryId: repository.id,
+      owner,
+      repo,
+      permissions: Object.freeze({ contents: "write", pull_requests: "write" }),
+    });
+  }
+
+  return Object.freeze({ getInstallationToken });
+}
