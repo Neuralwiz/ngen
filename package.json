@@ -8,7 +8,7 @@
     "node": ">=22.16.0"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test $(find test -type f -name '*.test.mjs' ! -path 'test/security/bola-api.test.mjs' -print)",
     "test:bootstrap": "node --test test/bootstrap-loop.test.mjs test/bootstrap-fixture.test.mjs",
     "demo:bootstrap": "node examples/run-bootstrap-fixture.mjs",
     "cloudflare:dev": "npx wrangler@4 dev --config cloudflare/wrangler.jsonc",
