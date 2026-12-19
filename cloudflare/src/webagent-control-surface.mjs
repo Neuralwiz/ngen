@@ -384,6 +384,7 @@ export const WEBAGENT_CONTROL_JS = `
     $('activity-panel')?.classList.add('open');
     await refresh();
     await refreshBrowser();
+    if (connectionMode) message('GitHub connection · sign in and approve in the secure browser.');
   });
   $('handoff-refresh').addEventListener('click',refresh);
   $('browser-start').addEventListener('click',startBrowser);
