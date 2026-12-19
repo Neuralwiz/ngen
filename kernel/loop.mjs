@@ -11,6 +11,12 @@ import {
   assertResearchPlanWithinExperimentContract,
   assertWorkWithinExperimentContract,
 } from "./experiment-contract.mjs";
+import {
+  recordSpatialObservation,
+  buildSpatialHeatmap,
+  recordPerformanceSample,
+  buildPerformanceHeatmap,
+} from "./reality-maps.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const STATES = Object.freeze(["INTAKE", "RESEARCH", "OBSERVE", "DECIDE", "GATE_EXECUTE", "VERIFY", "COMMIT_OR_ROLLBACK"]);
@@ -86,6 +92,43 @@ export function createBootstrapLoop({
     }
     return true;
   }
+
+  async function assertLockedContract(contract) {
+    assertExperimentContract(contract);
+    assertGateProviderIdentity(contract);
+    const events = await store.readEvents(contract.workId);
+    const lock = events.find((event) => event.type === "experiment.contract_locked" &&
+      event.payload.contractDigest === contract.digest);
+    const accepted = events.find((event) => event.type === "work.accepted" &&
+      event.payload.experimentContractDigest === contract.digest);
+    if (!lock || !accepted || accepted.payload.experimentContractArtifact?.digest !== lock.payload.artifactDigest) {
+      throw new Error("Reality Maps require a Work-accepted, journal-locked Experiment Contract");
+    }
+    const bytes = await store.getArtifact({ algorithm: "sha256", digest: lock.payload.artifactDigest });
+    const persisted = JSON.parse(Buffer.from(bytes).toString("utf8"));
+    assertExperimentContract(persisted);
+    if (persisted.digest !== contract.digest) throw new Error("Reality Map contract read-back mismatch");
+    return true;
+  }
+
+  const reality = Object.freeze({
+    recordSpatialObservation: async ({ contract, observation }) => {
+      await assertLockedContract(contract);
+      return recordSpatialObservation({ store, contract, observation });
+    },
+    spatialHeatmap: async (args) => {
+      await assertLockedContract(args.contract);
+      return buildSpatialHeatmap({ store, ...args });
+    },
+    recordPerformanceSample: async ({ contract, sample }) => {
+      await assertLockedContract(contract);
+      return recordPerformanceSample({ store, contract, sample });
+    },
+    performanceHeatmap: async (args) => {
+      await assertLockedContract(args.contract);
+      return buildPerformanceHeatmap({ store, ...args });
+    },
+  });
 
   async function research(work, plan, { contract, signal } = {}) {
     assertWork(work);
@@ -710,6 +753,7 @@ export function createBootstrapLoop({
   return Object.freeze({
     run,
     research,
+    reality,
     reconcile: (work) => reconcileWork({ store, gate, work }),
     inspect: ({ workId, observedTargetDigest } = {}) =>
       phantomObserver.inspectWork({ workId, observedTargetDigest }),
