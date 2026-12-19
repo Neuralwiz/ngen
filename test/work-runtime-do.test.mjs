@@ -517,7 +517,7 @@ test("GitHub execution refuses zero-test snapshots and writable test suites", as
     verificationCommandIds: ["ngen.github.node-tests"],
   }));
   assert.equal(noTestsPlan.status, 400);
-  assert.equal((await noTestsPlan.json()).error, "invalid_github_execution_spec");
+  assert.equal((await noTestsPlan.json()).error, "github_node_tests_require_pinned_test_files");
 
   const writableTests = makeHarness();
   const preparedWritable = await writableTests.runtime.fetch(apiRequest("/prepare-github", "POST", {
@@ -539,5 +539,5 @@ test("GitHub execution refuses zero-test snapshots and writable test suites", as
     verificationCommandIds: ["ngen.github.node-tests"],
   }));
   assert.equal(writablePlan.status, 400);
-  assert.equal((await writablePlan.json()).error, "invalid_github_execution_spec");
+  assert.equal((await writablePlan.json()).error, "github_test_files_must_be_read_only");
 });
