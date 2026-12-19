@@ -21,7 +21,7 @@ test("status endpoint makes incomplete runtime planes explicit", async () => {
   assert.equal(body.planes.execution, "not-configured");
   assert.equal(body.planes.verification, "local-prototype");
   assert.equal(body.planes.journal, "not-configured");
-  assert.equal(body.planes.workKernel, "not-connected");
+  assert.equal(body.planes.workKernel, "not-configured");
   assert.equal(body.safety.remoteSandbox, "not-configured");
   assert.equal(body.safety.untrustedRepositoryExecution, "blocked");
 });
