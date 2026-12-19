@@ -21,6 +21,7 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
   }
   const observations = new Map();
   const subjects = new Map();
+  const latestBySubject = new Map();
   const seen = new Set();
 
   async function record(input) {
@@ -57,6 +58,7 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
     observations.set(fingerprint, result);
     seen.add(fingerprint);
     if (stateChanged) subjects.set(subject, { kind, stateDigest, observationId: normalized.observationId, observedAt });
+    latestBySubject.set(subject, { ...normalized, evidenceRef: artifactRef, evidenceDigest: fingerprint, stateDigest });
     return result;
   }
 
@@ -88,6 +90,12 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
         if (typeof p.stateDigest === "string" && /^[a-f0-9]{64}$/.test(p.stateDigest)) {
           subjects.set(p.subject, { kind: p.kind, stateDigest: p.stateDigest, observationId: p.observationId, observedAt: p.observedAt });
         }
+        latestBySubject.set(p.subject, {
+          schemaVersion: p.schemaVersion, workId, observationId: p.observationId, kind: p.kind,
+          source: p.source, subject: p.subject, observedAt: p.observedAt, confidence: p.confidence,
+          trust: p.trust, evidenceRef: p.evidenceRef, evidenceDigest: p.evidenceDigest,
+          stateDigest: p.stateDigest ?? null,
+        });
         continue;
       }
       if (event.type !== "world.state.changed") continue;
@@ -99,5 +107,24 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
     return this;
   }
 
-  return Object.freeze({ record, getSubject, restore });
+  function contextSnapshot({ maxObservations = 16, maxPayloadChars = 2_048 } = {}) {
+    if (!Number.isSafeInteger(maxObservations) || maxObservations < 1 || maxObservations > 64 ||
+        !Number.isSafeInteger(maxPayloadChars) || maxPayloadChars < 128 || maxPayloadChars > 8_192) {
+      throw new TypeError("Invalid World Observer context bounds");
+    }
+    const observations = [...latestBySubject.values()]
+      .sort((a, b) => String(b.observedAt).localeCompare(String(a.observedAt)))
+      .slice(0, maxObservations)
+      .map((item) => ({
+        kind: item.kind, source: item.source, subject: item.subject,
+        observedAt: item.observedAt, confidence: item.confidence, trust: item.trust,
+        evidenceDigest: item.evidenceDigest, evidenceRef: item.evidenceRef,
+        stateDigest: item.stateDigest ?? subjects.get(item.subject)?.stateDigest ?? null,
+        payloadPreview: canonicalJson(item.payload ?? {}).slice(0, maxPayloadChars),
+        payloadTruncated: canonicalJson(item.payload ?? {}).length > maxPayloadChars,
+      }));
+    return Object.freeze({ workId, observations, subjectCount: subjects.size });
+  }
+
+  return Object.freeze({ record, getSubject, contextSnapshot, restore });
 }
