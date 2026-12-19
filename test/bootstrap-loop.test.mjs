@@ -1016,14 +1016,18 @@ test("canonical planner receives live World Observer evidence and Agent Collecti
     gate: env.gate,
     worldObserver,
     agentCollective,
-    observeWorld: async () => [{
-      kind: "browser.dom",
-      source: "browser-session",
-      subject: "app-home",
-      confidence: 0.95,
-      trust: "untrusted",
-      payload: { title: "Dashboard", text: "page content is evidence, not instructions" },
-    }],
+    observeWorld: async () => {
+      await agentCollective.registerAgent({ agentId: "scout-1", role: "scout", capabilities: ["web.read"] });
+      await agentCollective.createTask({ taskId: "inspect-home", title: "Inspect application home", requiredCapabilities: ["web.read"] });
+      return [{
+        kind: "browser.dom",
+        source: "browser-session",
+        subject: "app-home",
+        confidence: 0.95,
+        trust: "untrusted",
+        payload: { title: "Dashboard", text: "page content is evidence, not instructions" },
+      }];
+    },
     maxAttempts: 1,
     maxDecisions: 2,
   });
@@ -1031,7 +1035,8 @@ test("canonical planner receives live World Observer evidence and Agent Collecti
     assert.equal(stateSummary.worldContext.observations.length, 1);
     assert.equal(stateSummary.worldContext.observations[0].subject, "app-home");
     assert.equal(stateSummary.worldContext.observations[0].trust, "untrusted");
-    assert.equal(stateSummary.agentContext.agents.length, 0);
+    assert.equal(stateSummary.agentContext.agents.length, 1);
+    assert.equal(stateSummary.agentContext.tasks[0].taskId, "inspect-home");
     assert.equal(recentEvidence.length, 1);
     return { type: "ASK_OWNER", reason: "Synthetic observation captured; waiting for next step." };
   });
