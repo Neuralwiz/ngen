@@ -104,9 +104,13 @@ test("browser session starts once, applies Browser Run guardrails and journals w
 
 test("browser session refuses cross-work access and unauthorized requests", async () => {
   const h = harness();
+  await h.instance.fetch(request("/start", {
+    method: "POST",
+    body: { url: "https://example.com", allowedDomains: ["example.com"], instructions: "Inspect." },
+  }));
   const wrongWork = await h.instance.fetch(request("/status", { work: "another-work" }));
-  assert.equal(wrongWork.status, 200);
-  assert.equal((await wrongWork.json()).state, "IDLE");
+  assert.equal(wrongWork.status, 403);
+  assert.equal((await wrongWork.json()).error, "browser_work_scope_mismatch");
   const denied = await h.instance.fetch(request("/status", { auth: "wrong-token" }));
   assert.equal(denied.status, 401);
 });
