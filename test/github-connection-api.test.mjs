@@ -22,7 +22,7 @@ class MemoryR2 {
   async delete(key) { this.objects.delete(key); }
 }
 
-function harness({ pendingWorkId = null } = {}) {
+function harness({ pendingWorkId = null, completeStatus = null } = {}) {
   const calls = [];
   const consumed = new Set();
   const bucket = new MemoryR2();
@@ -54,6 +54,11 @@ function harness({ pendingWorkId = null } = {}) {
     workRuntimeStub: () => ({}),
     forwardWorkRuntime: async (_stub, path, method, workId, _token, body) => {
       calls.push({ kind: "work-runtime", path, method, workId, body });
+      if (path === "/connection-complete" && completeStatus) {
+        return new Response(JSON.stringify(completeStatus), {
+          status: 201, headers: { "content-type": "application/json" },
+        });
+      }
       if (path === "/status" && pendingWorkId && workId === pendingWorkId) {
         return new Response(JSON.stringify({
           workId,
@@ -117,7 +122,7 @@ test("GitHub connection starts a durable Work checkpoint and a restricted browse
 });
 
 test("GitHub manifest callback creates an app, then installation callback verifies and stores it", async () => {
-  const h = harness();
+  const h = harness({ completeStatus: { status: "AWAITING_APPROVAL", approvalRequired: true, resumed: true } });
   const start = await handleGitHubConnectionRequest(
     new Request("https://ngen.cryptchat.chat/api/connections/github/start", { method: "POST", body: "{}" }),
     h.env,
@@ -161,6 +166,7 @@ test("GitHub manifest callback creates an app, then installation callback verifi
   const setupHtml = await setup.text();
   assert.match(setupHtml, /GitHub connected/);
   assert.match(setupHtml, /neuralwiz/);
+  assert.match(setupHtml, /original repository task has resumed/);
 
   const connection = await readGitHubAppConnection(h.env);
   assert.equal(connection.appId, "123456");
