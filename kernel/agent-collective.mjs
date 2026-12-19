@@ -25,6 +25,13 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
   const tasks = new Map();
   const messages = new Set();
   const locks = new Map();
+  let mutationTail = Promise.resolve();
+
+  function serializeMutation(operation) {
+    const result = mutationTail.then(operation, operation);
+    mutationTail = result.catch(() => {});
+    return result;
+  }
 
   async function emit(type, payload) {
     return appendEvent({ workId, type, at: new Date(now()).toISOString(), payload });
@@ -39,8 +46,8 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     const existing = agents.get(agentId);
     if (existing && (existing.role !== role || existing.trustDomain !== trustDomain)) throw new Error("Agent identity cannot be re-bound");
     const agent = Object.freeze({ agentId, role, capabilities: [...new Set(capabilities)].sort(), trustDomain, registeredAt: existing?.registeredAt ?? now() });
-    agents.set(agentId, agent);
     await emit("agent.registered", { agentId, role, capabilities: agent.capabilities, trustDomain });
+    agents.set(agentId, agent);
     return agent;
   }
 
@@ -53,8 +60,8 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     assertArray(delegatedScope, "delegatedScope");
     if (dependencies.includes(taskId) || dependencies.some((id) => !tasks.has(id))) throw new Error("Task dependencies must already exist and cannot self-reference");
     const task = { taskId, title: title.trim(), requiredCapabilities, dependencies, resourceKeys, delegatedScope, state: "queued", lease: null, result: null };
-    tasks.set(taskId, task);
     await emit("agent.task.created", { taskId, title: task.title, requiredCapabilities, dependencies, resourceKeys, delegatedScope });
+    tasks.set(taskId, task);
     return Object.freeze({ ...task });
   }
 
@@ -70,10 +77,10 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
       if (lock && lock.expiresAt > at && lock.taskId !== taskId) throw new Error("Resource conflict: " + key);
     }
     const lease = Object.freeze({ leaseId: crypto.randomUUID(), agentId, issuedAt: at, expiresAt: at + leaseMs, fence: (task.lease?.fence ?? 0) + 1 });
+    await emit("agent.task.leased", { taskId, agentId, leaseId: lease.leaseId, fence: lease.fence, issuedAt: lease.issuedAt, expiresAt: lease.expiresAt, resourceKeys: task.resourceKeys });
     task.lease = lease;
     task.state = "leased";
     for (const key of task.resourceKeys) locks.set(key, { taskId, leaseId: lease.leaseId, expiresAt: lease.expiresAt });
-    await emit("agent.task.leased", { taskId, agentId, leaseId: lease.leaseId, fence: lease.fence, issuedAt: lease.issuedAt, expiresAt: lease.expiresAt, resourceKeys: task.resourceKeys });
     return lease;
   }
 
@@ -88,10 +95,10 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     }
     if (!Array.isArray(artifactRefs) || artifactRefs.length > 32 || artifactRefs.some((ref) =>
       !ref || ref.algorithm !== "sha256" || !/^[a-f0-9]{64}$/.test(ref.digest ?? ""))) throw new TypeError("Invalid task artifact references");
+    await emit("agent.task.settled", { taskId, agentId, leaseId, fence, status, report, artifactRefs });
     task.state = status;
     task.result = Object.freeze({ report, artifactRefs: [...artifactRefs], settledAt: at });
     for (const key of task.resourceKeys) if (locks.get(key)?.leaseId === leaseId) locks.delete(key);
-    await emit("agent.task.settled", { taskId, agentId, leaseId, fence, status, report, artifactRefs });
     return Object.freeze({ ...task, lease: null });
   }
 
@@ -102,8 +109,8 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
       throw new TypeError("Invalid or oversized agent message");
     }
     if (messages.has(messageId)) throw new Error("Duplicate agent message");
-    messages.add(messageId);
     await emit("agent.message.sent", { messageId, from, to, taskId, kind, body, trust: "untrusted-data" });
+    messages.add(messageId);
     return Object.freeze({ messageId, from, to, taskId, kind, body, trust: "untrusted-data" });
   }
 
@@ -168,5 +175,13 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     });
   }
 
-  return Object.freeze({ registerAgent, createTask, leaseTask, settleTask, sendMessage, snapshot, restore });
+  return Object.freeze({
+    registerAgent: (input) => serializeMutation(() => registerAgent(input)),
+    createTask: (input) => serializeMutation(() => createTask(input)),
+    leaseTask: (input) => serializeMutation(() => leaseTask(input)),
+    settleTask: (input) => serializeMutation(() => settleTask(input)),
+    sendMessage: (input) => serializeMutation(() => sendMessage(input)),
+    snapshot,
+    restore,
+  });
 }
