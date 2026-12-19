@@ -40,6 +40,10 @@ test("takeover surface is isolated and uses existing journaled agent APIs", () =
   assert.match(WEBAGENT_CONTROL_HTML, /Inspect current page/);
   assert.match(WEBAGENT_CONTROL_HTML, /Choose Done or Failed in Live View/);
   assert.match(WEBAGENT_CONTROL_HTML, /browser-inspection/);
+  assert.match(WEBAGENT_CONTROL_HTML, /browser-manual-controls/);
+  assert.match(WEBAGENT_CONTROL_CSS, /ngen-connection-mode/);
+  assert.match(WEBAGENT_CONTROL_JS, /ngen:open-browser-session/);
+  assert.match(WEBAGENT_CONTROL_JS, /ngen:browser-session-returned/);
   assert.match(WEBAGENT_CONTROL_CSS, /browser-session/);
   assert.match(WEBAGENT_CONTROL_JS, /browserEndpoint\('start'\)/);
   assert.match(WEBAGENT_CONTROL_JS, /browserEndpoint\('handoff'\)/);
@@ -71,6 +75,8 @@ test("work completion requires a PASS verdict and valid integrity", () => {
   assert.equal(projectWorkStatus({ status: "SOURCE_INSPECTED", integrity: { valid: false }, source: { inspection: { verificationStatus: "PASS", evidenceReadBackVerified: true } } }).state, "unknown");
   assert.equal(projectWorkStatus({ status: "WAITING_OWNER" }).state, "waiting");
   assert.equal(projectWorkStatus({ status: "OUTCOME_UNKNOWN" }).state, "unknown");
+  assert.equal(projectWorkStatus({ status: "AWAITING_CONNECTION", source: { kind: "connection", provider: "github" } }).label, "Waiting for GitHub approval");
+  assert.equal(projectWorkStatus({ status: "COMPLETED", source: { kind: "connection", provider: "github" }, connection: { provider: "github" } }).label, "GitHub connected");
 });
 
 test("activity projection keeps only known journal events and omits payloads", () => {
@@ -79,7 +85,9 @@ test("activity projection keeps only known journal events and omits payloads", (
     { sequence: 2, type: "model.private_reasoning", payload: { text: "hidden" } },
     { sequence: 1, type: "work.started" },
     { sequence: 3, type: "agent.task.leased" },
+    { sequence: 4, type: "connection.started" },
+    { sequence: 5, type: "connection.completed" },
   ]);
-  assert.deepEqual(rows.map(row => row.label), ["Execution started", "Task lease acquired"]);
+  assert.deepEqual(rows.map(row => row.label), ["Execution started", "Task lease acquired", "GitHub connection started", "GitHub connected"]);
   assert.equal(JSON.stringify(rows).includes("never show"), false);
 });
