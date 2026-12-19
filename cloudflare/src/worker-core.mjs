@@ -1,9 +1,10 @@
 import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
 import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
 import { NgenWorkJournal } from "./work-journal-do.mjs";
-import { isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
+import { NgenWorkRuntime } from "./work-runtime-do.mjs";
+import { isAuthorizedGatewayRequest, isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
 
-export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal };
+export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, NgenWorkRuntime };
 
 const VERSION = "0.1.0-edge-bootstrap";
 
@@ -25,6 +26,51 @@ function json(data, status = 200) {
     },
   });
 }
+
+async function readBoundedJson(request, maxBytes = 8 * 1024) {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) throw new RangeError("request_too_large");
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength > maxBytes) throw new RangeError("request_too_large");
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+}
+
+function validWorkId(value) {
+  return typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
+}
+
+function exactKeys(value, expected) {
+  return value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).sort().join(",") === [...expected].sort().join(",");
+}
+
+async function authorizeOperator(request, env) {
+  if (typeof env.NGEN_OPERATOR_TOKEN !== "string" || env.NGEN_OPERATOR_TOKEN.length < 32) {
+    return json({ error: "operator_auth_not_configured" }, 503);
+  }
+  if (!await isAuthorizedGatewayRequest(request, env.NGEN_OPERATOR_TOKEN)) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  return null;
+}
+
+function workRuntimeStub(env, workId) {
+  if (!env.NGEN_WORK_RUNTIME) return null;
+  return env.NGEN_WORK_RUNTIME.get(env.NGEN_WORK_RUNTIME.idFromName(workId));
+}
+
+function forwardWorkRuntime(stub, path, method, workId, operatorToken, body) {
+  return stub.fetch(new Request("https://ngen.internal" + path, {
+    method,
+    headers: {
+      authorization: "Bearer " + operatorToken,
+      "x-ngen-work-id": workId,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  }));
+}
+
 
 function page(version) {
   const html = `<!doctype html>
