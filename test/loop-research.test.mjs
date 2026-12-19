@@ -2,18 +2,48 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createBootstrapLoop } from "../kernel/loop.mjs";
 import { createResearchPlan } from "../kernel/research-mesh.mjs";
+import { createExperimentContract } from "../kernel/experiment-contract.mjs";
 import { createEventStore, sha256 } from "../kernel/store.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 const digest = (value) => sha256(value);
-const contractDigest = digest("immutable experiment contract");
+const targetDigest = digest("initial workspace snapshot");
 const providerInfo = { id: "xai.responses", model: "grok-4.7", apiVersion: "responses" };
+const contract = () => createExperimentContract({
+  workId: "work-with-research",
+  experimentId: "experiment-1",
+  targetDigest,
+  scope: {
+    allowedPaths: ["src"],
+    allowedDomains: ["docs.example.com"],
+    executionCommandIds: [],
+    verificationCommandIds: ["ngen.verify.fixture"],
+  },
+  providers: {
+    researchProviderId: providerInfo.id,
+    executionProviderId: "cloudflare.do-container",
+    verificationProviderId: "cloudflare.verification-container",
+  },
+  budgets: {
+    maxResearchTasks: 2,
+    maxParallelResearchTasks: 2,
+    maxExecutionAttempts: 3,
+    maxDurationMs: 120_000,
+    maxOutputBytes: 65_536,
+  },
+  holdout: { baselineId: "baseline-1", candidateId: "candidate-1", holdoutId: "holdout-1" },
+  stopConditions: {
+    stopOnScopeViolation: true, stopOnIsolationFailure: true,
+    stopOnUnknownTeardown: true, maxRepeatedFailures: 3,
+  },
+  createdAt: "2026-12-19T00:00:00.000Z",
+});
 const plan = () => createResearchPlan({
   workId: "work-with-research",
   experimentId: "experiment-1",
-  contractDigest,
+  contractDigest: contract().digest,
   provider: providerInfo,
   createdAt: "2026-12-19T00:00:00.000Z",
   maxParallelTasks: 2,
@@ -23,7 +53,8 @@ const plan = () => createResearchPlan({
 const work = () => ({
   id: "work-with-research",
   experimentId: "experiment-1",
-  experimentContractDigest: contractDigest,
+  experimentContractDigest: contract().digest,
+  targetDigest,
   goal: "Inspect the source-backed implementation requirement",
   allowedPaths: ["src/app.mjs"],
   observePaths: ["src/app.mjs"],
@@ -92,13 +123,17 @@ test("Research Mesh is authorized and consumed by the same Work loop and journal
         };
       },
     });
-    const research = await loop.research(work(), plan());
+    const lockedContract = contract();
+    const research = await loop.research(work(), plan(), { contract: lockedContract });
     assert.equal(research.status, "COMPLETED");
     let received;
     const result = await loop.run(work(), async ({ stateSummary, recentEvidence }) => {
       received = { stateSummary, recentEvidence };
       return { type: "ASK_OWNER", reason: "Owner review after research" };
-    }, { researchArtifact: research.artifact });
+    }, {
+      researchArtifact: research.artifact,
+      experimentContractArtifact: research.contractArtifact,
+    });
     assert.equal(result.status, "WAITING_OWNER");
     assert.equal(gate.beginCalls, 1);
     assert.equal(received.stateSummary.researchContext.bundleDigest, research.bundle.digest);
@@ -106,6 +141,8 @@ test("Research Mesh is authorized and consumed by the same Work loop and journal
     assert.ok(received.recentEvidence.some((ref) => ref.digest === research.artifact.digest));
     const events = await store.readEvents(work().id);
     const accepted = events.find((event) => event.type === "work.accepted");
+    assert.equal(accepted.payload.experimentContractDigest, lockedContract.digest);
+    assert.equal(accepted.payload.experimentContractArtifact.digest, research.contractArtifact.digest);
     assert.equal(accepted.payload.researchBundleDigest, research.bundle.digest);
     assert.equal(accepted.payload.researchArtifact.digest, research.artifact.digest);
     assert.ok(events.some((event) => event.type === "work.transition" && event.payload.state === "RESEARCH"));
@@ -122,7 +159,7 @@ test("Research authorization cannot be widened by a model-generated plan", async
         return { status: "authorized", maxParallelTasks: 1, allowedDomains: ["official.example.com"] };
       },
     });
-    await assert.rejects(() => loop.research(work(), plan()), /outside the authorized scope/i);
+    await assert.rejects(() => loop.research(work(), plan(), { contract: contract() }), /outside the authorized scope/i);
     assert.equal(providerCalls, 0);
     assert.deepEqual(await store.readEvents(work().id), []);
   });
@@ -144,8 +181,11 @@ test("partial research cannot silently authorize Work execution", async () => {
         return { status: "authorized", maxParallelTasks: 1, allowedDomains: requested.allowedDomains };
       },
     });
-    const research = await loop.research(work(), plan());
-    const result = await loop.run(work(), async () => ({ type: "ASK_OWNER" }), { researchArtifact: research.artifact });
+    const research = await loop.research(work(), plan(), { contract: contract() });
+    const result = await loop.run(work(), async () => ({ type: "ASK_OWNER" }), {
+      researchArtifact: research.artifact,
+      experimentContractArtifact: research.contractArtifact,
+    });
     assert.equal(result.status, "INCONCLUSIVE");
     assert.equal(result.verdict, "INCONCLUSIVE");
     assert.equal(gate.beginCalls, 0);
