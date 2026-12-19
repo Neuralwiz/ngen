@@ -125,7 +125,7 @@ export const WEBAGENT_CONTROL_JS = `
   function switchWorkId(next) {
     if (typeof next !== 'string' || !next) return;
     if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); }
-    workId = next; sessionStorage.setItem('ngen.activeWorkId', workId);
+    workId = next; sessionStorage.setItem('ngen.activeWorkId', workId); refreshBrowser();
   }
   function message(value, error) { summary.textContent = value; summary.style.color = error ? '#e2a39b' : ''; }
   async function api(url, options = {}) {
@@ -134,6 +134,109 @@ export const WEBAGENT_CONTROL_JS = `
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || data.reason || 'runtime_request_failed_' + response.status);
     return data;
+  }
+  const browserEndpoint = (action) => '/api/work/' + encodeURIComponent(workId) + '/browser/' + action;
+  let browserLiveViewUrl = '';
+  function browserMessage(value, state) {
+    const node = $('browser-session-status');
+    node.textContent = value;
+    node.dataset.state = state || 'normal';
+  }
+  function renderBrowserState(data) {
+    const state = data.state || 'UNKNOWN';
+    const activeSession = !['IDLE', 'CLOSED', 'EXPIRED', 'FAILED'].includes(state);
+    $('browser-start').hidden = activeSession;
+    $('browser-url').disabled = activeSession;
+    $('browser-instructions').disabled = activeSession;
+    $('browser-takeover').hidden = !['RUNNING', 'OPERATOR_RETURNED'].includes(state);
+    $('browser-return').hidden = state !== 'WAITING_FOR_HUMAN';
+    $('browser-blocked').hidden = state !== 'WAITING_FOR_HUMAN';
+    $('browser-close').hidden = !activeSession;
+    $('browser-live-link').hidden = !browserLiveViewUrl || !['RUNNING', 'WAITING_FOR_HUMAN'].includes(state);
+    $('browser-live-link').href = browserLiveViewUrl || '#';
+    const labels = {
+      IDLE: 'No browser session is attached to this Work.',
+      RUNNING: 'Browser ready · ' + (data.hostname || 'allowlisted host') + ' · take over when you need to intervene.',
+      WAITING_FOR_HUMAN: 'Waiting for you · NGEN has paused this browser handoff.',
+      OPERATOR_RETURNED: 'You returned control · same browser session preserved · independent verification pending.',
+      NEEDS_REVIEW: 'Human step was not completed · browser session preserved for review.',
+      CLOSING: 'Closing browser session · waiting for Cloudflare to confirm shutdown.',
+      CLOSED: 'Browser session closed and closure verified.',
+      EXPIRED: 'Browser session expired. Start a new session if needed.',
+      FAILED: 'Browser session failed to start. No active session is claimed.'
+    };
+    browserMessage(labels[state] || 'Browser state unavailable. No success is assumed.', state === 'OPERATOR_RETURNED' ? 'verified' : (state === 'FAILED' ? 'error' : 'normal'));
+    if (data.targetTitle) $('browser-session-status').textContent += ' Page: ' + data.targetTitle;
+  }
+  async function refreshBrowser() {
+    if (!workId) { browserMessage('Start a Work session to attach a real browser.'); return; }
+    try {
+      const data = await api(browserEndpoint('status'));
+      renderBrowserState(data);
+      if (data.state === 'WAITING_FOR_HUMAN' && !browserLiveViewUrl) {
+        const view = await api(browserEndpoint('handoff'), { method: 'POST', body: JSON.stringify({ instructions: 'Continue the requested human step, then return to NGEN.' }) });
+        browserLiveViewUrl = view.liveViewUrl || '';
+        renderBrowserState(view);
+      }
+    } catch (error) {
+      browserMessage('Browser status unavailable: ' + error.message, 'error');
+    }
+  }
+  async function startBrowser() {
+    if (!workId) { browserMessage('Start a Work session before opening Browser Run.', 'error'); return; }
+    let url;
+    try {
+      url = new URL($('browser-url').value.trim());
+      if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) throw new Error('Use a public HTTPS URL without credentials or a port.');
+    } catch (error) { browserMessage(error.message || 'Enter a valid HTTPS URL.', 'error'); return; }
+    const instructions = $('browser-instructions').value.trim();
+    if (!instructions) { browserMessage('Describe what needs your attention before starting.', 'error'); $('browser-instructions').focus(); return; }
+    $('browser-start').disabled = true;
+    try {
+      const data = await api(browserEndpoint('start'), { method: 'POST', body: JSON.stringify({
+        url: url.toString(), allowedDomains: [url.hostname.toLowerCase()], instructions
+      }) });
+      browserLiveViewUrl = data.liveViewUrl || '';
+      renderBrowserState(data);
+      browserMessage('Browser started · ' + url.hostname + ' is the only permitted host. Choose Take over when you need to interact.', 'normal');
+    } catch (error) { browserMessage('Could not start browser: ' + error.message, 'error'); }
+    finally { $('browser-start').disabled = false; }
+  }
+  async function takeOverBrowser() {
+    const popup = window.open('about:blank', '_blank');
+    if (popup) popup.opener = null;
+    $('browser-takeover').disabled = true;
+    try {
+      const instructions = $('browser-instructions').value.trim() || 'Complete the requested human step, then return to NGEN.';
+      const data = await api(browserEndpoint('handoff'), { method: 'POST', body: JSON.stringify({ instructions }) });
+      browserLiveViewUrl = data.liveViewUrl || '';
+      renderBrowserState(data);
+      if (popup && browserLiveViewUrl) popup.location.href = browserLiveViewUrl;
+      else browserMessage('Live View is ready. Use Open live browser to continue.', 'normal');
+    } catch (error) {
+      if (popup) popup.close();
+      browserMessage('Could not create a handoff: ' + error.message, 'error');
+    } finally { $('browser-takeover').disabled = false; }
+  }
+  async function returnFromBrowser(outcome) {
+    $('browser-return').disabled = true; $('browser-blocked').disabled = true;
+    try {
+      const data = await api(browserEndpoint('resume'), { method: 'POST', body: JSON.stringify({ outcome }) });
+      renderBrowserState(data);
+      browserMessage(data.message || 'Operator return recorded. Independent verification is still required.', outcome === 'done' ? 'verified' : 'normal');
+      await refresh();
+    } catch (error) { browserMessage('Could not return browser control: ' + error.message, 'error'); }
+    finally { $('browser-return').disabled = false; $('browser-blocked').disabled = false; }
+  }
+  async function closeBrowser() {
+    $('browser-close').disabled = true;
+    try {
+      const data = await api(browserEndpoint('close'), { method: 'POST' });
+      browserLiveViewUrl = '';
+      renderBrowserState(data);
+      if (!data.closureVerified) browserMessage('Close requested, but remote closure is not yet verified. The session remains reserved.', 'error');
+    } catch (error) { browserMessage('Browser closure could not be verified: ' + error.message, 'error'); }
+    finally { $('browser-close').disabled = false; }
   }
   function button(label, fn) { const b=document.createElement('button'); b.type='button'; b.textContent=label; b.addEventListener('click',fn); return b; }
   function render() {
@@ -221,6 +324,11 @@ export const WEBAGENT_CONTROL_JS = `
     finally { buttons.forEach(b=>b.disabled=false); }
   }
   $('handoff-refresh').addEventListener('click',refresh);
+  $('browser-start').addEventListener('click',startBrowser);
+  $('browser-takeover').addEventListener('click',takeOverBrowser);
+  $('browser-return').addEventListener('click',()=>returnFromBrowser('done'));
+  $('browser-blocked').addEventListener('click',()=>returnFromBrowser('blocked'));
+  $('browser-close').addEventListener('click',closeBrowser);
   $('handoff-complete').addEventListener('click',()=>settle('completed'));
   $('handoff-inconclusive').addEventListener('click',()=>settle('inconclusive'));
   $('handoff-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(packet());message('Handoff packet copied · explicitly marked unverified.');}catch{message('Clipboard unavailable in this browser session.',true);}});
@@ -244,6 +352,6 @@ export const WEBAGENT_CONTROL_JS = `
     } catch {}
     return response;
   };
-  if(workId) refresh();
-  window.setInterval(()=>{if(workId&&!document.hidden)refresh();if(activeLease){const left=Math.max(0,activeLease.expiresAt-Date.now());$('handoff-lease-clock').textContent=left?'LEASE · '+Math.ceil(left/60000)+'m left':'LEASE EXPIRED';}},8000);
+  if(workId) { refresh(); refreshBrowser(); }
+  window.setInterval(()=>{if(workId&&!document.hidden){refresh();refreshBrowser();}if(activeLease){const left=Math.max(0,activeLease.expiresAt-Date.now());$('handoff-lease-clock').textContent=left?'LEASE · '+Math.ceil(left/60000)+'m left':'LEASE EXPIRED';}},8000);
 })();`;
