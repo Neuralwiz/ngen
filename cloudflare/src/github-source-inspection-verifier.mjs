@@ -60,7 +60,7 @@ export function verifyGitHubSourceInspection({ report, expectedManifest, expecte
   }
 
   let totalBytes = 0;
-  let previousPath = "";
+  const seenPaths = new Set();
   const extensions = Object.create(null);
   const languages = Object.create(null);
   const categories = Object.create(null);
@@ -69,13 +69,13 @@ export function verifyGitHubSourceInspection({ report, expectedManifest, expecte
     const file = report.files[index];
     const expected = expectedManifest.files[index];
     if (!file || !expected || !safePath(file.path) || sensitivePath(file.path) ||
-        (previousPath && file.path <= previousPath) || file.path !== expected.path ||
+        seenPaths.has(file.path) || file.path !== expected.path ||
         file.gitBlobSha !== expected.gitBlobSha || file.byteLength !== expected.byteLength ||
         file.mode !== expected.mode || !/^[a-f0-9]{64}$/.test(file.sha256 ?? "") ||
         file.extension !== extensionOf(file.path) ||
         file.language !== languageOf(extensionOf(file.path)) ||
         file.category !== categoryOf(file.path)) return fail("inspection_file_manifest_mismatch");
-    previousPath = file.path;
+    seenPaths.add(file.path);
     totalBytes += file.byteLength;
     if (!Number.isSafeInteger(totalBytes) || totalBytes > 16_777_216) return fail("inspection_byte_budget_exceeded");
     increment(extensions, file.extension);
