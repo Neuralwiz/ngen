@@ -87,6 +87,7 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
           env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL &&
           env.NGEN_OPERATOR_TOKEN && env.NGEN_WORK_JOURNAL_TOKEN
         ),
+        workKernelConnected:false,
         executionProviderConfigured:Boolean(env.NGEN_EXECUTION),
         verificationProviderConfigured:Boolean(env.NGEN_VERIFICATION),
         snapshotStoreConfigured:Boolean(env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN),
