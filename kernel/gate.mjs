@@ -103,6 +103,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   for (const [commandId, definition] of Object.entries(commands)) {
     if (!definition || typeof definition.executable !== "string" || !Array.isArray(definition.args) ||
         !definition.args.every((argument) => typeof argument === "string") ||
+        (definition.terminalMode !== undefined && !["inspect", "test", "replay"].includes(definition.terminalMode)) ||
         (definition.env && Object.values(definition.env).some((value) => typeof value !== "string")) ||
         (definition.timeoutMs !== undefined && (!Number.isSafeInteger(definition.timeoutMs) || definition.timeoutMs <= 0)) ||
         (definition.maxOutputBytes !== undefined && (!Number.isSafeInteger(definition.maxOutputBytes) || definition.maxOutputBytes <= 0))) {
@@ -166,8 +167,10 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       const root = await realpath(rootInput);
       const requestedOperations = budget.maxOperations ?? maximumOperations;
       const requestedDuration = budget.maxDurationMs ?? maximumDurationMs;
+      const requestedOutputBytes = budget.maxOutputBytes ?? 64 * 1024;
       if (!Number.isSafeInteger(requestedOperations) || requestedOperations <= 0 ||
-          !Number.isSafeInteger(requestedDuration) || requestedDuration <= 0) {
+          !Number.isSafeInteger(requestedDuration) || requestedDuration <= 0 ||
+          !Number.isSafeInteger(requestedOutputBytes) || requestedOutputBytes <= 0 || requestedOutputBytes > 64 * 1024) {
         throw new TypeError("Work budgets must be positive safe integers");
       }
       const fencingLease = fencingAdapter ? await fencingAdapter.acquire({ workspaceRoot: root, allowedPaths: [...scopes] }) : null;
@@ -185,6 +188,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         startedAt: Date.now(),
         deadlineAt: Date.now() + Math.min(requestedDuration, maximumDurationMs),
         maxOperations: Math.min(requestedOperations, maximumOperations),
+        maxOutputBytes: requestedOutputBytes,
         operations: 0,
         stopped: false,
         stopReason: null,
@@ -334,7 +338,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     const remaining = Math.max(1, grant.deadlineAt - Date.now());
     const compensationReserveMs = Math.min(1_000, Math.floor(remaining / 4));
     const timeoutMs = Math.min(definition.timeoutMs ?? 30_000, Math.max(1, remaining - compensationReserveMs));
-    const maxOutputBytes = definition.maxOutputBytes ?? 64 * 1024;
+    const maxOutputBytes = Math.min(definition.maxOutputBytes ?? 64 * 1024, grant.maxOutputBytes ?? 64 * 1024);
 
     if (selectedProvider) {
       // The selected provider is the only permitted route for untrusted repository code.
@@ -630,5 +634,16 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     return commandRegistry.has(commandId);
   }
 
-  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, resumeAfterAdversarialAdjudication, endWork, hasCommand });
+  function getCommandMode(commandId) {
+    return commandRegistry.get(commandId)?.terminalMode ?? null;
+  }
+
+  function getProviderIdentities() {
+    return Object.freeze({
+      execution: providerIdentity?.id ?? (trustedHostExecution?.enabled ? "trusted-host" : null),
+      verification: verificationProviderIdentity?.id ?? (trustedHostExecution?.enabled ? "trusted-host" : null),
+    });
+  }
+
+  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, resumeAfterAdversarialAdjudication, endWork, hasCommand, getCommandMode, getProviderIdentities });
 }

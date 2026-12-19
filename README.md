@@ -23,7 +23,7 @@ The Event Journal, Materialized State and Artifact Store are distinct responsibi
 
 ## Current implementation candidate
 
-The stacked implementation work is being consolidated in [PR #31](https://github.com/Neuralwiz/ngen/pull/31). It includes the Bootstrap Core and the follow-on work represented by PRs #7–30.
+The stacked implementation work is being consolidated in [draft PR #32](https://github.com/Neuralwiz/ngen/pull/32). It includes the Bootstrap Core and the follow-on work represented by PRs #7–30.
 
 - `kernel/loop.mjs`: bounded evidence-first Engineering loop with structured decisions, CAS patching, verification and rollback.
 - `kernel/gate.mjs`: scoped reads/writes, protected paths, fixed command IDs, execution/verification command grants and fail-closed provider selection.
@@ -39,6 +39,11 @@ The stacked implementation work is being consolidated in [PR #31](https://github
 - `verifyWork()` and PHANTOM bind every verifier command observation to its stored output artifact, accepted provider identity, immutable snapshot and attempt receipt; `work.completed` repeats the final verifier binding so PHANTOM can reject stale or mismatched completion claims.
 - `kernel/gate.mjs`: cancels the exact active provider attempt, blocks writes/Red execution during independent verification, and resumes Red only after a trusted callback reloads and authenticates the journaled verifier receipt.
 - `kernel/exploit-receipt.mjs`: content-bound ExploitReceipt claims, artifact read-back verification, persistence into the existing Work journal, trusted adjudication and regression-resolution records.
+- `kernel/research-bundle.mjs`, `kernel/research-mesh.mjs` and `kernel/xai-responses-research-provider.mjs`: bounded parallel research, source-linked immutable bundles and an xAI Responses API web-search adapter. The Work loop can consume a read-back-verified bundle only after trusted domain/concurrency authorization; provider claims remain explicitly unverified until a separate source adjudicator checks them. Live xAI credentials and deployed integration are not yet configured.
+- `terminal.run` in `kernel/loop.mjs`: typed inspect/test/replay operations bound to trusted command-registry metadata, with journaled lifecycle events and output artifacts. Initial presets are syntax check, Node tests and bootstrap replay; this is deliberately not a free-form shell or live terminal UI.
+- `kernel/experiment-contract.mjs`: immutable Work/Experiment/target binding for paths, domains, command grants, provider identities, execution budgets, holdout identities and fail-closed stop conditions. The Research-to-Work handoff reads this contract back before execution.
+- `kernel/reality-maps.mjs`: journal-derived spatial and performance heatmap projections with source-event drill-down, snapshot binding, coordinate-system checks and explicit unknown/empty semantics. Synthetic telemetry is tested; live game-engine instrumentation and UI are not yet connected.
+- `kernel/runtime.mjs`: server-side composition root that reads the xAI key from `env.XAI_API_KEY`, requires a trusted research authorization policy, and injects the provider into the shared Work loop without exposing the secret.
 
 The latest stacked CI run for PR #30 passed the Node test suite and bootstrap demo. PR #31 will run the full chain against `main`.
 
