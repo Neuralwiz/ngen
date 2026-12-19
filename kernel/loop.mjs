@@ -62,7 +62,7 @@ function assertWork(work) {
 }
 
 
-export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576, hostReportedProvenance = {} }) {
+export function createBootstrapLoop({ store, gate, worldObserver = null, agentCollective = null, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576, hostReportedProvenance = {} }) {
   if (!store || !gate) throw new TypeError("A durable store and trusted execution gate are required");
   for (const [name, value] of Object.entries({ maxAttempts, maxDecisions, maxObservedBytes })) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
@@ -179,8 +179,12 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
             observedFiles: observed.map(({ preview: _preview, previewTruncated: _truncated, ...metadata }) => metadata),
           },
         });
+        const worldContext = worldObserver?.contextSnapshot?.() ?? { workId: work.id, observations: [], subjectCount: 0 };
+        const agentContext = agentCollective?.contextSnapshot?.() ?? { agents: [], tasks: [] };
         const stateSummary = {
           workId: work.id,
+          worldContext,
+          agentContext,
           goal: work.goal,
           attempt: attempts + 1,
           observedFiles: observed,
@@ -202,6 +206,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           recentEvidence: [
             ...(lastResult?.evidenceRefs ?? []),
             ...(lastExecutionResult?.evidenceRef ? [lastExecutionResult.evidenceRef] : []),
+            ...worldContext.observations.map((observation) => observation.evidenceRef).filter(Boolean),
           ],
           allowedCapabilities: [
             "fs.patch_cas",
