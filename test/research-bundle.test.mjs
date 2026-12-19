@@ -137,3 +137,14 @@ test("unresolved claims may be retained without pretending they are verified", (
   assert.equal(bundle.claims[0].status, "unresolved");
   assert.equal(assertResearchBundle(bundle), true);
 });
+
+test("claim source provenance must belong to the same attributed research task", () => {
+  const input = base();
+  input.tasks[0].sourceIds = [];
+  assert.throws(() => createResearchBundle(input), /not attributed/i);
+});
+test("proposed experiments must point to source-linked claims", () => {
+  const input = base();
+  input.proposedExperiments[0].basedOnClaimIds = ["unknown-claim"];
+  assert.throws(() => createResearchBundle(input), /unknown claim/i);
+});
