@@ -136,3 +136,32 @@ test("health does not advertise Work execution when configured secrets are under
   assert.equal(response.status, 200);
   assert.equal(body.executionEnabled, false);
 });
+
+test("GitHub execution requires a second, explicitly scoped approval before the runtime is activated", async () => {
+  const { env, calls } = makeEnv();
+  const workId = "github-work-123";
+  const planBody = {
+    allowedPaths: ["src"],
+    readOnlyPaths: ["docs"],
+    observePaths: ["src/index.mjs", "docs/README.md"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+    executionCommandIds: ["ngen.github.node-tests"],
+    verificationCommandIds: ["ngen.github.node-tests"],
+  };
+  const prepared = await worker.fetch(request(`/api/work/${workId}/prepare-execution`, "POST", planBody), env);
+  assert.equal(prepared.status, 200);
+  assert.equal(calls[0].name, workId);
+  assert.equal(calls[1].path, "/prepare-execution");
+  assert.deepEqual(calls[1].body, planBody);
+  assert.equal(calls[1].workId, workId);
+
+  const approvalBody = {
+    approvalId: "123e4567-e89b-42d3-a456-426614174000",
+    specHash: "a".repeat(64),
+  };
+  const approved = await worker.fetch(request(`/api/work/${workId}/approve-execution`, "POST", approvalBody), env);
+  assert.equal(approved.status, 200);
+  assert.equal(calls[3].path, "/approve-execution");
+  assert.deepEqual(calls[3].body, approvalBody);
+  assert.equal(calls[3].workId, workId);
+});
