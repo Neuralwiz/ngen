@@ -125,7 +125,8 @@ test("GitHub connection state tokens are signed, stage-bound, and expire", async
   assert.equal(await verifyGitHubConnectionStateToken(manifest.token, SECRET, {
     stage: "manifest", now: now + 121_000,
   }), null);
-  const tampered = manifest.token.replace(/\.[A-Za-z0-9_-]+$/, ".A" + manifest.token.split(".")[2].slice(1));
+  const parts = manifest.token.split(".");
+  const tampered = parts[0] + "." + parts[1] + "." + (parts[2][0] === "A" ? "B" : "A") + parts[2].slice(1);
   assert.equal(await verifyGitHubConnectionStateToken(tampered, SECRET, {
     stage: "manifest", now: now + 1_000,
   }), null);
