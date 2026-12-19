@@ -152,8 +152,13 @@ function validateResearchBody(body) {
     }
   }
   for (const claim of body.claims) {
-    if (!body.tasks.some((task) => task.claimIds.includes(claim.claimId))) {
-      throw new Error(`Claim is not attributed to a research task: ${claim.claimId}`);
+    const ownerTasks = body.tasks.filter((task) => task.claimIds.includes(claim.claimId));
+    if (ownerTasks.length === 0) throw new Error(`Claim is not attributed to a research task: ${claim.claimId}`);
+    const attributedSources = new Set(ownerTasks.flatMap((task) => task.sourceIds));
+    for (const sourceId of [...claim.supportingSourceIds, ...claim.contradictingSourceIds]) {
+      if (!attributedSources.has(sourceId)) {
+        throw new Error(`Claim source is not part of its attributed research task: ${sourceId}`);
+      }
     }
   }
 
@@ -161,7 +166,15 @@ function validateResearchBody(body) {
   experimentIds.forEach((id, index) => assertId(id, `proposedExperiments[${index}].experimentId`));
   assertUnique(experimentIds, "proposed experiment IDs");
   for (const [index, experiment] of body.proposedExperiments.entries()) {
-    exactKeys(experiment, ["experimentId", "rationale", "falsifiableOutcome", "requiredEvidence"], `proposedExperiments[${index}]`);
+    exactKeys(experiment, ["experimentId", "rationale", "falsifiableOutcome", "basedOnClaimIds", "requiredEvidence"], `proposedExperiments[${index}]`);
+    if (!Array.isArray(experiment.basedOnClaimIds) || experiment.basedOnClaimIds.length < 1 || experiment.basedOnClaimIds.length > MAX_CLAIMS) {
+      throw new TypeError("Proposed experiments must reference 1–120 research claims");
+    }
+    experiment.basedOnClaimIds.forEach((id) => {
+      assertId(id, "basedOnClaimIds entry");
+      if (!claimSet.has(id)) throw new Error(`Proposed experiment references unknown claim: ${id}`);
+    });
+    assertUnique(experiment.basedOnClaimIds, "proposed experiment claim references");
     assertText(experiment.rationale, `proposedExperiments[${index}].rationale`, 1_000);
     assertText(experiment.falsifiableOutcome, `proposedExperiments[${index}].falsifiableOutcome`, 1_000);
     if (!Array.isArray(experiment.requiredEvidence) || experiment.requiredEvidence.length < 1 || experiment.requiredEvidence.length > 16) {
