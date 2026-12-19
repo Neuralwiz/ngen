@@ -1,7 +1,7 @@
 import {
   canonicalJson,
   createJournalEvent,
-  isAuthorizedJournalRequest,
+  isAuthorizedInternalCapability,
   normalizeJournalInput,
   verifyJournalEvents,
   WORK_JOURNAL_MAX_EVENT_BYTES,
@@ -47,11 +47,12 @@ export class NgenWorkJournal {
     if (url.pathname !== "/events" || !["GET", "POST"].includes(request.method)) {
       return json({ error: "not_found" }, 404);
     }
-    if (!await isAuthorizedJournalRequest(request, this.env.NGEN_WORK_JOURNAL_TOKEN)) {
-      return json({ error: "unauthorized" }, 401);
-    }
     const workId = request.headers.get("x-ngen-work-id");
     if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+    const scope = request.method === "GET" ? "journal:read" : "journal:append";
+    if (!await isAuthorizedInternalCapability(request, this.env.NGEN_OPERATOR_TOKEN, {
+      audience: "work-journal", workId, scope,
+    })) return json({ error: "unauthorized" }, 401);
 
     if (request.method === "GET") {
       const queryKeys = [...url.searchParams.keys()];

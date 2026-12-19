@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { NgenBrowserSession, normalizeBrowserSessionStart } from "../cloudflare/src/browser-session-do.mjs";
+import { isAuthorizedInternalCapability } from "../cloudflare/work-journal-protocol.mjs";
 
 const workId = "work-browser-test";
 const token = "browser-operator-token-0123456789abcdef";
-const journalToken = "browser-journal-token-0123456789abcdef";
 
 function harness({ journalOk = true, sessionAlive = true } = {}) {
   const values = new Map();
@@ -44,6 +44,11 @@ function harness({ journalOk = true, sessionAlive = true } = {}) {
     get(id) {
       return {
         async fetch(request) {
+          assert.equal(await isAuthorizedInternalCapability(request, token, {
+            audience: "work-journal",
+            workId: request.headers.get("x-ngen-work-id"),
+            scope: "journal:append",
+          }), true);
           const event = await request.json();
           if (!journalOk) return Response.json({ error: "journal_unavailable" }, { status: 503 });
           events.push(event);
@@ -60,7 +65,6 @@ function harness({ journalOk = true, sessionAlive = true } = {}) {
   };
   const env = {
     NGEN_OPERATOR_TOKEN: token,
-    NGEN_WORK_JOURNAL_TOKEN: journalToken,
     NGEN_WORK_JOURNAL: journal,
     NGEN_BROWSER: browser,
   };

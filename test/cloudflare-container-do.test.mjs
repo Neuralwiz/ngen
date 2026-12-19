@@ -2,18 +2,24 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { webcrypto } from "node:crypto";
 import { NgenExecutionContainer, NgenVerificationContainer } from "../cloudflare/src/execution-container-do.mjs";
+import { createInternalCapability } from "../cloudflare/work-journal-protocol.mjs";
 
 const TOKEN = "test-only-high-entropy-token-0123456789abcdef";
 const executionImage = "registry.cloudflare.com/account/ngen-execution@sha256:" + "a".repeat(64);
 const verificationImage = "registry.cloudflare.com/account/ngen-verification@sha256:" + "b".repeat(64);
-const env = { NGEN_SNAPSHOT_INGEST_TOKEN: TOKEN };
+const env = { NGEN_OPERATOR_TOKEN: TOKEN };
 function context(images) {
   return { container: { images }, storage: { async get() {}, async put() {} } };
 }
 async function runtime(doInstance) {
+  const audience = doInstance.constructor.capabilityAudience;
+  const workId = audience === "verification-provider" ? "ngen-verifier-runtime-metadata" : "ngen-runtime-metadata";
+  const capability = await createInternalCapability(TOKEN, {
+    audience, workId, scope: "provider:runtime",
+  });
   const response = await doInstance.fetch(new Request("https://ngen.internal/runtime", {
     method: "GET",
-    headers: { authorization: `Bearer ${TOKEN}` },
+    headers: { authorization: `Bearer ${capability}`, "x-ngen-work-id": workId },
   }));
   return { status: response.status, body: await response.json() };
 }
@@ -88,20 +94,26 @@ async function executionPayload() {
     credentialsPolicy: "deny",
   };
 }
-function cancelRequest(reason = "independent verifier confirmed a boundary violation", identity = {}) {
+async function cancelRequest(reason = "independent verifier confirmed a boundary violation", identity = {}) {
+  const payload = {
+    protocolVersion: "ngen.execution.cancel.v1",
+    workId: identity.workId ?? workId,
+    attemptId: identity.attemptId ?? attemptId,
+    executionAttempt: identity.executionAttempt ?? 1,
+    reason,
+  };
+  const capability = await createInternalCapability(TOKEN, {
+    audience: "execution-provider", workId: payload.workId, attemptId: payload.attemptId, scope: "provider:cancel",
+  });
   return new Request("https://ngen.internal/cancel", {
     method: "POST",
     headers: {
-      authorization: `Bearer ${TOKEN}`,
+      authorization: `Bearer ${capability}`,
+      "x-ngen-work-id": payload.workId,
+      "x-ngen-attempt-id": payload.attemptId,
       "content-type": "application/json",
     },
-    body: JSON.stringify({
-      protocolVersion: "ngen.execution.cancel.v1",
-      workId: identity.workId ?? workId,
-      attemptId: identity.attemptId ?? attemptId,
-      executionAttempt: identity.executionAttempt ?? 1,
-      reason,
-    }),
+    body: JSON.stringify(payload),
   });
 }
 function destroyableContainer({ failDestroy = false, remainRunning = false } = {}) {
@@ -121,17 +133,26 @@ test("cancel-before-start writes a tombstone that fences a later run request", a
   const container = destroyableContainer();
   const ctx = statefulContext({ container: { ...container, images: { execution: executionImage }, startCalls: 0 } });
   const instance = new NgenExecutionContainer(ctx, env);
-  const cancelled = await instance.fetch(cancelRequest());
+  const cancelled = await instance.fetch(await cancelRequest());
   assert.equal(cancelled.status, 200);
   assert.equal((await cancelled.json()).status, "cancelled_before_start");
   assert.equal(ctx.values.get("execution-attempt").state, "cancelled");
   assert.equal(ctx.values.get("execution-attempt").cancelledBeforeStart, true);
   assert.equal(ctx.container.destroyCalls, 1);
 
+  const runPayload = await executionPayload();
+  const runCapability = await createInternalCapability(TOKEN, {
+    audience: "execution-provider", workId, attemptId, scope: "provider:run",
+  });
   const run = await instance.fetch(new Request("https://ngen.internal/run", {
     method: "POST",
-    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-    body: JSON.stringify(await executionPayload()),
+    headers: {
+      authorization: `Bearer ${runCapability}`,
+      "x-ngen-work-id": workId,
+      "x-ngen-attempt-id": attemptId,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(runPayload),
   }));
   assert.equal(run.status, 409);
   assert.equal((await run.json()).error, "execution_cancelled");
@@ -144,14 +165,14 @@ test("cancel destroys a running container and is idempotent", async () => {
     container,
   });
   const instance = new NgenExecutionContainer(ctx, env);
-  const first = await instance.fetch(cancelRequest());
+  const first = await instance.fetch(await cancelRequest());
   assert.equal(first.status, 200);
   assert.equal((await first.json()).status, "cancelled");
   assert.equal(container.destroyCalls, 1);
   assert.equal(ctx.values.get("execution-attempt").state, "cancelled");
   assert.equal(ctx.values.get("execution-attempt").containerDestroyed, true);
 
-  const second = await instance.fetch(cancelRequest());
+  const second = await instance.fetch(await cancelRequest());
   assert.equal(second.status, 200);
   assert.equal((await second.json()).status, "already_cancelled");
   assert.equal(container.destroyCalls, 1);
@@ -164,7 +185,7 @@ test("cancel identity mismatch cannot destroy another attempt", async () => {
     container,
   });
   const instance = new NgenExecutionContainer(ctx, env);
-  const response = await instance.fetch(cancelRequest());
+  const response = await instance.fetch(await cancelRequest());
   assert.equal(response.status, 409);
   assert.equal(container.destroyCalls, 0);
 });
@@ -176,7 +197,7 @@ test("cancellation preserves an unknown execution outcome even after container t
     container,
   });
   const instance = new NgenExecutionContainer(ctx, env);
-  const response = await instance.fetch(cancelRequest());
+  const response = await instance.fetch(await cancelRequest());
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, "stopped_outcome_unknown");
   assert.equal(ctx.values.get("execution-attempt").state, "inconclusive");
@@ -190,7 +211,7 @@ test("failed container teardown is inconclusive and never reported as cancelled"
     container,
   });
   const instance = new NgenExecutionContainer(ctx, env);
-  const response = await instance.fetch(cancelRequest());
+  const response = await instance.fetch(await cancelRequest());
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error, "cancellation_unconfirmed");
   assert.equal(ctx.values.get("execution-attempt").state, "inconclusive");
@@ -204,7 +225,7 @@ test("completed attempts cannot be retroactively cancelled", async () => {
     container,
   });
   const instance = new NgenExecutionContainer(ctx, env);
-  const response = await instance.fetch(cancelRequest());
+  const response = await instance.fetch(await cancelRequest());
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error, "attempt_already_completed");
   assert.equal(container.destroyCalls, 0);

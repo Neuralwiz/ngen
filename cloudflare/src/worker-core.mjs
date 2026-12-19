@@ -7,7 +7,7 @@ import { isAuthorizedAccessRequest } from "./access-auth.mjs";
 import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 import { CHAT_POLISH_CSS } from "./chat-polish.mjs";
 import { WEBAGENT_CONTROL_HTML, WEBAGENT_CONTROL_CSS, WEBAGENT_CONTROL_JS } from "./webagent-control-surface.mjs";
-import { isAuthorizedGatewayRequest, isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
+import { createInternalCapability, isAuthorizedInternalCapability } from "../work-journal-protocol.mjs";
 
 export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, NgenWorkRuntime };
 
@@ -126,11 +126,12 @@ a{color:#9fc2ff;text-decoration:none}a:hover{text-decoration:underline}
 
 
 async function forwardWorkJournalRequest(request, env, workId) {
-  if (!await isAuthorizedJournalRequest(request, env.NGEN_WORK_JOURNAL_TOKEN)) {
-    return json({ error: "unauthorized" }, 401);
-  }
-  if (!env.NGEN_WORK_JOURNAL) return json({ error: "work_journal_not_configured" }, 503);
   if (request.method !== "GET" && request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  const scope = request.method === "GET" ? "journal:read" : "journal:append";
+  if (!await isAuthorizedInternalCapability(request, env.NGEN_OPERATOR_TOKEN, {
+    audience: "worker-journal-proxy", workId, scope,
+  })) return json({ error: "unauthorized" }, 401);
+  if (!env.NGEN_WORK_JOURNAL) return json({ error: "work_journal_not_configured" }, 503);
   let body;
   if (request.method === "POST") {
     const declared = Number(request.headers.get("content-length"));
@@ -139,10 +140,13 @@ async function forwardWorkJournalRequest(request, env, workId) {
     if (body.byteLength > 256 * 1024) return json({ error: "request_too_large" }, 413);
   }
   const id = env.NGEN_WORK_JOURNAL.idFromName(workId);
+  const capability = await createInternalCapability(env.NGEN_OPERATOR_TOKEN, {
+    audience: "work-journal", workId, scope,
+  });
   return env.NGEN_WORK_JOURNAL.get(id).fetch(new Request("https://ngen.internal/events", {
     method: request.method,
     headers: {
-      authorization: request.headers.get("authorization") ?? "",
+      authorization: "Bearer " + capability,
       "x-ngen-work-id": workId,
       ...(request.method === "POST" ? { "content-type": "application/json" } : {}),
     },
@@ -151,9 +155,10 @@ async function forwardWorkJournalRequest(request, env, workId) {
 }
 
 async function forwardCancellation(request, env, role) {
-  if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
   const binding = role === "verification" ? env.NGEN_VERIFICATION : env.NGEN_EXECUTION;
-  if (!binding) return json({ error: `${role}_provider_not_configured` }, 503);
+  if (!binding || typeof env.NGEN_OPERATOR_TOKEN !== "string" || env.NGEN_OPERATOR_TOKEN.length < 32) {
+    return json({ error: `${role}_provider_not_configured` }, 503);
+  }
   const declared = Number(request.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > 8_192) return json({ error: "request_too_large" }, 413);
   const bytes = await request.arrayBuffer();
@@ -168,10 +173,22 @@ async function forwardCancellation(request, env, role) {
       throw new Error("invalid_cancel_identity");
     }
   } catch { return json({ error: "invalid_cancel_request" }, 400); }
+  if (!await isAuthorizedInternalCapability(request, env.NGEN_OPERATOR_TOKEN, {
+    audience: "worker-cancel-proxy", workId: payload.workId, attemptId: payload.attemptId, scope: "provider:cancel",
+  })) return json({ error: "unauthorized" }, 401);
   const id = binding.idFromName(`${payload.workId}:${payload.attemptId}`);
+  const capability = await createInternalCapability(env.NGEN_OPERATOR_TOKEN, {
+    audience: role === "verification" ? "verification-provider" : "execution-provider",
+    workId: payload.workId, attemptId: payload.attemptId, scope: "provider:cancel",
+  });
   return binding.get(id).fetch(new Request("https://ngen.internal/cancel", {
     method: "POST",
-    headers: request.headers,
+    headers: {
+      authorization: "Bearer " + capability,
+      "x-ngen-work-id": payload.workId,
+      "x-ngen-attempt-id": payload.attemptId,
+      "content-type": "application/json",
+    },
     body: bytes,
   }));
 }
@@ -194,9 +211,7 @@ export default {
       env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL && env.NGEN_SNAPSHOTS &&
       env.NGEN_EXECUTION && env.NGEN_VERIFICATION &&
       typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32 &&
-      typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length >= 16 &&
-      typeof env.NGEN_WORK_JOURNAL_TOKEN === "string" && env.NGEN_WORK_JOURNAL_TOKEN.length >= 32 &&
-      typeof env.NGEN_SNAPSHOT_INGEST_TOKEN === "string" && env.NGEN_SNAPSHOT_INGEST_TOKEN.length >= 32
+      typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length >= 16
     );
 
     if (url.pathname === "/api/work/prepare-github" && request.method === "POST") {
@@ -461,8 +476,8 @@ export default {
             : env.NGEN_WORK_RUNTIME
               ? "container-runtime-awaiting-secrets-or-bindings"
               : "not-configured",
-          journal: env.NGEN_WORK_JOURNAL && env.NGEN_WORK_JOURNAL_TOKEN ? "durable-object-sqlite-configured" : "not-configured",
-          evidence: env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
+          journal: env.NGEN_WORK_JOURNAL && env.NGEN_OPERATOR_TOKEN ? "durable-object-sqlite-configured" : "not-configured",
+          evidence: env.NGEN_SNAPSHOTS && env.NGEN_OPERATOR_TOKEN ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
         },
         safety: {
           untrustedRepositoryExecution: "blocked",

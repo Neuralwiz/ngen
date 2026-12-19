@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { handleSnapshotStoreRequest } from "../cloudflare/src/snapshot-store.mjs";
+import { handleSnapshotStoreRequest, snapshotCapabilityScope } from "../cloudflare/src/snapshot-store.mjs";
+import { createInternalCapability } from "../cloudflare/work-journal-protocol.mjs";
 import { createR2WorkspaceSnapshotStore } from "../cloudflare/snapshot-store-client.mjs";
 import { createWorkspaceSnapshot } from "../kernel/workspace-snapshot.mjs";
 
@@ -56,22 +57,43 @@ async function fixture(t) {
 
 function setup() {
   const bucket = new MemoryR2();
-  const env = { NGEN_SNAPSHOTS: bucket, NGEN_SNAPSHOT_INGEST_TOKEN: TOKEN };
+  const env = { NGEN_SNAPSHOTS: bucket, NGEN_OPERATOR_TOKEN: TOKEN };
   const fetchImpl = async (input, init) => {
-    const request = input instanceof Request ? input : new Request(input, init);
-    return handleSnapshotStoreRequest(request, env) ?? new Response("not found", { status: 404 });
+    const incoming = input instanceof Request ? input : new Request(input, init);
+    const pathname = new URL(incoming.url).pathname;
+    const body = incoming.method === "PUT" ? new Uint8Array(await incoming.arrayBuffer())
+      : incoming.method === "POST" && pathname === "/internal/v1/snapshots" ? await incoming.json()
+      : undefined;
+    return call(env, incoming.method, new URL(incoming.url).pathname, {
+      body,
+      headers: Object.fromEntries(incoming.headers.entries()),
+    }) ?? new Response("not found", { status: 404 });
   };
   return { bucket, env, fetchImpl };
 }
 
 async function call(env, method, pathname, { body, headers = {}, token = TOKEN } = {}) {
+  const normalizedHeaders = new Headers(headers);
+  const workId = normalizedHeaders.get("x-ngen-work-id") ?? body?.workId;
+  const attemptId = normalizedHeaders.get("x-ngen-attempt-id") ?? body?.attemptId;
+  if (workId) normalizedHeaders.set("x-ngen-work-id", workId);
+  if (attemptId) normalizedHeaders.set("x-ngen-attempt-id", attemptId);
+  if (token) {
+    let authorization = token;
+    if (token === TOKEN && workId && attemptId) {
+      const probe = new Request(`https://ngen.test${pathname}`, { method, headers: normalizedHeaders });
+      const scope = snapshotCapabilityScope(probe);
+      if (!scope) throw new Error("snapshot test request has no capability scope");
+      authorization = await createInternalCapability(TOKEN, {
+        audience: "snapshot-store", workId, attemptId, scope,
+      });
+    }
+    normalizedHeaders.set("authorization", `Bearer ${authorization}`);
+  }
+  if (body !== undefined && !(body instanceof Uint8Array)) normalizedHeaders.set("content-type", "application/json");
   const request = new Request(`https://ngen.test${pathname}`, {
     method,
-    headers: {
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...headers,
-      ...(body !== undefined && !(body instanceof Uint8Array) ? { "content-type": "application/json" } : {}),
-    },
+    headers: normalizedHeaders,
     body: body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body),
   });
   return handleSnapshotStoreRequest(request, env);

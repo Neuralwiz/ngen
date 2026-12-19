@@ -140,20 +140,19 @@ test("Work API rejects arbitrary fixture IDs, malformed Work IDs and unknown run
   assert.equal(noBinding.status, 503);
 });
 
-test("health does not advertise Work execution when configured secrets are undersized", async () => {
+test("health accepts scoped internal capabilities without extra static secrets", async () => {
   const { env } = makeEnv();
   const response = await authorizedFetch(request("/health"), {
     ...env,
-    XAI_API_KEY: "short",
-    NGEN_WORK_JOURNAL_TOKEN: "short",
-    NGEN_SNAPSHOT_INGEST_TOKEN: "short",
+    XAI_API_KEY: "test-xai-api-key-0123456789abcdef",
+    NGEN_WORK_JOURNAL: {},
     NGEN_EXECUTION: {},
     NGEN_VERIFICATION: {},
     NGEN_SNAPSHOTS: {},
   });
   const body = await response.json();
   assert.equal(response.status, 200);
-  assert.equal(body.executionEnabled, false);
+  assert.equal(body.executionEnabled, true);
 });
 
 test("GitHub execution requires a second, explicitly scoped approval before the runtime is activated", async () => {

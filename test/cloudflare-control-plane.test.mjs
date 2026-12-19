@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import worker from "../cloudflare/src/worker-core.mjs";
+import { createInternalCapability } from "../cloudflare/work-journal-protocol.mjs";
 
 const env = { CF_VERSION_METADATA: { id: "test-version-123" } };
 
@@ -70,7 +71,7 @@ test("edge gateway forwards execution and verification cancellation to the exact
   });
   const routedEnv = {
     ...env,
-    NGEN_SNAPSHOT_INGEST_TOKEN: token,
+    NGEN_OPERATOR_TOKEN: token,
     NGEN_EXECUTION: makeBinding("execution"),
     NGEN_VERIFICATION: makeBinding("verification"),
   };
@@ -85,9 +86,17 @@ test("edge gateway forwards execution and verification cancellation to the exact
     ["/internal/v1/executions/cancel", "execution"],
     ["/internal/v1/verifications/cancel", "verification"],
   ]) {
+    const capability = await createInternalCapability(token, {
+      audience: "worker-cancel-proxy", workId: payload.workId, attemptId: payload.attemptId, scope: "provider:cancel",
+    });
     const response = await worker.fetch(new Request(`https://ngen.cryptchat.chat${path}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${capability}`,
+        "x-ngen-work-id": payload.workId,
+        "x-ngen-attempt-id": payload.attemptId,
+        "content-type": "application/json",
+      },
       body: JSON.stringify(payload),
     }), routedEnv, { accessAuth: async () => true });
     assert.equal(response.status, 200);
@@ -113,7 +122,7 @@ test("edge gateway rejects unauthenticated cancellation before looking up a Dura
     }),
   }), {
     ...env,
-    NGEN_SNAPSHOT_INGEST_TOKEN: "test-only-high-entropy-token-0123456789abcdef",
+    NGEN_OPERATOR_TOKEN: "test-only-high-entropy-token-0123456789abcdef",
     NGEN_EXECUTION: { idFromName() { lookups += 1; }, get() { lookups += 1; } },
   });
   assert.equal(response.status, 401);
@@ -134,11 +143,18 @@ test("edge gateway scopes authenticated journal requests to one Work Durable Obj
       };
     },
   };
-  const routedEnv = { ...env, NGEN_WORK_JOURNAL_TOKEN: token, NGEN_WORK_JOURNAL: binding };
+  const routedEnv = { ...env, NGEN_OPERATOR_TOKEN: token, NGEN_WORK_JOURNAL: binding };
   const path = "/internal/v1/work-journal/work-edge-1/events";
+  const capability = await createInternalCapability(token, {
+    audience: "worker-journal-proxy", workId: "work-edge-1", scope: "journal:append",
+  });
   const response = await worker.fetch(new Request("https://ngen.cryptchat.chat" + path, {
     method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    headers: {
+      authorization: `Bearer ${capability}`,
+      "x-ngen-work-id": "work-edge-1",
+      "content-type": "application/json",
+    },
     body: JSON.stringify({ workId: "work-edge-1", type: "work.accepted", payload: { goal: "test" } }),
   }), routedEnv, { accessAuth: async () => true });
   assert.equal(response.status, 200);
@@ -155,7 +171,7 @@ test("edge gateway rejects unauthenticated journal access before Durable Object 
   let lookups = 0;
   const response = await worker.fetch(new Request("https://ngen.cryptchat.chat/internal/v1/work-journal/work-edge-1/events"), {
     ...env,
-    NGEN_WORK_JOURNAL_TOKEN: "test-only-work-journal-token-0123456789abcdef",
+    NGEN_OPERATOR_TOKEN: "test-only-work-journal-token-0123456789abcdef",
     NGEN_WORK_JOURNAL: {
       idFromName() { lookups += 1; return "id"; },
       get() { lookups += 1; },

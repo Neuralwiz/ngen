@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { handleSnapshotStoreRequest, readCommittedSnapshot } from "../cloudflare/src/snapshot-store.mjs";
+import { handleSnapshotStoreRequest, readCommittedSnapshot, snapshotCapabilityScope } from "../cloudflare/src/snapshot-store.mjs";
+import { createInternalCapability } from "../cloudflare/work-journal-protocol.mjs";
 import { createR2WorkspaceSnapshotStore } from "../cloudflare/snapshot-store-client.mjs";
 import { createWorkspaceSnapshot, verifyWorkspaceSnapshot } from "../kernel/workspace-snapshot.mjs";
 
@@ -60,9 +61,32 @@ async function makeSnapshot(t, fileCount = 2) {
 
 function setup({ tamperBlobRead = false, beforeHandle = null } = {}) {
   const bucket = new MemoryR2();
-  const env = { NGEN_SNAPSHOTS: bucket, NGEN_SNAPSHOT_INGEST_TOKEN: TOKEN };
+  const env = { NGEN_SNAPSHOTS: bucket, NGEN_OPERATOR_TOKEN: TOKEN };
   const fetchImpl = async (input, init) => {
-    const request = input instanceof Request ? input : new Request(input, init);
+    const incoming = input instanceof Request ? input : new Request(input, init);
+    const pathname = new URL(incoming.url).pathname;
+    let body;
+    if (incoming.method === "PUT") body = new Uint8Array(await incoming.arrayBuffer());
+    else if (incoming.method === "POST" && pathname === "/internal/v1/snapshots") body = await incoming.json();
+    const headers = new Headers(incoming.headers);
+    const workId = headers.get("x-ngen-work-id") ?? body?.workId;
+    const attemptId = headers.get("x-ngen-attempt-id") ?? body?.attemptId;
+    if (workId) headers.set("x-ngen-work-id", workId);
+    if (attemptId) headers.set("x-ngen-attempt-id", attemptId);
+    const scope = snapshotCapabilityScope(new Request(incoming.url, { method: incoming.method, headers }));
+    if (!scope || !workId || !attemptId) throw new Error("snapshot test request missing capability scope");
+    const capability = await createInternalCapability(TOKEN, {
+      audience: "snapshot-store", workId, attemptId, scope,
+    });
+    headers.set("authorization", "Bearer " + capability);
+    if (body !== undefined && !(body instanceof Uint8Array) && !headers.has("content-type")) {
+      headers.set("content-type", "application/json");
+    }
+    const request = new Request(incoming.url, {
+      method: incoming.method,
+      headers,
+      ...(body === undefined ? {} : { body: body instanceof Uint8Array ? body : JSON.stringify(body) }),
+    });
     await beforeHandle?.(request);
     const response = await handleSnapshotStoreRequest(request, env) ?? new Response("not found", { status: 404 });
     if (!tamperBlobRead || request.method !== "GET" || !new URL(request.url).pathname.includes("/blobs/")) return response;

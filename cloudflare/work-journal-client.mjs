@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  createInternalCapability,
   createJournalEvent,
   normalizeJournalInput,
   verifyJournalEvents,
@@ -54,11 +55,15 @@ export function createCloudflareEventStore({
 
   async function request(method, body) {
     let response;
+    const capability = await createInternalCapability(token, {
+      audience: "worker-journal-proxy", workId,
+      scope: method === "GET" ? "journal:read" : "journal:append",
+    });
     try {
       response = await fetchImpl(new URL(route, base), {
         method,
         headers: {
-          authorization: `Bearer ${token}`,
+          authorization: `Bearer ${capability}`,
           "x-ngen-work-id": workId,
           ...(body ? { "content-type": "application/json" } : {}),
         },

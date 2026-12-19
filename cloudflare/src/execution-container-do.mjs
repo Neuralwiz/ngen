@@ -1,4 +1,4 @@
-import { readCommittedSnapshot, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
+import { readCommittedSnapshot, isAuthorizedProviderRequest } from "./snapshot-store.mjs";
 import { REMOTE_EXECUTION_COMMANDS } from "./remote-command-registry.mjs";
 import { REMOTE_VERIFICATION_COMMANDS } from "./verification-command-registry.mjs";
 import { executeInFreshContainer, validateContainerExecutionRequest } from "./container-execution-core.mjs";
@@ -29,7 +29,7 @@ class NgenContainerExecutionBase {
 
   async fetch(request) {
     const pathname = new URL(request.url).pathname;
-    if (!await isAuthorizedSnapshotRequest(request, this.env)) return json({ error: "unauthorized" }, 401);
+    if (!await isAuthorizedProviderRequest(request, this.env, this.constructor.capabilityAudience)) return json({ error: "unauthorized" }, 401);
     if (request.method === "GET" && pathname === "/runtime") {
       const imageRef = this.ctx.container?.images?.[this.constructor.imageKey];
       const imageDigest = typeof imageRef === "string" ? imageRef.match(/@sha256:([a-f0-9]{64})$/)?.[1] : null;
@@ -252,12 +252,14 @@ class NgenContainerExecutionBase {
 }
 
 export class NgenExecutionContainer extends NgenContainerExecutionBase {
+  static capabilityAudience = "execution-provider";
   static providerId = "cloudflare.do-container";
   static imageKey = "execution";
   static commandRegistry = REMOTE_EXECUTION_COMMANDS;
 }
 
 export class NgenVerificationContainer extends NgenContainerExecutionBase {
+  static capabilityAudience = "verification-provider";
   static providerId = "cloudflare.verification-container";
   static imageKey = "verification";
   static commandRegistry = REMOTE_VERIFICATION_COMMANDS;

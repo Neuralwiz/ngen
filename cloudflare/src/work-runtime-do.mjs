@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  createInternalCapability,
   isAuthorizedGatewayRequest,
   sha256Hex,
 } from "../work-journal-protocol.mjs";
@@ -78,8 +79,6 @@ function missingRuntimeConfiguration(env, ctx) {
   const missing = [];
   if (typeof env.NGEN_OPERATOR_TOKEN !== "string" || env.NGEN_OPERATOR_TOKEN.length < 32) missing.push("NGEN_OPERATOR_TOKEN");
   if (typeof env.XAI_API_KEY !== "string" || env.XAI_API_KEY.length < 16) missing.push("XAI_API_KEY");
-  if (typeof env.NGEN_WORK_JOURNAL_TOKEN !== "string" || env.NGEN_WORK_JOURNAL_TOKEN.length < 32) missing.push("NGEN_WORK_JOURNAL_TOKEN");
-  if (typeof env.NGEN_SNAPSHOT_INGEST_TOKEN !== "string" || env.NGEN_SNAPSHOT_INGEST_TOKEN.length < 32) missing.push("NGEN_SNAPSHOT_INGEST_TOKEN");
   if (!env.NGEN_WORK_JOURNAL) missing.push("NGEN_WORK_JOURNAL");
   if (!env.NGEN_SNAPSHOTS) missing.push("NGEN_SNAPSHOTS");
   if (!env.NGEN_EXECUTION) missing.push("NGEN_EXECUTION");
@@ -102,7 +101,6 @@ function missingGitHubSourceConfiguration(env, ctx) {
   if (typeof env.NGEN_GITHUB_INSTALLATION_ID !== "string" || !env.NGEN_GITHUB_INSTALLATION_ID) missing.push("NGEN_GITHUB_INSTALLATION_ID");
   if (typeof env.NGEN_GITHUB_APP_PRIVATE_KEY !== "string" || env.NGEN_GITHUB_APP_PRIVATE_KEY.length < 100) missing.push("NGEN_GITHUB_APP_PRIVATE_KEY");
   if (!env.NGEN_WORK_JOURNAL) missing.push("NGEN_WORK_JOURNAL");
-  if (typeof env.NGEN_WORK_JOURNAL_TOKEN !== "string" || env.NGEN_WORK_JOURNAL_TOKEN.length < 32) missing.push("NGEN_WORK_JOURNAL_TOKEN");
   if (!env.NGEN_SNAPSHOTS) missing.push("NGEN_SNAPSHOTS");
   if (!ctx.container?.images?.workRuntime || !/@sha256:[a-f0-9]{64}$/i.test(String(ctx.container.images.workRuntime))) missing.push("pinned_work_runtime_image");
   for (const method of ["start", "getTcpPort", "setInactivityTimeout", "interceptOutboundHttp"]) if (typeof ctx.container?.[method] !== "function") missing.push("container_api:" + method);
@@ -368,15 +366,18 @@ export class NgenWorkRuntime {
   }
   async appendJournalEvent({ eventId, type, at, payload }) {
     const state = await this.ctx.storage.get("work-state");
-    if (!state?.workId || typeof this.env.NGEN_WORK_JOURNAL_TOKEN !== "string" ||
-        this.env.NGEN_WORK_JOURNAL_TOKEN.length < 32 || !this.env.NGEN_WORK_JOURNAL) {
+    if (!state?.workId || typeof this.env.NGEN_OPERATOR_TOKEN !== "string" ||
+        this.env.NGEN_OPERATOR_TOKEN.length < 32 || !this.env.NGEN_WORK_JOURNAL) {
       throw new Error("work_journal_not_configured");
     }
     const id = this.env.NGEN_WORK_JOURNAL.idFromName(state.workId);
+    const capability = await createInternalCapability(this.env.NGEN_OPERATOR_TOKEN, {
+      audience: "work-journal", workId: state.workId, scope: "journal:append",
+    });
     const response = await this.env.NGEN_WORK_JOURNAL.get(id).fetch(new Request("https://ngen.internal/events", {
       method: "POST",
       headers: {
-        authorization: "Bearer " + this.env.NGEN_WORK_JOURNAL_TOKEN,
+        authorization: "Bearer " + capability,
         "x-ngen-work-id": state.workId,
         "content-type": "application/json",
       },
@@ -779,10 +780,13 @@ export class NgenWorkRuntime {
         const inspectionEventAt = state.inspectionEventAt ?? new Date().toISOString();
         if (!state.inspectionEventAt) await this.updateState({ inspectionEventAt });
         const journalId = this.env.NGEN_WORK_JOURNAL.idFromName(state.workId);
+        const journalCapability = await createInternalCapability(this.env.NGEN_OPERATOR_TOKEN, {
+          audience: "work-journal", workId: state.workId, scope: "journal:append",
+        });
         const journalResponse = await this.env.NGEN_WORK_JOURNAL.get(journalId).fetch(new Request("https://ngen.internal/events", {
           method: "POST",
           headers: {
-            authorization: "Bearer " + this.env.NGEN_WORK_JOURNAL_TOKEN,
+            authorization: "Bearer " + journalCapability,
             "x-ngen-work-id": state.workId,
             "content-type": "application/json",
           },
@@ -1031,15 +1035,18 @@ export class NgenWorkRuntime {
   async readJournalEvents(after = 0) {
     const state = await this.ctx.storage.get("work-state");
     if (!state) throw new Error("work_not_found");
-    if (!this.env.NGEN_WORK_JOURNAL || typeof this.env.NGEN_WORK_JOURNAL_TOKEN !== "string") {
+    if (!this.env.NGEN_WORK_JOURNAL || typeof this.env.NGEN_OPERATOR_TOKEN !== "string" || this.env.NGEN_OPERATOR_TOKEN.length < 32) {
       throw new Error("work_journal_not_configured");
     }
     const id = this.env.NGEN_WORK_JOURNAL.idFromName(state.workId);
+    const capability = await createInternalCapability(this.env.NGEN_OPERATOR_TOKEN, {
+      audience: "work-journal", workId: state.workId, scope: "journal:read",
+    });
     const response = await this.env.NGEN_WORK_JOURNAL.get(id).fetch(new Request(
       `https://ngen.internal/events?after=${after}`,
       {
         headers: {
-          authorization: `Bearer ${this.env.NGEN_WORK_JOURNAL_TOKEN}`,
+          authorization: `Bearer ${capability}`,
           "x-ngen-work-id": state.workId,
         },
       },

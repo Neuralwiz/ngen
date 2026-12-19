@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   canonicalJson,
+  createInternalCapability,
   createJournalEvent,
+  isAuthorizedInternalCapability,
   isAuthorizedJournalRequest,
   normalizeJournalInput,
   verifyJournalEvents,
@@ -49,4 +51,66 @@ test("journal authorization rejects missing, short and incorrect secrets", async
   assert.equal(await isAuthorizedJournalRequest(new Request("https://ngen.test/internal"), token), false);
   assert.equal(await isAuthorizedJournalRequest(request, "short"), false);
   assert.equal(await isAuthorizedJournalRequest(request, token + "x"), false);
+});
+
+test("internal capabilities are short-lived, audience-scoped and bound to one Work and attempt", async () => {
+  const attemptId = "123e4567-e89b-42d3-a456-426614174000";
+  const now = Date.now();
+  const capability = await createInternalCapability(token, {
+    audience: "snapshot-store",
+    workId,
+    attemptId,
+    scope: "snapshot:commit",
+    now,
+    ttlMs: 30_000,
+  });
+  const request = new Request("https://ngen.internal/snapshots/commit", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + capability,
+      "x-ngen-work-id": workId,
+      "x-ngen-attempt-id": attemptId,
+    },
+  });
+  assert.equal(await isAuthorizedInternalCapability(request, token, {
+    audience: "snapshot-store", workId, attemptId, scope: "snapshot:commit", now: now + 1_000,
+  }), true);
+  assert.equal(await isAuthorizedInternalCapability(request, token, {
+    audience: "work-journal", workId, attemptId, scope: "snapshot:commit", now: now + 1_000,
+  }), false);
+  assert.equal(await isAuthorizedInternalCapability(request, token, {
+    audience: "snapshot-store", workId: "another-work", attemptId, scope: "snapshot:commit", now: now + 1_000,
+  }), false);
+  assert.equal(await isAuthorizedInternalCapability(request, token, {
+    audience: "snapshot-store", workId, attemptId, scope: "snapshot:read", now: now + 1_000,
+  }), false);
+  assert.equal(await isAuthorizedInternalCapability(request, token, {
+    audience: "snapshot-store", workId, attemptId: "123e4567-e89b-42d3-a456-426614174001", scope: "snapshot:commit", now: now + 1_000,
+  }), false);
+  assert.equal(await isAuthorizedInternalCapability(request, token, {
+    audience: "snapshot-store", workId, attemptId, scope: "snapshot:commit", now: now + 31_000,
+  }), false);
+});
+
+test("internal capabilities reject malformed, tampered and long-lived bearer values", async () => {
+  const capability = await createInternalCapability(token, {
+    audience: "work-journal", workId, scope: "journal:append", ttlMs: 10_000,
+  });
+  const headers = { "x-ngen-work-id": workId };
+  const valid = new Request("https://ngen.internal/events", {
+    method: "POST", headers: { ...headers, authorization: "Bearer " + capability },
+  });
+  assert.equal(await isAuthorizedInternalCapability(valid, token, {
+    audience: "work-journal", workId, scope: "journal:append",
+  }), true);
+  const tampered = capability.slice(0, -1) + (capability.endsWith("A") ? "B" : "A");
+  assert.equal(await isAuthorizedInternalCapability(new Request("https://ngen.internal/events", {
+    method: "POST", headers: { ...headers, authorization: "Bearer " + tampered },
+  }), token, { audience: "work-journal", workId, scope: "journal:append" }), false);
+  assert.equal(await isAuthorizedInternalCapability(new Request("https://ngen.internal/events", {
+    method: "POST", headers: { ...headers, authorization: "Bearer malformed" },
+  }), token, { audience: "work-journal", workId, scope: "journal:append" }), false);
+  assert.equal(await createInternalCapability(token, {
+    audience: "work-journal", workId, scope: "journal:append", ttlMs: 60_001,
+  }).then(() => true, () => false), false);
 });
