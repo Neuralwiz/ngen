@@ -139,7 +139,6 @@
     "containers": [
       {
         "class_name": "NgenExecutionContainer",
-        "scheduling_policy": "durable_object",
         "images": {
           "execution": {
             "dockerfile": "../container/Dockerfile.execution"
@@ -148,7 +147,6 @@
       },
       {
         "class_name": "NgenVerificationContainer",
-        "scheduling_policy": "durable_object",
         "images": {
           "verification": {
             "dockerfile": "../container/Dockerfile.verification"
@@ -157,7 +155,6 @@
       },
       {
         "class_name": "NgenWorkRuntime",
-        "scheduling_policy": "durable_object",
         "images": {
           "workRuntime": {
             "dockerfile": "../container/Dockerfile.work-runtime",
