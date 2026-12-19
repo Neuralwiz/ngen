@@ -173,11 +173,18 @@ export async function runResearchMesh({
           experimentId: plan.experimentId,
           contractDigest: plan.contractDigest,
         });
-        exactKeys(response, ["status", "sources", "claims", "proposedExperiments", "limitations"], "Research provider result");
+        exactKeys(response, ["status", "sources", "claims", "proposedExperiments", "limitations",
+          "providerResponseId", "serverSideToolCalls", "costInUsdTicks"], "Research provider result");
         if (!["completed", "partial"].includes(response.status)) throw new TypeError("Provider result status is invalid");
         if (!Array.isArray(response.sources) || !Array.isArray(response.claims) ||
             !Array.isArray(response.proposedExperiments) || !Array.isArray(response.limitations)) {
           throw new TypeError("Provider result collections must be arrays");
+        }
+        if (response.providerResponseId !== null && (typeof response.providerResponseId !== "string" || response.providerResponseId.length > 200)) {
+          throw new TypeError("Provider response ID is invalid");
+        }
+        for (const [field, value] of [["serverSideToolCalls", response.serverSideToolCalls], ["costInUsdTicks", response.costInUsdTicks]]) {
+          if (value !== null && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(`Provider ${field} is invalid`);
         }
         createResearchBundle({
           schema: "ngen/research-bundle.v1",
@@ -200,6 +207,9 @@ export async function runResearchMesh({
         await store.appendEvent({ workId: plan.workId, type: "research.task_completed", payload: {
           planDigest: plan.digest, taskId: task.taskId, role: task.role, queryDigest: task.queryDigest,
           status: response.status, sourceCount: response.sources.length, claimCount: response.claims.length,
+          providerResponseId: response.providerResponseId,
+          serverSideToolCalls: response.serverSideToolCalls,
+          costInUsdTicks: response.costInUsdTicks,
         } });
       } catch (error) {
         results[index] = { task, status: "failed", errorCode: signal?.aborted ? "ABORTED" : "PROVIDER_ERROR",
