@@ -2,6 +2,8 @@ import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snaps
 import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
 import { NgenWorkJournal } from "./work-journal-do.mjs";
 import { NgenWorkRuntime } from "./work-runtime-do.mjs";
+import { handleChatRequest } from "./chat-api.mjs";
+import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 import { isAuthorizedGatewayRequest, isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
 
 export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, NgenWorkRuntime };
@@ -9,7 +11,7 @@ export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, Nge
 const VERSION = "0.3.0-approval-gated-work-runtime";
 
 const securityHeaders = Object.freeze({
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -175,6 +177,14 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
+    const chatResponse = await handleChatRequest(request, env);
+    if (chatResponse) return chatResponse;
+    if (request.method === "GET" && url.pathname === "/assets/app.css") {
+      return new Response(CHAT_CSS, { headers: { "content-type": "text/css; charset=utf-8", ...securityHeaders } });
+    }
+    if (request.method === "GET" && url.pathname === "/assets/app.js") {
+      return new Response(CHAT_JS, { headers: { "content-type": "text/javascript; charset=utf-8", ...securityHeaders } });
+    }
     const workRuntimeConfigured = Boolean(
       env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL && env.NGEN_SNAPSHOTS &&
       env.NGEN_EXECUTION && env.NGEN_VERIFICATION &&
@@ -352,7 +362,7 @@ export default {
     if (url.pathname === "/" || url.pathname === "/index.html") {
       return request.method === "HEAD"
         ? new Response(null, { headers: { "content-type": "text/html; charset=utf-8", ...securityHeaders } })
-        : page(version);
+        : new Response(CHAT_HTML, { headers: { "content-type": "text/html; charset=utf-8", ...securityHeaders } });
     }
 
     return json({ error: "not_found" }, 404);
