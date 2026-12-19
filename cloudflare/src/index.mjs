@@ -1,7 +1,9 @@
 import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
 import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
+import { NgenWorkJournal } from "./work-journal-do.mjs";
+import { isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
 
-export { NgenExecutionContainer, NgenVerificationContainer };
+export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal };
 
 const VERSION = "0.1.0-edge-bootstrap";
 
@@ -72,6 +74,31 @@ a{color:#9fc2ff;text-decoration:none}a:hover{text-decoration:underline}
 }
 
 
+async function forwardWorkJournalRequest(request, env, workId) {
+  if (!await isAuthorizedJournalRequest(request, env.NGEN_WORK_JOURNAL_TOKEN)) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  if (!env.NGEN_WORK_JOURNAL) return json({ error: "work_journal_not_configured" }, 503);
+  if (request.method !== "GET" && request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  let body;
+  if (request.method === "POST") {
+    const declared = Number(request.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > 256 * 1024) return json({ error: "request_too_large" }, 413);
+    body = await request.arrayBuffer();
+    if (body.byteLength > 256 * 1024) return json({ error: "request_too_large" }, 413);
+  }
+  const id = env.NGEN_WORK_JOURNAL.idFromName(workId);
+  return env.NGEN_WORK_JOURNAL.get(id).fetch(new Request("https://ngen.internal/events", {
+    method: request.method,
+    headers: {
+      authorization: request.headers.get("authorization") ?? "",
+      "x-ngen-work-id": workId,
+      ...(request.method === "POST" ? { "content-type": "application/json" } : {}),
+    },
+    ...(request.method === "POST" ? { body } : {}),
+  }));
+}
+
 async function forwardCancellation(request, env, role) {
   if (!await isAuthorizedSnapshotRequest(request, env)) return json({ error: "unauthorized" }, 401);
   const binding = role === "verification" ? env.NGEN_VERIFICATION : env.NGEN_EXECUTION;
@@ -102,6 +129,14 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
+    const journalMatch = /^\/internal\/v1\/work-journal\/([^/]+)\/events$/.exec(url.pathname);
+    if (journalMatch) {
+      let workId;
+      try { workId = decodeURIComponent(journalMatch[1]); }
+      catch { return json({ error: "invalid_work_id" }, 400); }
+      if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(workId)) return json({ error: "invalid_work_id" }, 400);
+      return forwardWorkJournalRequest(request, env, workId);
+    }
     if (url.pathname === "/internal/v1/executions/cancel" && request.method === "POST") {
       return forwardCancellation(request, env, "execution");
     }
@@ -194,6 +229,7 @@ export default {
           control: "edge-bootstrap-online",
           execution: "not-configured",
           verification: "local-prototype",
+          journal: env.NGEN_WORK_JOURNAL && env.NGEN_WORK_JOURNAL_TOKEN ? "durable-object-sqlite-configured" : "not-configured",
           evidence: env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
         },
         safety: {
