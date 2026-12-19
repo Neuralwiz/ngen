@@ -1,0 +1,74 @@
+# NGEN implementation gates
+
+This is the operational acceptance checklist for the World-Aware Agent Runtime.
+A checked item means code exists and its stated local/CI evidence has passed. It does
+not imply that the production Worker is deployed or that a live provider has been
+exercised.
+
+## Kernel and shared state
+
+- [x] Versioned World Observation contract with bounded payloads, provenance,
+  confidence and trust labels.
+- [x] Observation bytes stored as content-addressed artifacts and referenced from
+  the canonical Work journal.
+- [x] Observation and state transition committed as one canonical journal event.
+- [x] World projection and observation deduplication rebuilt from journal events.
+- [x] Specialist registry, dependency-aware tasks, leases, fencing and resource locks.
+- [x] Agent mutations serialized; journal append succeeds before in-memory state changes.
+- [x] Agent/task/lease/message projections rebuilt from the canonical journal.
+- [x] Inter-agent messages explicitly remain untrusted data.
+- [x] Work-scoped operator-authenticated routes connected through Worker, Work DO,
+  and the internal runtime bridge.
+
+## Runtime lifecycle and proof
+
+- [x] Work approval remains bound to the exact prepared spec hash.
+- [x] Runtime starts with outbound internet disabled and fixed internal gateway hosts.
+- [x] Durable Object alarm supervision implemented for long-running container work.
+- [x] Container inactivity timeout re-armed after Durable Object reconstruction.
+- [x] A stopped container without a terminal journal receipt becomes OUTCOME_UNKNOWN.
+- [x] A container's self-reported terminal state cannot settle Work without journal proof.
+- [ ] Latest CI run passes on the current PR head (pending after lifecycle/recovery changes).
+- [ ] Full PHANTOM replay reconstructs observations, agent actions, artifacts and final verdict.
+- [ ] Real R2 upload -> readback -> reconstruction E2E passes against the deployed bucket.
+- [ ] Real Cloudflare Container E2E passes with the digest-pinned image and actual DO lifecycle.
+
+## World-aware computer capabilities
+
+- [ ] Browser DOM and accessibility-tree adapter emits World Observations.
+- [ ] Screenshot adapter emits bounded image artifacts with viewport/session provenance.
+- [ ] Browser network and console adapter records errors and request/response evidence.
+- [ ] Terminal/process adapter emits command lifecycle and bounded output evidence.
+- [ ] Filesystem and Git adapters emit snapshots, diffs and commit provenance.
+- [ ] Session/login handoff is persistent, explicit and approval-gated.
+- [ ] Prompt-injection and cross-origin tests prove page content cannot expand grants.
+
+## Agent execution and collaboration
+
+- [ ] Canonical scheduler dispatches real model-backed specialist workers.
+- [ ] Model routing selects provider/model from task capability, quality and budget.
+- [ ] At least two real agents collaborate in one isolated Work and share observations/artifacts.
+- [ ] Red Team can block or invalidate a proposed result through journaled findings.
+- [ ] Independent Verifier can reproduce the result without trusting Builder claims.
+- [ ] Conflicting writes, expired leases, worker crashes and retries are tested end-to-end.
+- [ ] Single-agent baseline is benchmarked against multi-agent execution; parallelism is earned by evidence.
+
+## Production acceptance
+
+- [ ] Wrangler config, image digests, DO bindings, R2 bucket and secrets are present in Cloudflare.
+- [ ] Live Worker architecture confirms the expected bindings after deployment.
+- [ ] Production smoke test proves approval -> container -> journal -> artifact -> verification.
+- [ ] No production deployment until all mandatory runtime/security gates pass.
+
+## Current evidence boundary
+
+The latest previously verified CI run before the durable lifecycle and journal-recovery
+changes passed 217 tests and the bootstrap demo. New tests were added for alarms,
+reconstruction and serialized agent mutations; their current-head CI result must be
+checked before marking those additions green.
+
+The live Cloudflare Worker inspection on 2026-12-19 showed the older deployment still
+serving 100% traffic and only the version-metadata binding. It did not show the Work
+Durable Objects, Containers or R2 binding from the candidate source configuration.
+Therefore none of the new runtime capabilities are to be described as live production
+capabilities until deployment and real provider tests confirm them.
