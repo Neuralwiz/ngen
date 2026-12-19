@@ -62,6 +62,7 @@ test("status exposes only non-secret configuration state",async()=>{
   const response=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{XAI_API_KEY:"xai-test-key-long-enough",NGEN_OPERATOR_TOKEN:token});
   const body=await response.json();
   assert.equal(body.xaiConfigured,true);
+  assert.deepEqual(body.connections,{github:{ready:false},cloudflare:{ready:false}});
   const shortKeyResponse=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{XAI_API_KEY:"secret",NGEN_OPERATOR_TOKEN:token});
   assert.equal((await shortKeyResponse.json()).xaiConfigured,false);
   assert.equal("operatorConfigured" in body,false);
