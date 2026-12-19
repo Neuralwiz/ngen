@@ -223,4 +223,18 @@ test("a bound Red claim is paused, independently adjudicated and terminally stop
   assert.equal(events.filter((event) => event.type === "red.finding_adjudicated" && event.payload.status === "verified_finding").length, 1);
   assert.equal(events.filter((event) => event.type === "adversarial.stop_enforced" && event.payload.containerDestroyed === true).length, 2);
   assert.equal(events.some((event) => event.type === "work.completed"), false);
+
+  const replay = await loop.adversarial.handleExploitReceipt(receipt, {
+    round: 1,
+    maxRounds: 3,
+    probesUsed: 1,
+    maxProbes: 5,
+    budgetRemaining: 5_000,
+    repeatedFailureCount: 0,
+    emergencyStop: false,
+    scopeViolation: false,
+    isolationFailure: false,
+  });
+  assert.equal(replay.status, "inconclusive");
+  assert.equal(replay.stage, "terminal_stop");
 });
