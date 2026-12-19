@@ -278,7 +278,7 @@ export default {
       if (!exactKeys(body, ["approvalId", "specHash"])) return json({ error: "invalid_execution_approval_request" }, 400);
       const stub = workRuntimeStub(env, workId);
       if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
-      return forwardWorkRuntime(stub, "/approve-execution", "POST", workId, env.NGEN_OPERATOR_TOKEN, body);
+      return forwardWorkRuntime(stub, "/approve-execution", "POST", workId, env.NGEN_OPERATOR_TOKEN, { ...body, workId });
     }
 
     const workReadMatch = /^\/api\/work\/([^/]+)\/(status|events|stream|evidence)$/.exec(url.pathname);
