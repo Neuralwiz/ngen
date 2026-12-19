@@ -139,11 +139,16 @@ export const WEBAGENT_CONTROL_JS = \`
     try {
       const url=typeof args[0]==='string'?args[0]:args[0]?.url;
       if(typeof url==='string') {
-        const match=/\\/api\\/work\\/([^/]+)\\/(prepare|prepare-github|approve|approve-execution|status|events|stream|evidence)/.exec(url);
-        if(match) {
-          workId=decodeURIComponent(match[1])||workId; sessionStorage.setItem('ngen.activeWorkId',workId);
-          if(match[2]==='prepare'||match[2]==='prepare-github') response.clone().json().then(data=>{if(data.workId){workId=data.workId;sessionStorage.setItem('ngen.activeWorkId',workId);refresh();}}).catch(()=>{});
-          else if(match[2]==='approve'||match[2]==='approve-execution'||match[2]==='status') refresh();
+        if(url.includes('/api/work/prepare')) {
+          response.clone().json().then(data=>{if(data.workId){workId=data.workId;sessionStorage.setItem('ngen.activeWorkId',workId);refresh();}}).catch(()=>{});
+        } else {
+          const rest=url.split('/api/work/')[1];
+          const parts=rest?rest.split('/'): [];
+          if(parts.length>=2) {
+            workId=decodeURIComponent(parts[0])||workId;
+            sessionStorage.setItem('ngen.activeWorkId',workId);
+            if(['approve','approve-execution','status'].includes(parts[1])) refresh();
+          }
         }
       }
     } catch {}
