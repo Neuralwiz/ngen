@@ -4,6 +4,8 @@ const ID = /^[a-zA-Z0-9._:-]{1,128}$/;
 const KINDS = new Set(["browser.dom", "browser.screenshot", "browser.network", "terminal.process", "filesystem.snapshot", "git.repository", "service.health", "user.intent"]);
 const TRUST = new Set(["trusted", "observed", "untrusted"]);
 const MAX_EVIDENCE_BYTES = 256 * 1024;
+const MAX_OBSERVATIONS = 512;
+const MAX_SUBJECTS = 256;
 
 function assertRecord(value, name) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError(name + " must be an object");
@@ -42,6 +44,8 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
     if (bytes.byteLength > MAX_EVIDENCE_BYTES) throw new Error("Observation exceeds evidence size limit");
     const fingerprint = digest({ workId, kind, source, subject, confidence, trust, payload });
     if (seen.has(fingerprint)) return observations.get(fingerprint);
+    if (observations.size >= MAX_OBSERVATIONS) throw new Error("World observation capacity exceeded");
+    if (!subjects.has(subject) && subjects.size >= MAX_SUBJECTS) throw new Error("World subject capacity exceeded");
     const artifactRef = await putArtifact(bytes, { mediaType: "application/vnd.ngen.world-observation+json" });
     if (artifactRef?.algorithm !== "sha256" || artifactRef.digest !== sha256(bytes)) throw new Error("Observation artifact store returned an invalid digest");
     const previous = subjects.get(subject);
@@ -107,7 +111,7 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
     return this;
   }
 
-  function contextSnapshot({ maxObservations = 16, maxPayloadChars = 2_048 } = {}) {
+  function contextSnapshot({ maxObservations = 8, maxPayloadChars = 512 } = {}) {
     if (!Number.isSafeInteger(maxObservations) || maxObservations < 1 || maxObservations > 64 ||
         !Number.isSafeInteger(maxPayloadChars) || maxPayloadChars < 128 || maxPayloadChars > 8_192) {
       throw new TypeError("Invalid World Observer context bounds");
