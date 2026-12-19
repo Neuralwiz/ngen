@@ -368,6 +368,9 @@ async function streamWork(workId) {
   }
 }
 async function approveWork(approval, card, button) {
+  workBusy = true;
+  activeWorkId = approval.workId;
+  $("run-work-button").disabled = true;
   button.disabled = true;
   button.textContent = "Starting…";
   try {
@@ -462,6 +465,8 @@ async function prepareWork(value) {
     $("work-title").textContent = "Review the Work scope";
     $("work-description").textContent = "Nothing has executed. The next step requires your explicit approval.";
     addEvent("Approval required", "Work " + approval.workId + " is waiting for an operator click.", "active");
+    workBusy = false;
+    $("run-work-button").disabled = busy;
   } catch (error) {
     responseNode.textContent = "Work was not started: " + error.message;
     $("work-state").textContent = "NOT STARTED";
