@@ -1,0 +1,231 @@
+import { createServer } from "node:http";
+import { mkdir, rm, cp, copyFile } from "node:fs/promises";
+import path from "node:path";
+import { createWorkRuntime } from "./work-runtime.mjs";
+import { isAuthorizedGatewayRequest } from "../cloudflare/work-journal-protocol.mjs";
+
+const PORT = 8080;
+const WORK_ID = process.env.NGEN_WORK_ID;
+const BRIDGE_TOKEN = process.env.NGEN_WORK_BRIDGE_TOKEN;
+const FIXTURE_ID = process.env.NGEN_WORK_FIXTURE_ID;
+const MODEL = process.env.NGEN_MODEL || "grok-4-1-fast-reasoning";
+const WORKSPACE_ROOT = process.env.NGEN_WORK_ROOT || "/workspace";
+const CONTROL_PLANE_ORIGIN = process.env.NGEN_CONTROL_PLANE_ORIGIN || "https://ngen.cryptchat.chat";
+const MAX_REQUEST_BYTES = 256 * 1024;
+
+const jsonHeaders = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+};
+
+function sendJson(response, status, value) {
+  response.writeHead(status, jsonHeaders);
+  response.end(JSON.stringify(value));
+}
+
+async function readBody(request, maximum = MAX_REQUEST_BYTES) {
+  const declared = Number(request.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > maximum) throw new RangeError("request_too_large");
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of request) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += bytes.byteLength;
+    if (total > maximum) throw new RangeError("request_too_large");
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks, total);
+}
+
+function toWebRequest(request, body) {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(request.headers)) {
+    if (typeof value === "string") headers.set(name, value);
+  }
+  return new Request(`http://container${request.url}`, {
+    method: request.method,
+    headers,
+    ...(request.method === "GET" || request.method === "HEAD" ? {} : { body }),
+  });
+}
+
+function exactKeys(value, expected) {
+  return value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).sort().join(",") === [...expected].sort().join(",");
+}
+
+async function prepareWorkspace() {
+  if (FIXTURE_ID !== "bola-api") throw new Error("unsupported_fixture");
+  await rm(WORKSPACE_ROOT, { recursive: true, force: true });
+  await mkdir(WORKSPACE_ROOT, { recursive: true });
+  const fixtureSource = "/app/fixtures/security/bola-api";
+  const fixtureTarget = path.join(WORKSPACE_ROOT, "fixtures/security/bola-api");
+  await mkdir(path.dirname(fixtureTarget), { recursive: true });
+  await cp(fixtureSource, fixtureTarget, { recursive: true });
+  const testTarget = path.join(WORKSPACE_ROOT, "test/security/bola-api.test.mjs");
+  await mkdir(path.dirname(testTarget), { recursive: true });
+  await copyFile("/app/test/security/bola-api.test.mjs", testTarget);
+}
+
+function createRuntime() {
+  return createWorkRuntime({
+    endpoint: CONTROL_PLANE_ORIGIN,
+    bridgeToken: BRIDGE_TOKEN,
+    workId: WORK_ID,
+    workspaceRoot: WORKSPACE_ROOT,
+    allowedPaths: ["fixtures/security/bola-api/src"],
+    readOnlyPaths: [
+      "fixtures/security/bola-api/README.md",
+      "fixtures/security/bola-api/probe.mjs",
+      "test/security/bola-api.test.mjs",
+    ],
+    observePaths: [
+      "fixtures/security/bola-api/README.md",
+      "fixtures/security/bola-api/src/api.mjs",
+      "fixtures/security/bola-api/probe.mjs",
+      "test/security/bola-api.test.mjs",
+    ],
+    commands: {
+      "ngen.bola-readonly-probe": {
+        executable: "node",
+        args: ["fixtures/security/bola-api/probe.mjs"],
+        timeoutMs: 15_000,
+        maxOutputBytes: 16 * 1024,
+      },
+      "ngen.verify-node-tests": {
+        executable: "node",
+        args: ["--test"],
+        timeoutMs: 90_000,
+        maxOutputBytes: 64 * 1024,
+      },
+    },
+    executionCommandIds: ["ngen.bola-readonly-probe"],
+    verificationCommandIds: ["ngen.verify-node-tests"],
+    sourceProvenance: {
+      kind: "synthetic-security-fixture",
+      fixtureId: "bola-api",
+      target: "in-memory-bola-api",
+    },
+    limits: { maxOperations: 16, maxDurationMs: 120_000 },
+    maxAttempts: 3,
+    maxDecisions: 6,
+    model: MODEL,
+  });
+}
+
+if (typeof WORK_ID !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(WORK_ID) ||
+    typeof BRIDGE_TOKEN !== "string" || BRIDGE_TOKEN.length < 32) {
+  throw new Error("work_runtime_identity_not_configured");
+}
+
+await prepareWorkspace();
+const runtime = createRuntime();
+const providerStatus = await runtime.status();
+
+let runState = "READY";
+let runSummary = null;
+let runPromise = null;
+
+const server = createServer(async (request, response) => {
+  let body = Buffer.alloc(0);
+  try {
+    if (request.method !== "GET" && request.method !== "HEAD") body = await readBody(request);
+    const webRequest = toWebRequest(request, body);
+    if (!await isAuthorizedGatewayRequest(webRequest, BRIDGE_TOKEN)) {
+      return sendJson(response, 401, { error: "unauthorized" });
+    }
+    const url = new URL(request.url, "http://container");
+
+    if (request.method === "GET" && url.pathname === "/health") {
+      return sendJson(response, 200, { ok: true, ready: true, workId: WORK_ID, fixtureId: FIXTURE_ID });
+    }
+
+    if (request.method === "GET" && url.pathname === "/status") {
+      return sendJson(response, 200, {
+        workId: WORK_ID,
+        fixtureId: FIXTURE_ID,
+        runState,
+        runSummary,
+        providerStatus,
+      });
+    }
+
+    if (request.method === "POST" && url.pathname === "/run") {
+      if (runPromise) return sendJson(response, 409, { error: "work_already_started", runState });
+      let payload;
+      try { payload = JSON.parse(body.toString("utf8")); }
+      catch { return sendJson(response, 400, { error: "invalid_json" }); }
+      if (!exactKeys(payload, ["workId", "goal", "allowedPaths", "readOnlyPaths", "observePaths", "budget"]) ||
+          payload.workId !== WORK_ID || typeof payload.goal !== "string" || payload.goal.length > 2_000 ||
+          !Array.isArray(payload.allowedPaths) || !Array.isArray(payload.readOnlyPaths) || !Array.isArray(payload.observePaths) ||
+          !payload.budget || typeof payload.budget !== "object" || Array.isArray(payload.budget)) {
+        return sendJson(response, 400, { error: "invalid_work_request" });
+      }
+
+      runState = "RUNNING";
+      runPromise = runtime.run({
+        id: WORK_ID,
+        goal: payload.goal,
+        allowedPaths: payload.allowedPaths,
+        readOnlyPaths: payload.readOnlyPaths,
+        observePaths: payload.observePaths,
+        budget: payload.budget,
+      }).then((result) => {
+        runState = result.result?.status ?? "COMPLETED";
+        runSummary = {
+          status: result.result?.status ?? "UNKNOWN",
+          verdict: result.result?.verdict ?? "INCONCLUSIVE",
+          attempts: result.result?.attempts ?? null,
+          eventCount: result.events?.length ?? null,
+        };
+      }).catch((error) => {
+        runState = "INCONCLUSIVE";
+        runSummary = {
+          status: "INCONCLUSIVE",
+          errorCode: typeof error?.code === "string" ? error.code.slice(0, 80) : error?.name ?? "runtime_error",
+        };
+      });
+      return sendJson(response, 202, { accepted: true, workId: WORK_ID, runState });
+    }
+
+    if (request.method === "GET" && url.pathname === "/agents") {
+      return sendJson(response, 200, runtime.getAgentSnapshot());
+    }
+
+    if (request.method === "GET" && url.pathname === "/world") {
+      return sendJson(response, 200, runtime.getWorldSnapshot());
+    }
+
+    if (request.method === "POST" && ["/observe", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
+      let payload;
+      try { payload = JSON.parse(body.toString("utf8")); }
+      catch { return sendJson(response, 400, { error: "invalid_json" }); }
+      try {
+        let result;
+        if (url.pathname === "/observe") result = await runtime.recordObservation(payload);
+        else if (url.pathname === "/agents/register") result = await runtime.registerAgent(payload);
+        else if (url.pathname === "/agents/tasks") result = await runtime.createAgentTask(payload);
+        else if (url.pathname === "/agents/lease") result = await runtime.leaseAgentTask(payload);
+        else if (url.pathname === "/agents/settle") result = await runtime.settleAgentTask(payload);
+        else result = await runtime.sendAgentMessage(payload);
+        return sendJson(response, 200, result);
+      } catch (error) {
+        const message = String(error?.message ?? "runtime_action_rejected").slice(0, 500);
+        return sendJson(response, 409, { error: "runtime_action_rejected", reason: message });
+      }
+    }
+
+    return sendJson(response, 404, { error: "not_found" });
+  } catch (error) {
+    return sendJson(response, error instanceof RangeError ? 413 : 400, {
+      error: error instanceof RangeError ? "request_too_large" : "request_failed",
+    });
+  }
+});
+
+server.listen(PORT, "0.0.0.0", () => {
+  process.stdout.write("NGEN_WORK_RUNTIME_READY\n");
+});
+
+process.on("SIGTERM", () => server.close(() => process.exit(0)));
