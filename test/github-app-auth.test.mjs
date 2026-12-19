@@ -164,3 +164,16 @@ test("GitHub App broker rejects malformed identities and private keys", async ()
     appId, installationId, privateKeyPem: "not a PEM key",
   }), /private key/i);
 });
+
+
+test("GitHub App broker rejects non-canonical API origins before sending signed credentials", () => {
+  const pair = keys("pkcs8");
+  assert.throws(() => createGitHubAppTokenBroker({
+    appId,
+    installationId,
+    privateKeyPem: pair.privateKey,
+    apiBaseUrl: "https://attacker.example/",
+    fetchImpl: async () => { throw new Error("must not send signed JWT"); },
+    now: () => now,
+  }), /canonical api\\.github\\.com HTTPS origin/i);
+});
