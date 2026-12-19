@@ -1,19 +1,24 @@
-name: NGEN tests
+name: NGEN CI
 
 on:
   pull_request:
   push:
     branches:
       - main
-      - integration/adversarial-proof-runtime-2026-12-19
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ngen-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  node-tests:
+  verify:
+    name: NGEN / verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Check out source
         uses: actions/checkout@v5
@@ -21,11 +26,7 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: "22.16.0"
-      - name: Run tests
-        run: npm test
-      - name: Run BOLA challenge fixture suite
-        run: npm run test:security
-      - name: Run end-to-end bootstrap demo
-        run: npm run demo:bootstrap
-      - name: Validate Cloudflare Worker and Container bundle
-        run: npx --yes wrangler@4 deploy --dry-run --outdir .wrangler/deploy-dry-run --config cloudflare/wrangler.jsonc
+      - name: Run complete CI test suite
+        run: npm run test:ci
+      - name: Validate Worker and Container bundle
+        run: npm run cloudflare:dry-run
