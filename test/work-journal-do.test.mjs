@@ -85,7 +85,7 @@ test("SQLite Work journal appends and reads a verified, hash-chained sequence", 
 
 test("Work journal append is idempotent and rejects a conflicting event ID", async () => {
   const { journal } = makeJournal();
-  const body = { eventId: "same-event", workId, type: "work.accepted", payload: { goal: "test" } };
+  const body = { eventId: "same-event", workId, type: "work.accepted", at: "2026-12-19T00:00:00.000Z", payload: { goal: "test" } };
   const first = await journal.fetch(request("POST", body));
   const duplicate = await journal.fetch(request("POST", body));
   assert.equal(first.status, 200);
