@@ -356,7 +356,8 @@ export function createWorkRuntime({
       return {
         workKernelConnected: true,
         journal: "cloudflare-sqlite-do",
-        artifactStore: "r2-readback-verified",
+        artifactStore: "r2-readback-contract",
+        liveProviderAcceptance: "not-established-by-runtime-status",
         executionProvider: executionProvider.identity,
         verificationProvider: verificationProvider.identity,
         model: model ?? XAI_DECISION_DEFAULT_MODEL,

@@ -223,3 +223,27 @@ test("Work runtime keeps read-only observation grants separate from writable pat
   assert.deepEqual(capture.work.observePaths, ["src", "tests"]);
   assert.deepEqual(capture.gateOptions.readOnlyPaths, ["tests"]);
 });
+
+test("runtime status reports adapter contracts without claiming live provider acceptance", async (t) => {
+  const workspaceRoot = await makeWorkspace();
+  t.after(() => rm(workspaceRoot, { recursive: true, force: true }));
+  const runtime = createWorkRuntime({
+    endpoint: "https://ngen.cryptchat.chat",
+    bridgeToken,
+    workId,
+    workspaceRoot,
+    allowedPaths: ["src"],
+    observePaths: ["src"],
+    commands: {
+      "fixture.verify": { executable: process.execPath, args: [], timeoutMs: 1000, maxOutputBytes: 1024 },
+    },
+    executionCommandIds: [],
+    verificationCommandIds: ["fixture.verify"],
+    factories: makeFactories({ events: [] }),
+  });
+
+  const status = await runtime.status();
+  assert.equal(status.artifactStore, "r2-readback-contract");
+  assert.equal(status.liveProviderAcceptance, "not-established-by-runtime-status");
+  assert.equal(status.workKernelConnected, true);
+});
