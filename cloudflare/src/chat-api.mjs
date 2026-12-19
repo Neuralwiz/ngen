@@ -67,7 +67,6 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch, acces
       modelLabel:"Grok · xAI",
       model:env.XAI_MODEL || DEFAULT_MODEL,
       xaiConfigured:typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length >= 16,
-      operatorConfigured:typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32,
       authenticated:authorized,
       executionToolsConnected:false,
       runtime:{
