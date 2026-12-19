@@ -29,7 +29,7 @@ export async function smokePreview({
       const statusResponse = await fetchImpl(new URL("/api/status", base), { headers: { accept: "application/json" }, redirect: "error" });
       if (!statusResponse.ok) throw new Error("preview_status_http_" + statusResponse.status);
       const status = await statusResponse.json();
-      if (status.service !== "NGEN" || typeof status.version !== "string" ||
+      if (status.service !== "NGEN" || status.architecture !== "approval-gated-work-runtime" || typeof status.version !== "string" ||
           !status.model || !status.planes || typeof status.planes.workKernel !== "string") {
         throw new Error("preview_status_contract_invalid");
       }
