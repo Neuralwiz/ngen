@@ -71,7 +71,7 @@ async function validateManifest(manifest) {
   return { canonical, snapshotSha256: actual, totalBytes, blobDigests: [...digests] };
 }
 
-function snapshotCapabilityScope(request) {
+export function snapshotCapabilityScope(request) {
   const url = new URL(request.url);
   if (url.pathname === "/internal/v1/snapshots" && request.method === "POST") return "snapshot:reserve";
   if (/^\\/internal\\/v1\\/snapshots\\/ngen1_[a-f0-9]{32}\\/blobs\\/[a-f0-9]{64}$/.test(url.pathname) && request.method === "PUT") return "snapshot:blob:write";
