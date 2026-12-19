@@ -18,6 +18,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
 const validWorkId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
 const WORK_HEARTBEAT_MS = 60 * 1000;
+const GITHUB_EXECUTION_COMMAND_IDS = ["ngen.github.node-tests"];
 const validApprovalId = (value) => typeof value === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const validRepoIdentity = (v) => typeof v === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(v) && v !== "." && v !== "..";
@@ -198,7 +199,7 @@ export class NgenWorkRuntime {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (!["/prepare", "/prepare-github", "/approve", "/status", "/events", "/stream", "/evidence", "/observe", "/world", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
+    if (!["/prepare", "/prepare-github", "/approve", "/prepare-execution", "/approve-execution", "/status", "/events", "/stream", "/evidence", "/observe", "/world", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
       return json({ error: "not_found" }, 404);
     }
     if (url.search) return json({ error: "unexpected_query" }, 400);
@@ -217,6 +218,8 @@ export class NgenWorkRuntime {
     if (url.pathname === "/prepare" && request.method === "POST") return this.prepare(request);
     if (url.pathname === "/prepare-github" && request.method === "POST") return this.prepareGitHub(request);
     if (url.pathname === "/approve" && request.method === "POST") return this.approve(request);
+    if (url.pathname === "/prepare-execution" && request.method === "POST") return this.prepareExecution(request);
+    if (url.pathname === "/approve-execution" && request.method === "POST") return this.approveExecution(request);
     if (url.pathname === "/status" && request.method === "GET") return this.status();
     if (url.pathname === "/events" && request.method === "GET") return this.events();
     if (url.pathname === "/stream" && request.method === "GET") return this.stream();
@@ -359,6 +362,96 @@ export class NgenWorkRuntime {
     if (state instanceof Error) return json({ error: "work_already_prepared" }, 409);
     return json(approvalView(state), 201);
   }
+  async prepareExecution(request) {
+    let input;
+    try { input = await readJson(request, 16 * 1024); }
+    catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+    const keys = ["allowedPaths", "readOnlyPaths", "observePaths", "budget", "executionCommandIds", "verificationCommandIds"];
+    if (!exactKeys(input, keys) || !Array.isArray(input.allowedPaths) || input.allowedPaths.length < 1 || input.allowedPaths.length > 64 ||
+        !Array.isArray(input.readOnlyPaths) || input.readOnlyPaths.length > 64 ||
+        !Array.isArray(input.observePaths) || input.observePaths.length < 1 || input.observePaths.length > 64 ||
+        !exactKeys(input.budget, ["maxOperations", "maxDurationMs"]) ||
+        !Number.isSafeInteger(input.budget.maxOperations) || input.budget.maxOperations < 1 || input.budget.maxOperations > 16 ||
+        !Number.isSafeInteger(input.budget.maxDurationMs) || input.budget.maxDurationMs < 1_000 || input.budget.maxDurationMs > 120_000 ||
+        JSON.stringify(input.executionCommandIds) !== JSON.stringify(GITHUB_EXECUTION_COMMAND_IDS) ||
+        JSON.stringify(input.verificationCommandIds) !== JSON.stringify(GITHUB_EXECUTION_COMMAND_IDS)) {
+      return json({ error: "invalid_github_execution_spec" }, 400);
+    }
+    const transition = await this.ctx.blockConcurrencyWhile(async () => {
+      const state = await this.ctx.storage.get("work-state");
+      if (!state || state.sourceKind !== "github") return { error: "github_work_not_found", status: 404 };
+      if (state.status !== "SOURCE_INSPECTED") return { error: "source_inspection_required", status: 409, currentStatus: state.status };
+      let allowedPaths, readOnlyPaths, observePaths;
+      try {
+        allowedPaths = [...new Set(input.allowedPaths.map(normalizeRepoScope))].sort();
+        readOnlyPaths = [...new Set(input.readOnlyPaths.map(normalizeRepoScope))].sort();
+        observePaths = [...new Set(input.observePaths.map(normalizeRepoScope))].sort();
+        if (allowedPaths.some((scope) => !state.workSpec.allowedPaths.some((grant) => withinRepoScope(scope, grant)))) throw new Error("execution_write_scope_exceeded");
+        if (readOnlyPaths.some((scope) => !state.workSpec.readOnlyPaths.some((grant) => withinRepoScope(scope, grant)))) throw new Error("execution_read_scope_exceeded");
+        if (readOnlyPaths.some((read) => allowedPaths.some((write) => read === write || read.startsWith(write + "/") || write.startsWith(read + "/")))) throw new Error("execution_scope_overlap");
+        const granted = [...allowedPaths, ...readOnlyPaths];
+        if (observePaths.some((filePath) => !state.sourceManifest.files.some((entry) => entry.path === filePath) ||
+            !granted.some((scope) => withinRepoScope(filePath, scope)))) throw new Error("execution_observation_scope_exceeded");
+      } catch (error) { return { error: error.message || "invalid_execution_scope", status: 400 }; }
+      const executionSpec = {
+        workId: state.workId,
+        goal: state.workSpec.goal,
+        allowedPaths,
+        readOnlyPaths,
+        observePaths,
+        budget: { maxOperations: input.budget.maxOperations, maxDurationMs: input.budget.maxDurationMs },
+        executionCommandIds: [...input.executionCommandIds],
+        verificationCommandIds: [...input.verificationCommandIds],
+        sourceProvenance: state.sourceProvenance,
+        policy: {
+          executionMode: "separate-ephemeral-containers",
+          networkAccess: false,
+          credentialsAccess: false,
+          githubWrites: false,
+          productionMutations: false,
+          verificationProviderDistinct: true,
+        },
+      };
+      const specHash = await sha256Hex(canonicalJson(executionSpec));
+      if (state.executionSpecHash === specHash && state.executionApprovalId) {
+        return { state, duplicate: true };
+      }
+      state.executionSpec = executionSpec;
+      state.executionSpecHash = specHash;
+      state.executionApprovalId = crypto.randomUUID();
+      state.executionApprovalCreatedAt = new Date().toISOString();
+      state.status = "AWAITING_EXECUTION_APPROVAL";
+      await this.ctx.storage.put("work-state", state);
+      return { state, duplicate: false };
+    });
+    if (transition.error) return json({ error: transition.error, currentStatus: transition.currentStatus }, transition.status);
+    const state = transition.state;
+    return json({
+      workId: state.workId,
+      status: state.status,
+      approvalRequired: true,
+      approvalId: state.executionApprovalId,
+      specHash: state.executionSpecHash,
+      source: {
+        owner: state.sourceProvenance.owner, repo: state.sourceProvenance.repo,
+        commitSha: state.sourceProvenance.commitSha, sourceDigest: state.sourceProvenance.sourceDigest,
+      },
+      scope: {
+        allowedPaths: state.executionSpec.allowedPaths,
+        readOnlyPaths: state.executionSpec.readOnlyPaths,
+        observePaths: state.executionSpec.observePaths,
+        executionCommands: state.executionSpec.executionCommandIds,
+        verificationCommands: state.executionSpec.verificationCommandIds,
+        budget: state.executionSpec.budget,
+        networkAccess: false,
+        credentialsAccess: false,
+        githubWrites: false,
+        productionMutations: false,
+      },
+      duplicate: transition.duplicate === true,
+    }, transition.duplicate ? 200 : 201);
+  }
+
   async approve(request) {
     let input;
     try { input = await readJson(request); }
@@ -389,6 +482,35 @@ export class NgenWorkRuntime {
 
     this.ctx.waitUntil(this.startAndLaunch(transition.state));
     return json({ workId: input.workId, status: "APPROVED_STARTING", accepted: true }, 202);
+  }
+
+  async approveExecution(request) {
+    let input;
+    try { input = await readJson(request); }
+    catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+    if (!exactKeys(input, ["workId", "approvalId", "specHash"]) ||
+        !validWorkId(input.workId) || request.headers.get("x-ngen-work-id") !== input.workId ||
+        !validApprovalId(input.approvalId) || typeof input.specHash !== "string" || !/^[a-f0-9]{64}$/.test(input.specHash)) {
+      return json({ error: "invalid_execution_approval_request" }, 400);
+    }
+    const transition = await this.ctx.blockConcurrencyWhile(async () => {
+      const state = await this.ctx.storage.get("work-state");
+      if (!state || state.sourceKind !== "github" || state.workId !== input.workId ||
+          state.executionApprovalId !== input.approvalId || state.executionSpecHash !== input.specHash) {
+        return { error: "execution_approval_not_found", status: 404 };
+      }
+      if (state.status !== "AWAITING_EXECUTION_APPROVAL") return { state, duplicate: true };
+      const missing = missingRuntimeConfiguration(this.env, this.ctx);
+      if (missing.length) return { error: "runtime_not_configured", status: 503, missing };
+      state.status = "EXECUTION_APPROVED_STARTING";
+      state.executionApprovedAt = new Date().toISOString();
+      await this.ctx.storage.put("work-state", state);
+      return { state, duplicate: false };
+    });
+    if (transition.error) return json({ error: transition.error, missing: transition.missing }, transition.status);
+    if (transition.duplicate) return json({ workId: input.workId, status: transition.state.status, duplicate: true }, 202);
+    this.ctx.waitUntil(this.startExecution(transition.state));
+    return json({ workId: input.workId, status: "EXECUTION_APPROVED_STARTING", accepted: true }, 202);
   }
 
   async updateState(patch) {
@@ -434,6 +556,7 @@ export class NgenWorkRuntime {
               NGEN_SOURCE_BRANCH: state.sourceProvenance.ref,
               NGEN_SOURCE_COMMIT_SHA: state.sourceProvenance.commitSha,
               NGEN_SOURCE_EXPECTED_DIGEST: state.sourceProvenance.sourceDigest,
+              NGEN_SOURCE_GOAL: state.workSpec.goal,
               NGEN_SOURCE_ALLOWED_PATHS: JSON.stringify(state.workSpec.allowedPaths),
               NGEN_SOURCE_READ_ONLY_PATHS: JSON.stringify(state.workSpec.readOnlyPaths),
             } : {
@@ -632,6 +755,75 @@ export class NgenWorkRuntime {
     }
   }
 
+  async startExecution(state) {
+    try {
+      let container = this.ctx.container;
+      if (!container?.running) {
+        await this.startAndLaunch(state);
+        state = await this.ctx.storage.get("work-state");
+        container = this.ctx.container;
+        if (state?.status !== "SOURCE_INSPECTED" || !container?.running) throw new Error("github_source_rehydration_failed");
+      }
+      const props = { workId: state.workId, bridgeToken: state.bridgeToken, model: XAI_DECISION_DEFAULT_MODEL };
+      const bindings = [
+        [INTERNAL_GATEWAY_HOSTS.xai, this.ctx.exports.XaiGateway({ props })],
+        [INTERNAL_GATEWAY_HOSTS.execution, this.ctx.exports.ExecutionGateway({ props })],
+        [INTERNAL_GATEWAY_HOSTS.verification, this.ctx.exports.VerificationGateway({ props })],
+        [INTERNAL_GATEWAY_HOSTS.snapshot, this.ctx.exports.SnapshotGateway({ props })],
+        [INTERNAL_GATEWAY_HOSTS.journal, this.ctx.exports.JournalGateway({ props })],
+      ];
+      for (const [hostname, binding] of bindings) await container.interceptOutboundHttp(hostname, binding);
+      await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+      const port = container.getTcpPort(8080);
+      const spec = state.executionSpec;
+      const prepareResponse = await port.fetch("http://container/execution/prepare", {
+        method: "POST",
+        headers: { authorization: "Bearer " + state.bridgeToken, "content-type": "application/json" },
+        body: JSON.stringify({
+          workId: state.workId,
+          goal: spec.goal,
+          allowedPaths: spec.allowedPaths,
+          readOnlyPaths: spec.readOnlyPaths,
+          observePaths: spec.observePaths,
+          budget: spec.budget,
+          executionCommandIds: spec.executionCommandIds,
+          verificationCommandIds: spec.verificationCommandIds,
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!prepareResponse.ok) throw new Error("github_execution_runtime_prepare_failed");
+      const prepared = await prepareResponse.json();
+      if (prepared.workId !== state.workId || prepared.ready !== true || prepared.executionEnabled !== true ||
+          prepared.networkAccess !== false || prepared.credentialsAccess !== false ||
+          JSON.stringify(prepared.executionCommandIds) !== JSON.stringify(spec.executionCommandIds) ||
+          JSON.stringify(prepared.verificationCommandIds) !== JSON.stringify(spec.verificationCommandIds)) {
+        throw new Error("github_execution_runtime_prepare_mismatch");
+      }
+      const runResponse = await port.fetch("http://container/run", {
+        method: "POST",
+        headers: { authorization: "Bearer " + state.bridgeToken, "content-type": "application/json" },
+        body: JSON.stringify({
+          workId: state.workId, goal: spec.goal,
+          allowedPaths: spec.allowedPaths, readOnlyPaths: spec.readOnlyPaths,
+          observePaths: spec.observePaths, budget: spec.budget,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (runResponse.status !== 202) throw new Error("github_execution_runtime_rejected_run");
+      await this.updateState({
+        status: "RUNNING",
+        executionStartedAt: new Date().toISOString(),
+        executionProviderStatus: prepared.providerStatus ?? null,
+      });
+      await this.ctx.storage.setAlarm(Date.now() + WORK_HEARTBEAT_MS);
+    } catch (error) {
+      await this.updateState({
+        status: "EXECUTION_START_FAILED",
+        errorCode: String(error?.message ?? "github_execution_start_failed").slice(0, 120),
+      });
+    }
+  }
+
   async proxyRuntime(request) {
     const state = await this.ctx.storage.get("work-state");
     if (!state || state.status !== "RUNNING" || !this.ctx.container?.running) {
@@ -729,20 +921,54 @@ export class NgenWorkRuntime {
   async status() {
     const state = await this.ctx.storage.get("work-state");
     if (!state) return json({ error: "work_not_found" }, 404);
-    if (state.sourceKind === "github") return json({
-      workId: state.workId, status: state.status, verdict: null,
-      approvalRequired: state.status === "AWAITING_APPROVAL", goal: state.workSpec.goal,
-      source: {
-        ...state.sourceProvenance, fileCount: state.sourceManifest.files.length,
-        totalBytes: state.sourceManifest.totalBytes,
-        materialized: Boolean(state.materializedAt),
-        materializedAt: state.materializedAt ?? null,
-        inspected: state.status === "SOURCE_INSPECTED",
-        inspectedAt: state.inspectedAt ?? null,
-        inspection: state.inspection ?? null,
-      },
-      errorCode: state.errorCode ?? null,
-    });
+    if (state.sourceKind === "github") {
+      let events = [];
+      let integrity = null;
+      let status = state.status;
+      let verdict = null;
+      if (state.executionSpec && ["RUNNING", "EXECUTION_APPROVED_STARTING", "COMPLETED", "INCONCLUSIVE", "FAILED", "WAITING_OWNER"].includes(state.status)) {
+        try {
+          const journal = await this.readJournalEvents(0);
+          events = journal.events;
+          integrity = journal.integrity;
+          const terminal = terminalFromEvents(events);
+          if (terminal && terminal.status !== state.status) {
+            status = terminal.status;
+            verdict = terminal.verdict;
+            await this.updateState({ status, verdict });
+          } else if (terminal) verdict = terminal.verdict;
+        } catch {
+          return json({ workId: state.workId, status: state.status, journal: "unavailable" }, 503);
+        }
+      }
+      return json({
+        workId: state.workId, status, verdict,
+        approvalRequired: status === "AWAITING_APPROVAL" || status === "AWAITING_EXECUTION_APPROVAL",
+        executionApprovalRequired: status === "AWAITING_EXECUTION_APPROVAL",
+        executionApprovalId: state.executionApprovalId ?? null,
+        executionSpecHash: state.executionSpecHash ?? null,
+        goal: state.workSpec.goal,
+        source: {
+          ...state.sourceProvenance, fileCount: state.sourceManifest.files.length,
+          totalBytes: state.sourceManifest.totalBytes,
+          materialized: Boolean(state.materializedAt),
+          materializedAt: state.materializedAt ?? null,
+          inspected: Boolean(state.inspectedAt),
+          inspectedAt: state.inspectedAt ?? null,
+          inspection: state.inspection ?? null,
+        },
+        execution: state.executionSpec ? {
+          approvedAt: state.executionApprovedAt ?? null,
+          startedAt: state.executionStartedAt ?? null,
+          scope: state.executionSpec,
+          providerStatus: state.executionProviderStatus ?? null,
+        } : null,
+        eventCount: events.length,
+        lastEvent: events.at(-1)?.type ?? null,
+        integrity,
+        errorCode: state.errorCode ?? null,
+      });
+    }
     let events = [];
     let integrity = null;
     try {
