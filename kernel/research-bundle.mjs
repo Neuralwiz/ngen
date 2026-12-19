@@ -102,7 +102,8 @@ function validateResearchBody(body) {
     try { url = new URL(source.url); } catch { throw new TypeError(`sources[${index}].url is invalid`); }
     if (url.protocol !== "https:" || url.username || url.password) throw new TypeError("Research sources must be credential-free HTTPS URLs");
     assertText(source.title, `sources[${index}].title`, 500);
-    if (typeof source.domain !== "string" || source.domain.toLowerCase() !== url.hostname.toLowerCase()) {
+    if (typeof source.domain !== "string" || source.domain.toLowerCase() !== url.hostname.toLowerCase() ||
+        !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(source.domain)) {
       throw new TypeError(`sources[${index}].domain must match the source URL hostname`);
     }
     assertIsoDate(source.retrievedAt, `sources[${index}].retrievedAt`);
@@ -140,16 +141,12 @@ function validateResearchBody(body) {
     }
   }
 
-  const taskSourceRefs = new Set();
-  const taskClaimRefs = new Set();
   for (const task of body.tasks) {
     for (const id of task.sourceIds) {
       if (!sourceSet.has(id)) throw new Error(`Task references unknown source: ${id}`);
-      taskSourceRefs.add(`${task.taskId}:${id}`);
     }
     for (const id of task.claimIds) {
       if (!claimSet.has(id)) throw new Error(`Task references unknown claim: ${id}`);
-      taskClaimRefs.add(`${task.taskId}:${id}`);
     }
   }
   for (const source of body.sources) {
