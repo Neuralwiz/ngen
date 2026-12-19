@@ -85,3 +85,30 @@ test("agent collective rebuilds agents, tasks, leases and settlements from journ
   assert.equal(again.snapshot().tasks[0].state, "completed");
   assert.equal(again.snapshot().tasks[0].result.report, "Verified.");
 });
+
+
+test("agent mutations serialize concurrent leases and leave projections unchanged when journaling fails", async () => {
+  const events = [];
+  let failAppend = true;
+  const collective = createAgentCollective({
+    workId: "work-atomic",
+    appendEvent: async (event) => {
+      if (failAppend) throw new Error("journal_unavailable");
+      const stored = { ...event, sequence: events.length + 1 };
+      events.push(stored);
+      return stored;
+    },
+  });
+  await assert.rejects(collective.registerAgent({ agentId: "scout-1", role: "scout", capabilities: ["web.read"] }), /journal_unavailable/);
+  assert.equal(collective.snapshot().agents.length, 0);
+  failAppend = false;
+  await collective.registerAgent({ agentId: "scout-1", role: "scout", capabilities: ["web.read"] });
+  await collective.createTask({ taskId: "inspect", title: "Inspect", requiredCapabilities: ["web.read"] });
+  const attempts = await Promise.allSettled([
+    collective.leaseTask({ taskId: "inspect", agentId: "scout-1" }),
+    collective.leaseTask({ taskId: "inspect", agentId: "scout-1" }),
+  ]);
+  assert.equal(attempts.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(attempts.filter((item) => item.status === "rejected").length, 1);
+  assert.equal(collective.snapshot().tasks[0].state, "leased");
+});
