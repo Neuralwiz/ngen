@@ -173,11 +173,15 @@ test("Work stream emits only journaled events and closes on an independently rec
   const response = await h.runtime.fetch(apiRequest("/stream", "GET"));
   assert.equal(response.headers.get("content-type"), "text/event-stream; charset=utf-8");
   const reader = response.body.getReader();
-  const first = await reader.read();
-  const text = new TextDecoder().decode(first.value);
+  let text = "";
+  const decoder = new TextDecoder();
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    text += decoder.decode(chunk.value);
+  }
   assert.match(text, /event: work/);
   assert.match(text, /work\.completed/);
   assert.match(text, /event: status/);
   assert.match(text, /"verdict":"PASS"/);
-  assert.equal((await reader.read()).done, true);
 });
