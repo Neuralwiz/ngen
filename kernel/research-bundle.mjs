@@ -97,7 +97,7 @@ function validateResearchBody(body) {
   assertUnique(sourceIds, "source IDs");
   const sourceSet = new Set(sourceIds);
   for (const [index, source] of body.sources.entries()) {
-    exactKeys(source, ["sourceId", "url", "title", "domain", "retrievedAt", "contentDigest", "excerpt"], `sources[${index}]`);
+    exactKeys(source, ["sourceId", "url", "title", "domain", "retrievedAt", "contentScope", "contentDigest", "excerpt"], `sources[${index}]`);
     let url;
     try { url = new URL(source.url); } catch { throw new TypeError(`sources[${index}].url is invalid`); }
     if (url.protocol !== "https:" || url.username || url.password) throw new TypeError("Research sources must be credential-free HTTPS URLs");
@@ -106,6 +106,9 @@ function validateResearchBody(body) {
       throw new TypeError(`sources[${index}].domain must match the source URL hostname`);
     }
     assertIsoDate(source.retrievedAt, `sources[${index}].retrievedAt`);
+    if (!["provider_excerpt", "full_document"].includes(source.contentScope)) {
+      throw new TypeError(`sources[${index}].contentScope is invalid`);
+    }
     assertDigest(source.contentDigest, `sources[${index}].contentDigest`);
     if (source.excerpt !== null) assertText(source.excerpt, `sources[${index}].excerpt`, 2_000);
   }
