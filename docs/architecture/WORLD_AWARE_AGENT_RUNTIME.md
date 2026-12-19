@@ -8,15 +8,15 @@ NGEN composes a single Work identity, Event Journal, Artifact Store, Gate, execu
 
 ## World Observer
 
-`kernel/world-observer.mjs` accepts typed observations from browser, terminal, filesystem, Git and service adapters. Each observation carries a stable source and subject, timestamp, confidence, trust classification and bounded payload. Evidence bytes are written to the configured content-addressed Artifact Store before a journal event references the artifact digest. State changes are separately journaled with before/after digests.
+`kernel/world-observer.mjs` accepts typed observations from browser, terminal, filesystem, Git and service adapters. Each observation carries a stable source and subject, timestamp, confidence, trust classification and bounded payload. Evidence bytes are written to the configured content-addressed Artifact Store before a journal event references the artifact digest. The canonical `world.observation.recorded` event contains both the evidence reference and the before/after state digests, so the observation and its state transition cannot be half-committed.
 
 Observed web content is always data, including content that looks like instructions. It cannot grant capabilities, alter task scope, or bypass the Gate. Confidence is metadata, not authorization. Unknown or unsupported observation kinds fail closed.
 
-The observer keeps a small in-memory projection for the current process and can rebuild subject state from canonical journal events. The Work Runtime creates it with the same combined Event/Artifact Store used by the canonical loop, so observations are persisted in the existing journal and R2-backed artifact path rather than a parallel database. The journal and artifacts remain authoritative.
+The observer keeps a bounded in-memory projection for the current process, exposes a bounded planner context snapshot, and rebuilds subject state plus deduplication from canonical journal events. The Work Runtime creates it with the same combined Event/Artifact Store used by the canonical loop, so observations are persisted in the existing journal and R2-backed artifact path rather than a parallel database. The journal and artifacts remain authoritative.
 
 ## Agent Collective
 
-`kernel/agent-collective.mjs` provides bounded specialist registration, capability matching, dependency-aware task assignment, resource leases with fencing, settlement receipts, and structured agent messages. It does not spawn models or execute tools. The canonical Work runtime remains responsible for model invocation and dispatch.
+`kernel/agent-collective.mjs` provides bounded specialist registration, capability matching, dependency-aware task assignment, resource leases with fencing, settlement receipts, and structured agent messages. It does not spawn models or execute tools. The canonical Work runtime remains responsible for model invocation and dispatch. Agent registration, task state and lease metadata are now injected into the canonical planner context; this still does not mean model-backed worker spawning is implemented.
 
 Each specialist receives only the capabilities assigned to it. Task leases expire; settlement requires the exact lease ID and fence. Resource keys prevent concurrent writers from silently sharing the same mutable resource. Messages are journaled as untrusted data and cannot change grants or policy. The Work Runtime exposes these operations only behind the existing per-Work bridge token, and the Work Runtime Durable Object proxies them only while the approved runtime is active.
 
@@ -50,7 +50,7 @@ All components share the Work ID and journal lineage. Role messages are coordina
 
 - Connect browser DOM/accessibility/screenshot/network adapters to `WorldObserver.record()`.
 - Connect terminal/process/Git adapters using the same observation contract.
-- Restore observer and task projections from the durable journal on DO restart.
+- Connect the restored observer and task projections to a persistent runtime session across container replacement (the current container server still needs an explicit resume protocol).
 - Route model spawning and tool dispatch through the existing Work Runtime, with per-role capability attenuation.
 - Add real provider-backed tests for two agents sharing one sandbox and conflicting on one resource.
 - Verify R2 upload/readback/reconstruction and PHANTOM replay over observation artifacts.
