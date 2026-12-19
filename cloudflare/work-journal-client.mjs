@@ -1,4 +1,5 @@
 import {
+  canonicalJson,
   createJournalEvent,
   normalizeJournalInput,
   verifyJournalEvents,
@@ -105,7 +106,7 @@ export function createCloudflareEventStore({
     const { sequence: _sequence, previousHash: _previousHash, hash: _hash, ...existingInput } = existing;
     const { eventId: _eventId, ...existingComparable } = existingInput;
     const { eventId: _inputId, ...inputComparable } = input;
-    if (JSON.stringify(existingComparable) !== JSON.stringify(inputComparable)) {
+    if (canonicalJson(existingComparable) !== canonicalJson(inputComparable)) {
       throw new Error("NGEN Work Journal event ID is already bound to different content");
     }
     return existing;
@@ -135,10 +136,12 @@ export function createCloudflareEventStore({
         cachedEvents.push(structuredClone(returned));
         return structuredClone(returned);
       } catch (error) {
-        if (error?.code === "journal_event_id_conflict" || error?.status === 409 ||
-            error?.message === "NGEN Work Journal is unavailable") {
+        if (error?.status === 401 || error?.status === 403) throw error;
+        try {
           const existing = await findIdempotentEvent(normalized);
           if (existing) return structuredClone(existing);
+        } catch (reconcileError) {
+          if (reconcileError?.message?.includes("already bound to different content")) throw reconcileError;
         }
         throw error;
       }
