@@ -48,11 +48,16 @@ function normalizeWorkInput(input, config) {
   if (typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2_000) {
     throw new TypeError("Work goal must be non-empty text no longer than 2,000 characters");
   }
-  const allowedPaths = (input.allowedPaths ?? config.allowedPaths).map(normalizeScopePath);
+  const requestedAllowedPaths = input.allowedPaths ?? config.allowedPaths;
+  const requestedObservePaths = input.observePaths ?? config.observePaths;
+  if (!Array.isArray(requestedAllowedPaths) || !Array.isArray(requestedObservePaths)) {
+    throw new TypeError("Work allowedPaths and observePaths must be arrays");
+  }
+  const allowedPaths = requestedAllowedPaths.map(normalizeScopePath);
   if (!allowedPaths.length || allowedPaths.some((scope) => !withinGrantedScope(scope, config.allowedPaths))) {
     throw new Error("Requested Work paths exceed the trusted runtime grant");
   }
-  const observePaths = (input.observePaths ?? config.observePaths).map(normalizeScopePath);
+  const observePaths = requestedObservePaths.map(normalizeScopePath);
   if (!observePaths.length || observePaths.some((relativePath) => !withinGrantedScope(relativePath, allowedPaths))) {
     throw new Error("Observed paths must remain inside the Work's allowed path scope");
   }
@@ -61,14 +66,10 @@ function normalizeWorkInput(input, config) {
       Object.keys(requestedBudget).some((key) => !["maxOperations", "maxDurationMs"].includes(key))) {
     throw new TypeError("Work budget contains unsupported fields");
   }
-  const maxOperations = Math.min(
-    config.limits.maxOperations,
-    requestedBudget.maxOperations ?? config.limits.maxOperations,
-  );
-  const maxDurationMs = Math.min(
-    config.limits.maxDurationMs,
-    requestedBudget.maxDurationMs ?? config.limits.maxDurationMs,
-  );
+  if (requestedBudget.maxOperations !== undefined) assertPositiveInteger(requestedBudget.maxOperations, "Work maxOperations", Number.MAX_SAFE_INTEGER);
+  if (requestedBudget.maxDurationMs !== undefined) assertPositiveInteger(requestedBudget.maxDurationMs, "Work maxDurationMs", Number.MAX_SAFE_INTEGER);
+  const maxOperations = Math.min(config.limits.maxOperations, requestedBudget.maxOperations ?? config.limits.maxOperations);
+  const maxDurationMs = Math.min(config.limits.maxDurationMs, requestedBudget.maxDurationMs ?? config.limits.maxDurationMs);
   assertPositiveInteger(maxOperations, "Work maxOperations", config.limits.maxOperations);
   assertPositiveInteger(maxDurationMs, "Work maxDurationMs", config.limits.maxDurationMs);
   return Object.freeze({
@@ -94,7 +95,9 @@ export function createInternalFetch(host, { fetchImpl = globalThis.fetch } = {})
   }
   return async (input, init = {}) => {
     const source = input instanceof Request ? new URL(input.url) : new URL(input);
-    if (!["http:", "https:"].includes(source.protocol)) throw new TypeError("Internal adapter URL protocol is invalid");
+    if (!["http:", "https:"].includes(source.protocol) || source.username || source.password || source.hash) {
+      throw new TypeError("Internal adapter URL protocol or authority is invalid");
+    }
     const target = new URL(`http://${host}${source.pathname}${source.search}`);
     return fetchImpl(target, init);
   };
@@ -133,15 +136,21 @@ export function createWorkRuntime({
   if (!Array.isArray(executionCommandIds) || !Array.isArray(verificationCommandIds) || verificationCommandIds.length === 0) {
     throw new TypeError("A separate verification command allowlist is required");
   }
-  if (!verificationCommandIds.every((id) => typeof id === "string" && Object.hasOwn(commands, id)) ||
-      !executionCommandIds.every((id) => typeof id === "string" && Object.hasOwn(commands, id))) {
+  if (!trustedVerificationCommandIds.every((id) => typeof id === "string" && Object.hasOwn(trustedCommands, id)) ||
+      !trustedExecutionCommandIds.every((id) => typeof id === "string" && Object.hasOwn(trustedCommands, id))) {
     throw new Error("Runtime command grants must reference trusted command definitions");
   }
   if (!fetchAdapters || Object.keys(INTERNAL_HOSTS).some((key) => typeof fetchAdapters[key] !== "function")) {
     throw new TypeError("All five Worker-intercepted fetch adapters are required; direct egress is not supported");
   }
-  const normalizedAllowedPaths = allowedPaths.map(normalizeScopePath);
-  const normalizedObservePaths = observePaths.map(normalizeScopePath);
+  const normalizedAllowedPaths = Object.freeze(allowedPaths.map(normalizeScopePath));
+  const normalizedObservePaths = Object.freeze(observePaths.map(normalizeScopePath));
+  const trustedExecutionCommandIds = Object.freeze([...executionCommandIds]);
+  const trustedVerificationCommandIds = Object.freeze([...verificationCommandIds]);
+  const trustedCommands = Object.freeze(Object.fromEntries(Object.entries(commands).map(([id, definition]) => [
+    id,
+    Object.freeze({ ...definition, args: Object.freeze([...(definition.args ?? [])]) }),
+  ])));
   if (normalizedObservePaths.some((item) => !withinGrantedScope(item, normalizedAllowedPaths))) {
     throw new Error("Runtime observation paths exceed the trusted path grant");
   }
@@ -210,7 +219,7 @@ export function createWorkRuntime({
         workspaceRoot,
         allowedPaths: normalizedAllowedPaths,
         protectedPaths,
-        commands,
+        commands: trustedCommands,
         limits: runtimeLimits,
         fencingAdapter,
         requireFencing,
@@ -230,8 +239,8 @@ export function createWorkRuntime({
         workId,
         allowedPaths: normalizedAllowedPaths,
         observePaths: normalizedObservePaths,
-        executionCommandIds,
-        verificationCommandIds,
+        executionCommandIds: trustedExecutionCommandIds,
+        verificationCommandIds: trustedVerificationCommandIds,
         limits: runtimeLimits,
         sourceProvenance,
       });
