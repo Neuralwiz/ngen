@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { mkdir, rm, cp, copyFile } from "node:fs/promises";
 import path from "node:path";
 import { createWorkRuntime } from "./work-runtime.mjs";
@@ -6,7 +7,7 @@ import { createGitHubWorkspaceBootstrap } from "./github-workspace-bootstrap.mjs
 import { inspectGitHubWorkspace } from "./github-source-inspection.mjs";
 import { REMOTE_EXECUTION_COMMANDS } from "../cloudflare/src/remote-command-registry.mjs";
 import { REMOTE_VERIFICATION_COMMANDS } from "../cloudflare/src/verification-command-registry.mjs";
-import { isAuthorizedGatewayRequest } from "../cloudflare/work-journal-protocol.mjs";
+import { canonicalJson, isAuthorizedGatewayRequest } from "../cloudflare/work-journal-protocol.mjs";
 
 const PORT = 8080;
 const WORK_ID = process.env.NGEN_WORK_ID;
@@ -243,7 +244,7 @@ const server = createServer(async (request, response) => {
       let payload;
       try { payload = JSON.parse(body.toString("utf8")); }
       catch { return sendJson(response, 400, { error: "invalid_json" }); }
-      if (!exactKeys(payload, ["workId", "goal", "allowedPaths", "readOnlyPaths", "observePaths", "budget", "executionCommandIds", "verificationCommandIds"]) ||
+      if (!exactKeys(payload, ["workId", "goal", "allowedPaths", "readOnlyPaths", "observePaths", "budget", "executionCommandIds", "verificationCommandIds", "commandContracts"]) ||
           payload.workId !== WORK_ID || payload.goal !== SOURCE_GOAL ||
           typeof payload.goal !== "string" || !payload.goal.trim() || payload.goal.length > 2000 ||
           !Array.isArray(payload.allowedPaths) || payload.allowedPaths.length < 1 || payload.allowedPaths.length > 64 ||
@@ -254,8 +255,21 @@ const server = createServer(async (request, response) => {
           !Number.isSafeInteger(payload.budget.maxOperations) || payload.budget.maxOperations < 1 || payload.budget.maxOperations > 16 ||
           !Number.isSafeInteger(payload.budget.maxDurationMs) || payload.budget.maxDurationMs < 1000 || payload.budget.maxDurationMs > 120000 ||
           JSON.stringify(payload.executionCommandIds) !== JSON.stringify(["ngen.github.node-tests"]) ||
-          JSON.stringify(payload.verificationCommandIds) !== JSON.stringify(["ngen.github.node-tests"])) {
+          JSON.stringify(payload.verificationCommandIds) !== JSON.stringify(["ngen.github.node-tests"]) ||
+          !payload.commandContracts || !exactKeys(payload.commandContracts, ["execution", "verification"])) {
         return sendJson(response, 400, { error: "github_execution_spec_invalid" });
+      }
+      const commandDigest = (definition) => createHash("sha256").update(canonicalJson(definition)).digest("hex");
+      const executionContract = payload.commandContracts.execution;
+      const verificationContract = payload.commandContracts.verification;
+      const githubTestCommand = "ngen.github.node-tests";
+      const validContract = (contract, registry) => contract && exactKeys(contract, ["id", "definition", "digest"]) &&
+        contract.id === githubTestCommand &&
+        JSON.stringify(contract.definition) === JSON.stringify(registry[githubTestCommand]) &&
+        contract.digest === commandDigest(registry[githubTestCommand]);
+      if (!validContract(executionContract, REMOTE_EXECUTION_COMMANDS) ||
+          !validContract(verificationContract, REMOTE_VERIFICATION_COMMANDS)) {
+        return sendJson(response, 409, { error: "github_execution_command_contract_mismatch" });
       }
       const within = (value, scopes) => scopes.some((scope) => value === scope || value.startsWith(scope + "/"));
       if (payload.allowedPaths.some((scope) => !within(scope, SOURCE_ALLOWED_PATHS)) ||
@@ -274,6 +288,7 @@ const server = createServer(async (request, response) => {
           networkAccess: false, credentialsAccess: false,
           executionCommandIds: payload.executionCommandIds,
           verificationCommandIds: payload.verificationCommandIds,
+          commandContracts: payload.commandContracts,
           providerStatus,
         });
       } catch (error) {
