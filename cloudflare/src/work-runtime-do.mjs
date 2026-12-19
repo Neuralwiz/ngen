@@ -402,14 +402,15 @@ export class NgenWorkRuntime {
       const image = container?.images?.workRuntime;
       if (!image || !/@sha256:[a-f0-9]{64}$/i.test(String(image))) throw new Error("work_runtime_image_not_pinned");
       const props = { workId: state.workId, bridgeToken: state.bridgeToken, model: XAI_DECISION_DEFAULT_MODEL, ...(state.sourceKind === "github" ? { owner: state.sourceProvenance.owner, repo: state.sourceProvenance.repo } : {}) };
-      const bindings = [
-        [INTERNAL_GATEWAY_HOSTS.xai, this.ctx.exports.XaiGateway({ props })],
-        [INTERNAL_GATEWAY_HOSTS.execution, this.ctx.exports.ExecutionGateway({ props })],
-        [INTERNAL_GATEWAY_HOSTS.verification, this.ctx.exports.VerificationGateway({ props })],
-        [INTERNAL_GATEWAY_HOSTS.snapshot, this.ctx.exports.SnapshotGateway({ props })],
-        [INTERNAL_GATEWAY_HOSTS.journal, this.ctx.exports.JournalGateway({ props })],
-        ...(state.sourceKind === "github" ? [[INTERNAL_GATEWAY_HOSTS.github, this.ctx.exports.GitHubReadGateway({ props })]] : []),
-      ];
+      const bindings = state.sourceKind === "github"
+        ? [[INTERNAL_GATEWAY_HOSTS.github, this.ctx.exports.GitHubReadGateway({ props })]]
+        : [
+            [INTERNAL_GATEWAY_HOSTS.xai, this.ctx.exports.XaiGateway({ props })],
+            [INTERNAL_GATEWAY_HOSTS.execution, this.ctx.exports.ExecutionGateway({ props })],
+            [INTERNAL_GATEWAY_HOSTS.verification, this.ctx.exports.VerificationGateway({ props })],
+            [INTERNAL_GATEWAY_HOSTS.snapshot, this.ctx.exports.SnapshotGateway({ props })],
+            [INTERNAL_GATEWAY_HOSTS.journal, this.ctx.exports.JournalGateway({ props })],
+          ];
       for (const [hostname, binding] of bindings) await container.interceptOutboundHttp(hostname, binding);
 
       if (!container.running) {
