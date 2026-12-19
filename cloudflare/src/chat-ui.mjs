@@ -490,7 +490,7 @@ $('activity-toggle').addEventListener('click',()=>{closeMenu();$('activity-panel
 $('activity-close')?.addEventListener('click',()=>$('activity-panel').classList.remove('open'));
 function closeMenu(){const layer=$('menu-layer');layer.hidden=true;$('menu-toggle').setAttribute('aria-expanded','false');$('menu-toggle').focus()}
 function openMenu(){const layer=$('menu-layer');layer.hidden=false;$('menu-toggle').setAttribute('aria-expanded','true')}
-function showMenuPage(name){$('menu-home').hidden=true;$('menu-connections').hidden=name!=='connections';$('menu-settings').hidden=name!=='settings';}
+function showMenuPage(name){$('menu-home').hidden=name!=='home';$('menu-connections').hidden=name!=='connections';$('menu-settings').hidden=name!=='settings';}
 function refreshConnectionStatus(){fetch('/api/chat/status',{cache:'no-store'}).then(r=>r.json()).then(s=>{const gh=s.connections?.github;const cf=s.connections?.cloudflare;$('github-connection-state').textContent=gh?.ready?'Connected':'Setup required';$('cloudflare-connection-state').textContent=cf?.ready?'Connected':'Setup required';}).catch(()=>{$('github-connection-state').textContent='Unavailable';$('cloudflare-connection-state').textContent='Unavailable'})}
 $('menu-toggle').addEventListener('click',()=>{if($('menu-layer').hidden){openMenu();showMenuPage('home');refreshConnectionStatus()}else closeMenu()});
 $('menu-close').addEventListener('click',closeMenu);$('menu-scrim').addEventListener('click',closeMenu);
