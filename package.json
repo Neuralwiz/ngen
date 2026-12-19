@@ -11,8 +11,10 @@
     "test": "node --test $(find test -type f -name '*.test.mjs' ! -path 'test/security/bola-api.test.mjs' -print)",
     "test:bootstrap": "node --test test/bootstrap-loop.test.mjs test/bootstrap-fixture.test.mjs",
     "demo:bootstrap": "node examples/run-bootstrap-fixture.mjs",
-    "cloudflare:dev": "npx wrangler@4 dev --config cloudflare/wrangler.jsonc",
-    "cloudflare:deploy": "npx wrangler@4 deploy --config cloudflare/wrangler.jsonc",
-    "test:security": "node --test test/security/bola-api.test.mjs"
+    "test:security": "node --test test/security/bola-api.test.mjs",
+    "test:ci": "npm test && npm run test:security && npm run demo:bootstrap",
+    "cloudflare:dev": "npx --yes wrangler@4.172.1 dev --config cloudflare/wrangler.jsonc",
+    "cloudflare:dry-run": "npx --yes wrangler@4.172.1 deploy --dry-run --outdir .wrangler/deploy-dry-run --config cloudflare/wrangler.jsonc",
+    "cloudflare:deploy": "npx --yes wrangler@4.172.1 deploy --config cloudflare/wrangler.jsonc"
   }
 }
