@@ -19,6 +19,16 @@ const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
 const WORK_HEARTBEAT_MS = 60 * 1000;
 const validApprovalId = (value) => typeof value === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+const validRepoIdentity = (v) => typeof v === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(v) && v !== "." && v !== "..";
+const validGitSha = (v) => typeof v === "string" && /^[a-f0-9]{40}$/.test(v);
+function normalizeRepoScope(v) {
+  if (typeof v !== "string" || !v || v.length > 512 || v.startsWith("/") || v.includes("\\") || v.includes("\0") || /^[A-Za-z]:/.test(v)) throw new TypeError("invalid_repository_scope");
+  const parts = v.split("/");
+  if (parts.some((p) => !p || p === "." || p === "..")) throw new TypeError("invalid_repository_scope");
+  return parts.join("/");
+}
+const withinRepoScope = (file, scope) => file === scope || file.startsWith(scope + "/");
+const sensitiveRepoPath = (file) => file.toLowerCase().split("/").some((p) => p === ".git" || p === ".ssh" || p === ".aws" || p === ".azure" || p === ".env" || p.startsWith(".env.") || p === "secrets" || p === "credentials" || /(^|[-_.])(credential|credentials|secret|token)([-_.]|$)/i.test(p) || /\.(pem|key|p12|pfx)$/i.test(p));
 const exactKeys = (value, expected) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).sort().join(",") === [...expected].sort().join(",");
 
@@ -43,11 +53,7 @@ function approvalView(state) {
     approvalId: state.approvalId,
     specHash: state.specHash,
     goal: state.workSpec.goal,
-    fixture: {
-      id: state.fixtureId,
-      label: "Synthetic BOLA / IDOR API",
-      target: "in-memory test fixture only",
-    },
+    ...(state.sourceKind === "github" ? { source: { kind: "github", owner: state.sourceProvenance.owner, repo: state.sourceProvenance.repo, branch: state.sourceProvenance.ref, commitSha: state.sourceProvenance.commitSha, treeSha: state.sourceProvenance.treeSha, sourceDigest: state.sourceProvenance.sourceDigest, fileCount: state.sourceManifest.files.length, totalBytes: state.sourceManifest.totalBytes } } : { fixture: { id: state.fixtureId, label: "Synthetic BOLA / IDOR API", target: "in-memory test fixture only" } }),
     scope: {
       writablePaths: state.workSpec.allowedPaths,
       readOnlyPaths: state.workSpec.readOnlyPaths,
@@ -178,7 +184,7 @@ export class NgenWorkRuntime {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (!["/prepare", "/approve", "/status", "/events", "/stream", "/observe", "/world", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
+    if (!["/prepare", "/prepare-github", "/approve", "/status", "/events", "/stream", "/observe", "/world", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
       return json({ error: "not_found" }, 404);
     }
     if (url.search) return json({ error: "unexpected_query" }, 400);
@@ -195,6 +201,7 @@ export class NgenWorkRuntime {
     }
 
     if (url.pathname === "/prepare" && request.method === "POST") return this.prepare(request);
+    if (url.pathname === "/prepare-github" && request.method === "POST") return this.prepareGitHub(request);
     if (url.pathname === "/approve" && request.method === "POST") return this.approve(request);
     if (url.pathname === "/status" && request.method === "GET") return this.status();
     if (url.pathname === "/events" && request.method === "GET") return this.events();
@@ -273,6 +280,70 @@ export class NgenWorkRuntime {
     return json(approvalView(state), 201);
   }
 
+  async prepareGitHub(request) {
+    let input;
+    try { input = await readJson(request, 16 * 1024); }
+    catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+    const keys = ["workId","goal","owner","repo","branch","commitSha","allowedPaths","readOnlyPaths","observePaths","budget"];
+    if (!exactKeys(input, keys) || !validWorkId(input.workId) || request.headers.get("x-ngen-work-id") !== input.workId || typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2000 || !validRepoIdentity(input.owner) || !validRepoIdentity(input.repo) || typeof input.branch !== "string" || !input.branch.trim() || input.branch.length > 256 || /[\r\n\0]/.test(input.branch) || !validGitSha(input.commitSha) || !Array.isArray(input.allowedPaths) || input.allowedPaths.length < 1 || input.allowedPaths.length > 64 || !Array.isArray(input.readOnlyPaths) || input.readOnlyPaths.length > 64 || !Array.isArray(input.observePaths) || input.observePaths.length < 1 || input.observePaths.length > 64 || !input.budget || typeof input.budget !== "object" || Array.isArray(input.budget) || !exactKeys(input.budget, ["maxOperations","maxDurationMs"]) || !Number.isSafeInteger(input.budget.maxOperations) || input.budget.maxOperations < 1 || input.budget.maxOperations > 32 || !Number.isSafeInteger(input.budget.maxDurationMs) || input.budget.maxDurationMs < 1000 || input.budget.maxDurationMs > 120000) return json({ error: "invalid_github_work_request" }, 400);
+    const missing = [];
+    if (!this.env.NGEN_GITHUB_APP_ID) missing.push("NGEN_GITHUB_APP_ID");
+    if (!this.env.NGEN_GITHUB_INSTALLATION_ID) missing.push("NGEN_GITHUB_INSTALLATION_ID");
+    if (typeof this.env.NGEN_GITHUB_APP_PRIVATE_KEY !== "string" || this.env.NGEN_GITHUB_APP_PRIVATE_KEY.length < 100) missing.push("NGEN_GITHUB_APP_PRIVATE_KEY");
+    if (missing.length) return json({ error: "github_app_not_configured", missing }, 503);
+    let allowedPaths, readOnlyPaths, observePaths;
+    try {
+      allowedPaths = [...new Set(input.allowedPaths.map(normalizeRepoScope))].sort();
+      readOnlyPaths = [...new Set(input.readOnlyPaths.map(normalizeRepoScope))].sort();
+      observePaths = [...new Set(input.observePaths.map(normalizeRepoScope))].sort();
+      if (readOnlyPaths.some((r) => allowedPaths.some((a) => r === a || r.startsWith(a + "/") || a.startsWith(r + "/")))) throw new Error("repository_scope_overlap");
+      const readable = [...allowedPaths, ...readOnlyPaths];
+      if (observePaths.some((o) => !readable.some((s) => withinRepoScope(o, s)))) throw new Error("observed_scope_not_granted");
+    } catch (error) { return json({ error: error.message || "invalid_repository_scope" }, 400); }
+    const bridgeToken = randomHex(32);
+    const gateway = this.ctx.exports?.GitHubReadGateway?.({ props: { owner: input.owner, repo: input.repo, workId: input.workId, bridgeToken } });
+    if (!gateway || typeof gateway.fetch !== "function") return json({ error: "github_gateway_unavailable" }, 503);
+    const headers = { authorization: "Bearer " + bridgeToken, "x-ngen-work-id": input.workId, accept: "application/vnd.github+json" };
+    const prefix = "/repos/" + encodeURIComponent(input.owner) + "/" + encodeURIComponent(input.repo);
+    let commit, tree;
+    try {
+      const cr = await gateway.fetch(new Request("https://github.internal" + prefix + "/commits/" + encodeURIComponent(input.branch), { headers }));
+      if (!cr.ok) return json({ error: "github_commit_lookup_failed", upstreamStatus: cr.status }, 502);
+      commit = await cr.json();
+      if (commit.sha !== input.commitSha || !validGitSha(commit.commit?.tree?.sha)) return json({ error: "github_ref_commit_mismatch" }, 409);
+      const tr = await gateway.fetch(new Request("https://github.internal" + prefix + "/git/trees/" + commit.commit.tree.sha + "?recursive=1", { headers }));
+      if (!tr.ok) return json({ error: "github_tree_lookup_failed", upstreamStatus: tr.status }, 502);
+      tree = await tr.json();
+    } catch { return json({ error: "github_source_lookup_failed" }, 502); }
+    if (tree.truncated === true || !Array.isArray(tree.tree) || tree.tree.length > 20000) return json({ error: "github_tree_truncated_or_oversized" }, 422);
+    const scopes = [...allowedPaths, ...readOnlyPaths];
+    const files = []; let totalBytes = 0;
+    for (const entry of tree.tree) {
+      if (entry.type !== "blob" && entry.mode !== "160000") continue;
+      if (typeof entry.path !== "string" || entry.path.startsWith("/") || entry.path.includes("\\") || entry.path.split("/").some((p) => !p || p === "." || p === "..")) return json({ error: "github_tree_contains_invalid_path" }, 422);
+      if (!scopes.some((scope) => withinRepoScope(entry.path, scope))) continue;
+      if (entry.type !== "blob" || !["100644","100755"].includes(entry.mode) || sensitiveRepoPath(entry.path) || !validGitSha(entry.sha) || !Number.isSafeInteger(entry.size) || entry.size < 0 || entry.size > 1048576) return json({ error: "github_tree_contains_unsupported_or_sensitive_file", path: entry.path }, 422);
+      totalBytes += entry.size;
+      if (files.length >= 3000 || totalBytes > 16777216) return json({ error: "github_source_exceeds_workspace_limits" }, 413);
+      files.push({ path: entry.path, gitBlobSha: entry.sha, byteLength: entry.size, mode: entry.mode });
+    }
+    files.sort((a,b) => a.path.localeCompare(b.path));
+    if (!files.length) return json({ error: "github_source_scope_empty" }, 422);
+    const sourceManifest = { schemaVersion: "ngen.github-source-manifest.v1", owner: input.owner, repo: input.repo, ref: input.branch, commitSha: input.commitSha, treeSha: commit.commit.tree.sha, files, totalBytes };
+    const sourceDigest = await sha256Hex(canonicalJson(sourceManifest));
+    const sourceProvenance = { kind: "github", owner: input.owner, repo: input.repo, ref: input.branch, commitSha: input.commitSha, treeSha: commit.commit.tree.sha, sourceDigest };
+    const workSpec = { workId: input.workId, goal: input.goal.trim(), allowedPaths, readOnlyPaths, observePaths, budget: input.budget, sourceProvenance };
+    const approvalSpec = { sourceKind: "github", workSpec, sourceManifest, sourceProvenance, executionCommandIds: [], verificationCommandIds: [], limits: { ...input.budget, maxAttempts: 1, maxDecisions: 1 } };
+    const specHash = await sha256Hex(canonicalJson(approvalSpec));
+    const state = await this.ctx.blockConcurrencyWhile(async () => {
+      const existing = await this.ctx.storage.get("work-state");
+      if (existing) { if (existing.workId === input.workId && existing.specHash === specHash) return existing; throw new Error("work_already_prepared"); }
+      const created = { workId: input.workId, sourceKind: "github", fixtureId: null, workSpec, approvalSpec, sourceManifest, sourceProvenance, specHash, approvalId: crypto.randomUUID(), bridgeToken, status: "AWAITING_APPROVAL", createdAt: new Date().toISOString() };
+      await this.ctx.storage.put("work-state", created); return created;
+    }).catch((error) => error);
+    if (state instanceof Error) return json({ error: "work_already_prepared" }, 409);
+    return json(approvalView(state), 201);
+  }
   async approve(request) {
     let input;
     try { input = await readJson(request); }
@@ -291,6 +362,7 @@ export class NgenWorkRuntime {
         return { error: "approval_not_found", status: 404 };
       }
       if (state.status !== "AWAITING_APPROVAL") return { state, duplicate: true };
+      if (state.sourceKind === "github") { state.status = "SOURCE_APPROVED"; state.approvedAt = new Date().toISOString(); await this.ctx.storage.put("work-state", state); return { state, duplicate: false, sourceOnly: true }; }
       const missing = missingRuntimeConfiguration(this.env, this.ctx);
       if (missing.length) return { error: "runtime_not_configured", status: 503, missing };
       state.status = "APPROVED_STARTING";
@@ -301,6 +373,7 @@ export class NgenWorkRuntime {
     if (transition.error) return json({ error: transition.error, missing: transition.missing }, transition.status);
     if (transition.duplicate) return json({ ...approvalView(transition.state), duplicate: true }, 202);
 
+    if (transition.sourceOnly) return json({ workId: input.workId, status: "SOURCE_APPROVED", accepted: true, executionStarted: false }, 202);
     this.ctx.waitUntil(this.startAndLaunch(transition.state));
     return json({ workId: input.workId, status: "APPROVED_STARTING", accepted: true }, 202);
   }
