@@ -120,3 +120,19 @@ test("Work API rejects arbitrary fixture IDs, malformed Work IDs and unknown run
   }), { ...env, NGEN_WORK_RUNTIME: undefined });
   assert.equal(noBinding.status, 503);
 });
+
+test("health does not advertise Work execution when configured secrets are undersized", async () => {
+  const { env } = makeEnv();
+  const response = await worker.fetch(request("/health"), {
+    ...env,
+    XAI_API_KEY: "short",
+    NGEN_WORK_JOURNAL_TOKEN: "short",
+    NGEN_SNAPSHOT_INGEST_TOKEN: "short",
+    NGEN_EXECUTION: {},
+    NGEN_VERIFICATION: {},
+    NGEN_SNAPSHOTS: {},
+  });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.executionEnabled, false);
+});
