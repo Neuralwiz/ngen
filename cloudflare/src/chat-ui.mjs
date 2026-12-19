@@ -504,10 +504,19 @@ function addGitHubExecutionOffer(workId, source, paths, report) {
           addEvent('Second approval accepted','Execution spec hash and provider command contracts were approved and journaled.','done');
           await followGitHubExecution(workId,source);
         } catch(error) {
-          approve.disabled=false; close.disabled=false; approve.textContent=accepted?'Check Work status':'Retry exact test approval';
           $('work-state').textContent=accepted?'EXECUTION STATUS UNKNOWN':'EXECUTION APPROVAL FAILED';
           $('work-description').textContent=error.message;
           addEvent('Test run not verified',error.message,'done');
+          if(accepted) {
+            const recovery=document.createElement('section'); recovery.className='repo-result';
+            const recoveryTitle=document.createElement('b'); recoveryTitle.textContent='Execution accepted · status needs refresh';
+            const recoveryDetail=document.createElement('p'); recoveryDetail.textContent='The runtime accepted the approval, but this browser did not receive a verified terminal result. Check the durable Work status before drawing a conclusion.';
+            const retry=document.createElement('button'); retry.type='button'; retry.textContent='Refresh Work status';
+            retry.addEventListener('click',async()=>{retry.disabled=true;retry.textContent='Checking…';try{await followGitHubExecution(workId,source)}catch(nextError){retry.disabled=false;retry.textContent='Retry status check';recoveryDetail.textContent=nextError.message}});
+            recovery.append(recoveryTitle,recoveryDetail,retry); $('messages').append(recovery); scrollBottom();
+          } else {
+            approve.disabled=false; close.disabled=false; approve.textContent='Retry exact test approval';
+          }
         }
       });
     } catch(error) {
