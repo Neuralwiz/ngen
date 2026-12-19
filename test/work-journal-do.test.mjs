@@ -10,7 +10,7 @@ function makeJournal() {
   const events = [];
   const sql = {
     exec(query, ...bindings) {
-      if (query.startsWith("CREATE TABLE") || query.startsWith("CREATE INDEX")) return { toArray: () => [] };
+      if (query.trimStart().startsWith("CREATE TABLE") || query.trimStart().startsWith("CREATE INDEX")) return { toArray: () => [] };
       if (query.includes("SELECT work_id FROM work_journal_meta")) return { toArray: () => meta.map((row) => ({ ...row })) };
       if (query.includes("SELECT event_json FROM work_journal_events WHERE event_id")) {
         const row = events.find((item) => item.event_id === bindings[0]);
