@@ -232,7 +232,7 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   const h = makeHarness();
   const response = await h.runtime.fetch(apiRequest("/prepare-github", "POST", {
     workId, goal: "Inspect this repository and identify a reproducible defect.",
-    owner: "acme", repo: "demo", branch: "main", commitSha: "a".repeat(40),
+    owner: "acme", repo: "demo", branch: "main",
     allowedPaths: ["src"], readOnlyPaths: ["docs", "test", "package.json"],
     observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
     budget: { maxOperations: 8, maxDurationMs: 30000 },
