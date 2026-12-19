@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createCloudflareEventStore } from "../cloudflare/work-journal-client.mjs";
 import {
   createJournalEvent,
+  isAuthorizedInternalCapability,
   normalizeJournalInput,
   verifyJournalEvents,
 } from "../cloudflare/work-journal-protocol.mjs";
@@ -17,7 +18,11 @@ function makeFetchServer({ loseFirstPostResponse = false } = {}) {
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({ url: String(url), init });
-    assert.equal(new Headers(init.headers).get("authorization"), `Bearer ${token}`);
+    const request = new Request(url, init);
+    assert.equal(await isAuthorizedInternalCapability(request, token, {
+      audience: "worker-journal-proxy", workId,
+      scope: init.method === "GET" ? "journal:read" : "journal:append",
+    }), true);
     assert.equal(new Headers(init.headers).get("x-ngen-work-id"), workId);
     if (init.method === "GET") {
       const integrity = await verifyJournalEvents(events, workId);
