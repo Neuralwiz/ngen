@@ -42,9 +42,29 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
   };
   const ctx = {
     container,
-    exports: Object.fromEntries(["XaiGateway", "JournalGateway", "SnapshotGateway", "ExecutionGateway", "VerificationGateway"].map((name) => [
+    exports: Object.fromEntries(["XaiGateway", "JournalGateway", "SnapshotGateway", "ExecutionGateway", "VerificationGateway", "GitHubReadGateway"].map((name) => [
       name,
-      ({ props }) => { exportProps.push({ name, props }); return { fetch() {} }; },
+      ({ props }) => {
+        exportProps.push({ name, props });
+        if (name === "GitHubReadGateway") return {
+          async fetch(request) {
+            const url = new URL(request.url);
+            if (url.pathname.endsWith("/commits/main")) return Response.json({
+              sha: "a".repeat(40), commit: { tree: { sha: "b".repeat(40) } },
+            });
+            if (url.pathname.endsWith("/git/trees/" + "b".repeat(40))) return Response.json({
+              truncated: false,
+              tree: [
+                { type: "blob", path: "src/index.mjs", sha: "c".repeat(40), size: 12, mode: "100644" },
+                { type: "blob", path: "docs/README.md", sha: "d".repeat(40), size: 8, mode: "100644" },
+                { type: "blob", path: ".env", sha: "e".repeat(40), size: 3, mode: "100644" },
+              ],
+            });
+            return Response.json({ error: "not_found" }, { status: 404 });
+          },
+        };
+        return { fetch() {} };
+      },
     ])),
     storage: {
       async get(key) { return values.get(key); },
@@ -76,6 +96,9 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
         };
       },
     } : undefined,
+    NGEN_GITHUB_APP_ID: configured ? "app-id" : undefined,
+    NGEN_GITHUB_INSTALLATION_ID: configured ? "installation-id" : undefined,
+    NGEN_GITHUB_APP_PRIVATE_KEY: configured ? "x".repeat(120) : undefined,
     NGEN_SNAPSHOTS: configured ? {} : undefined,
     NGEN_EXECUTION: configured ? {} : undefined,
     NGEN_VERIFICATION: configured ? {} : undefined,
@@ -101,6 +124,59 @@ function apiRequest(path, method, body, token = operatorToken) {
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
 }
+
+test("GitHub source preparation pins the commit and persists a scoped manifest for explicit approval", async () => {
+  const h = makeHarness();
+  const response = await h.runtime.fetch(apiRequest("/prepare-github", "POST", {
+    workId, goal: "Inspect this repository and identify a reproducible defect.",
+    owner: "acme", repo: "demo", branch: "main", commitSha: "a".repeat(40),
+    allowedPaths: ["src"], readOnlyPaths: ["docs"],
+    observePaths: ["src/index.mjs", "docs/README.md"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+  }));
+  assert.equal(response.status, 201);
+  const approval = await response.json();
+  assert.equal(approval.status, "AWAITING_APPROVAL");
+  assert.equal(approval.source.commitSha, "a".repeat(40));
+  assert.equal(approval.source.fileCount, 2);
+  assert.equal(approval.scope.sourceProvenance.kind, "github");
+  assert.deepEqual(approval.scope.writablePaths, ["src"]);
+  assert.deepEqual(approval.scope.readOnlyPaths, ["docs"]);
+  assert.equal("bridgeToken" in approval, false);
+  const state = h.values.get("work-state");
+  assert.equal(state.sourceManifest.files.some((file) => file.path === ".env"), false);
+  assert.equal(state.sourceProvenance.sourceDigest.length, 64);
+  assert.ok(h.exportProps.some((entry) => entry.name === "GitHubReadGateway" &&
+    entry.props.workId === workId && entry.props.owner === "acme" && entry.props.repo === "demo"));
+  const approved = await h.runtime.fetch(apiRequest("/approve", "POST", {
+    workId, approvalId: approval.approvalId, specHash: approval.specHash,
+  }));
+  assert.equal(approved.status, 202);
+  assert.deepEqual(await approved.json(), {
+    workId, status: "SOURCE_APPROVED", accepted: true, executionStarted: false,
+  });
+  assert.equal(h.values.get("work-state").status, "SOURCE_APPROVED");
+  assert.equal(h.startOptions, undefined);
+});
+
+test("GitHub source preparation rejects branch movement and overlapping scopes", async () => {
+  const h = makeHarness();
+  const invalid = await h.runtime.fetch(apiRequest("/prepare-github", "POST", {
+    workId, goal: "Inspect repository.", owner: "acme", repo: "demo", branch: "main",
+    commitSha: "f".repeat(40), allowedPaths: ["src"], readOnlyPaths: [],
+    observePaths: ["src"], budget: { maxOperations: 2, maxDurationMs: 5000 },
+  }));
+  assert.equal(invalid.status, 409);
+  assert.equal((await invalid.json()).error, "github_ref_commit_mismatch");
+
+  const overlap = await h.runtime.fetch(apiRequest("/prepare-github", "POST", {
+    workId, goal: "Inspect repository.", owner: "acme", repo: "demo", branch: "main",
+    commitSha: "a".repeat(40), allowedPaths: ["src"], readOnlyPaths: ["src/private"],
+    observePaths: ["src/index.mjs"], budget: { maxOperations: 2, maxDurationMs: 5000 },
+  }));
+  assert.equal(overlap.status, 400);
+  assert.equal((await overlap.json()).error, "repository_scope_overlap");
+});
 
 test("Work preparation requires configured secrets and an immutable synthetic scope", async () => {
   const missing = makeHarness({ configured: false });
