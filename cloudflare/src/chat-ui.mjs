@@ -303,10 +303,10 @@ async function followWorkStream(workId) {
   while(true) {
     const {done,value}=await reader.read(); if(done) break;
     buffer+=decoder.decode(value,{stream:true});
-    const frames=buffer.split('\\n\\n'); buffer=frames.pop()||'';
+    const frames=buffer.split('\n\n'); buffer=frames.pop()||'';
     for(const frame of frames) {
       let kind='message', data='';
-      for(const line of frame.split('\\n')) { if(line.startsWith('event:')) kind=line.slice(6).trim(); else if(line.startsWith('data:')) data+=line.slice(5).trim(); }
+      for(const line of frame.split('\n')) { if(line.startsWith('event:')) kind=line.slice(6).trim(); else if(line.startsWith('data:')) data+=line.slice(5).trim(); }
       if(!data) continue;
       let payload; try{payload=JSON.parse(data)}catch{continue}
       if(kind==='work') {
