@@ -30,12 +30,12 @@ test("homepage renders a clear bootstrap state and security headers", async () =
   const response = await worker.fetch(new Request("https://ngen.cryptchat.chat/"), env);
   const html = await response.text();
   assert.match(html, /NGEN/);
-  assert.match(html, /What are we/);
-  assert.match(html, /Request trace/);
-  assert.doesNotMatch(html, /\bLIVE\b/);
-  assert.match(html, /PROOF STATUS/);
-  assert.doesNotMatch(html, /Disabled — not yet isolated/);
-  assert.match(html, /One conversation\. A clear view of model responses, runtime state and evidence when connected/);
+  assert.match(html, /Make something/);
+  assert.match(html, /Activity/);
+  assert.doesNotMatch(html, /class="live-badge"/);
+  assert.match(html, /VERIFICATION/);
+  assert.doesNotMatch(html, /class="live-badge"/);
+  assert.match(html, /A thought, a question, a messy system/);
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"), true);
 });

@@ -59,15 +59,13 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch, acces
   if (url.pathname === "/api/chat/status" && request.method === "GET") {
     const authorized = await accessAuth(request,env);
     if (!authorized && request.headers.has("cf-access-jwt-assertion")) {
-      const configured=typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32;
-      return json({error:configured?"unauthorized":"operator_auth_not_configured"},configured?401:503);
+      return json({error:"unauthorized"},401);
     }
     return json({
       service:"NGEN",
       modelLabel:"Grok · xAI",
       model:env.XAI_MODEL || DEFAULT_MODEL,
       xaiConfigured:typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length >= 16,
-      operatorConfigured:typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32,
       authenticated:authorized,
       executionToolsConnected:false,
       runtime:{
