@@ -258,6 +258,17 @@ export class NgenWorkRuntime {
       }
       if (!ready) throw new Error("work_runtime_health_timeout");
 
+      const nodeStatusResponse = await port.fetch("http://container/status", {
+        headers: { authorization: `Bearer ${state.bridgeToken}` },
+        signal: AbortSignal.timeout(2_000),
+      });
+      if (!nodeStatusResponse.ok) throw new Error("work_runtime_status_unavailable");
+      const nodeStatus = await nodeStatusResponse.json();
+      if (nodeStatus.workId !== state.workId) throw new Error("work_runtime_scope_mismatch");
+      if (nodeStatus.runState !== "READY") {
+        await this.updateState({ status: "RUNNING", startedAt: state.startedAt ?? new Date().toISOString() });
+        return;
+      }
       const runResponse = await port.fetch("http://container/run", {
         method: "POST",
         headers: {
@@ -342,6 +353,7 @@ export class NgenWorkRuntime {
   stream() {
     const encoder = new TextEncoder();
     let lastSequence = 0;
+    let terminalResult = null;
     let closed = false;
     let lastHeartbeat = Date.now();
     const startedAt = Date.now();
@@ -354,11 +366,11 @@ export class NgenWorkRuntime {
             if (event.sequence <= lastSequence) continue;
             lastSequence = event.sequence;
             controller.enqueue(encoder.encode(`id: ${event.sequence}\nevent: work\ndata: ${JSON.stringify(event)}\n\n`));
+            terminalResult = terminalFromEvents([event]) ?? terminalResult;
           }
-          const terminal = terminalFromEvents(payload.events);
           const state = await this.ctx.storage.get("work-state");
-          if (terminal) {
-            controller.enqueue(encoder.encode(`event: status\ndata: ${JSON.stringify({ status: terminal.status, verdict: terminal.verdict })}\n\n`));
+          if (terminalResult) {
+            controller.enqueue(encoder.encode(`event: status\ndata: ${JSON.stringify({ status: terminalResult.status, verdict: terminalResult.verdict })}\n\n`));
             closed = true;
             controller.close();
             return;
