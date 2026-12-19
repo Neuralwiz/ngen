@@ -368,6 +368,7 @@ async function streamWork(workId) {
   }
 }
 async function approveWork(approval, card, button) {
+  if (workBusy) return;
   workBusy = true;
   activeWorkId = approval.workId;
   $("run-work-button").disabled = true;
