@@ -99,7 +99,10 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
               executionCommandIds: payload.executionCommandIds,
               verificationCommandIds: payload.verificationCommandIds,
               commandContracts: payload.commandContracts,
-              providerStatus: { execution: "isolated", verification: "separate" },
+              providerStatus: {
+                executionProvider: { id: "cloudflare.do-container", version: "1.0.0", runtimeDigest: "a".repeat(64) },
+                verificationProvider: { id: "cloudflare.verification-container", version: "1.0.0", runtimeDigest: "b".repeat(64) },
+              },
             });
           }
           if (pathname === "/run") {
@@ -337,6 +340,9 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(runningStatus.eventCount, 3);
   assert.equal(runningStatus.lastEvent, "work.execution_provider_prepared");
   assert.equal(runningStatus.integrity.valid, true);
+  assert.equal(runningStatus.execution.providerStatus.identities.execution.id, "cloudflare.do-container");
+  assert.equal(runningStatus.execution.providerStatus.identities.verification.id, "cloudflare.verification-container");
+  assert.equal(h.journalReceipts[2].payload.providerIdentities.execution.runtimeDigest, "a".repeat(64));
   const duplicateApproval = await h.runtime.fetch(apiRequest("/approve-execution", "POST", {
     workId, approvalId: plan.approvalId, specHash: plan.specHash,
   }));
