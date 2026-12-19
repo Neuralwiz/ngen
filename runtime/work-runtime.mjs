@@ -136,6 +136,7 @@ export function createWorkRuntime({
   maxAttempts = 3,
   maxDecisions = 6,
   model,
+  observeWorld = null,
   fetchImpl = globalThis.fetch,
   fencingAdapter = null,
   requireFencing = false,
@@ -148,6 +149,7 @@ export function createWorkRuntime({
     throw new TypeError("Trusted allowedPaths, readOnlyPaths and observePaths are required");
   }
   if (!commands || typeof commands !== "object" || Array.isArray(commands)) throw new TypeError("Trusted command definitions are required");
+  if (observeWorld !== null && typeof observeWorld !== "function") throw new TypeError("observeWorld must be a trusted adapter function");
   if (!limits || typeof limits !== "object" || Array.isArray(limits) ||
       !factories || typeof factories !== "object" || Array.isArray(factories)) {
     throw new TypeError("Runtime limits and factory overrides must be objects");
@@ -318,7 +320,7 @@ export function createWorkRuntime({
       const priorEvents = await store.readEvents(workId);
       worldObserver.restore(priorEvents);
       agentCollective.restore(priorEvents);
-      const loop = createLoop({ store, gate, worldObserver, agentCollective, maxAttempts, maxDecisions });
+      const loop = createLoop({ store, gate, worldObserver, agentCollective, observeWorld, maxAttempts, maxDecisions });
       const result = await loop.run(work, decide);
       const events = await store.readEvents(workId);
       return Object.freeze({
