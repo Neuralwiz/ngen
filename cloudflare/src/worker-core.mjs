@@ -245,7 +245,7 @@ export default {
       return forwardWorkRuntime(stub, "/approve", "POST", workId, env.NGEN_OPERATOR_TOKEN, { ...input, workId });
     }
 
-    const workReadMatch = /^\/api\/work\/([^/]+)\/(status|events|stream)$/.exec(url.pathname);
+    const workReadMatch = /^\/api\/work\/([^/]+)\/(status|events|stream|evidence)$/.exec(url.pathname);
     if (workReadMatch && request.method === "GET") {
       const authError = await authorizeOperator(request, env);
       if (authError) return authError;

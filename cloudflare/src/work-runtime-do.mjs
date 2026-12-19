@@ -5,6 +5,7 @@ import {
 } from "../work-journal-protocol.mjs";
 import { INTERNAL_GATEWAY_HOSTS } from "./internal-gateways.mjs";
 import { XAI_DECISION_DEFAULT_MODEL } from "../../kernel/xai-decision-adapter.mjs";
+import { verifyGitHubSourceInspection } from "./github-source-inspection-verifier.mjs";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -96,6 +97,9 @@ function missingGitHubSourceConfiguration(env, ctx) {
   if (typeof env.NGEN_GITHUB_APP_ID !== "string" || !env.NGEN_GITHUB_APP_ID) missing.push("NGEN_GITHUB_APP_ID");
   if (typeof env.NGEN_GITHUB_INSTALLATION_ID !== "string" || !env.NGEN_GITHUB_INSTALLATION_ID) missing.push("NGEN_GITHUB_INSTALLATION_ID");
   if (typeof env.NGEN_GITHUB_APP_PRIVATE_KEY !== "string" || env.NGEN_GITHUB_APP_PRIVATE_KEY.length < 100) missing.push("NGEN_GITHUB_APP_PRIVATE_KEY");
+  if (!env.NGEN_WORK_JOURNAL) missing.push("NGEN_WORK_JOURNAL");
+  if (typeof env.NGEN_WORK_JOURNAL_TOKEN !== "string" || env.NGEN_WORK_JOURNAL_TOKEN.length < 32) missing.push("NGEN_WORK_JOURNAL_TOKEN");
+  if (!env.NGEN_SNAPSHOTS) missing.push("NGEN_SNAPSHOTS");
   if (!ctx.container?.images?.workRuntime || !/@sha256:[a-f0-9]{64}$/i.test(String(ctx.container.images.workRuntime))) missing.push("pinned_work_runtime_image");
   for (const method of ["start", "getTcpPort", "setInactivityTimeout", "interceptOutboundHttp"]) if (typeof ctx.container?.[method] !== "function") missing.push("container_api:" + method);
   if (typeof ctx.exports?.GitHubReadGateway !== "function") missing.push("entrypoint:GitHubReadGateway");
@@ -194,7 +198,7 @@ export class NgenWorkRuntime {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (!["/prepare", "/prepare-github", "/approve", "/status", "/events", "/stream", "/observe", "/world", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
+    if (!["/prepare", "/prepare-github", "/approve", "/status", "/events", "/stream", "/evidence", "/observe", "/world", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
       return json({ error: "not_found" }, 404);
     }
     if (url.search) return json({ error: "unexpected_query" }, 400);
@@ -216,6 +220,7 @@ export class NgenWorkRuntime {
     if (url.pathname === "/status" && request.method === "GET") return this.status();
     if (url.pathname === "/events" && request.method === "GET") return this.events();
     if (url.pathname === "/stream" && request.method === "GET") return this.stream();
+    if (url.pathname === "/evidence" && request.method === "GET") return this.evidence();
     if ((url.pathname === "/agents" || url.pathname === "/world") && request.method === "GET") return this.proxyRuntime(request);
     if (["/observe", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname) && request.method === "POST") return this.proxyRuntime(request);
     return json({ error: "method_not_allowed" }, 405);
@@ -397,6 +402,7 @@ export class NgenWorkRuntime {
   }
 
   async startAndLaunch(state) {
+    let sourceMaterialized = false;
     try {
       const container = this.ctx.container;
       const image = container?.images?.workRuntime;
@@ -481,7 +487,125 @@ export class NgenWorkRuntime {
             source.fileCount !== state.sourceManifest.files.length || source.totalBytes !== state.sourceManifest.totalBytes) {
           throw new Error("github_source_materialization_mismatch");
         }
+        sourceMaterialized = true;
         await this.updateState({ status: "SOURCE_MATERIALIZED", materializedAt: new Date().toISOString(), materializedFileCount: source.fileCount, materializedTotalBytes: source.totalBytes });
+        const inspectionResponse = await port.fetch("http://container/source/inspect", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + state.bridgeToken,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ workId: state.workId, sourceManifestDigest: state.sourceProvenance.sourceDigest }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!inspectionResponse.ok) throw new Error("github_source_inspection_failed");
+        const inspection = await inspectionResponse.json();
+        if (inspection.workId !== state.workId ||
+            inspection.sourceManifestDigest !== state.sourceProvenance.sourceDigest ||
+            inspection.readOnly !== true || inspection.repositoryCodeExecuted !== false ||
+            !inspection.report || typeof inspection.report !== "object" ||
+            !/^[a-f0-9]{64}$/.test(inspection.reportDigest ?? "")) {
+          throw new Error("github_source_inspection_identity_mismatch");
+        }
+        const reportBytes = new TextEncoder().encode(JSON.stringify(inspection.report));
+        if (reportBytes.byteLength !== inspection.reportBytes || reportBytes.byteLength > 2_097_152 ||
+            await sha256Hex(reportBytes) !== inspection.reportDigest) {
+          throw new Error("github_source_inspection_digest_mismatch");
+        }
+        const verification = verifyGitHubSourceInspection({
+          report: inspection.report,
+          expectedManifest: state.sourceManifest,
+          expectedProvenance: state.sourceProvenance,
+          expectedWorkId: state.workId,
+        });
+        if (!verification.valid) throw new Error("github_source_inspection_verification_failed:" + verification.reason);
+        const evidenceKey = "evidence/v1/" + state.workId + "/source-inspection/" + inspection.reportDigest + ".json";
+        const bucket = this.env.NGEN_SNAPSHOTS;
+        const existingEvidence = await bucket.get(evidenceKey);
+        if (existingEvidence) {
+          const existingBytes = new Uint8Array(await existingEvidence.arrayBuffer());
+          if (await sha256Hex(existingBytes) !== inspection.reportDigest) throw new Error("github_source_evidence_immutable_conflict");
+        } else {
+          await bucket.put(evidenceKey, reportBytes, {
+            onlyIf: { etagDoesNotMatch: "*" },
+            httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: "private, no-store" },
+            customMetadata: {
+              kind: "github-source-inspection",
+              workId: state.workId,
+              sourceCommitSha: state.sourceProvenance.commitSha,
+              reportDigest: inspection.reportDigest,
+            },
+          });
+        }
+        const readBack = await bucket.get(evidenceKey);
+        if (!readBack) throw new Error("github_source_evidence_readback_missing");
+        const readBackBytes = new Uint8Array(await readBack.arrayBuffer());
+        if (await sha256Hex(readBackBytes) !== inspection.reportDigest) throw new Error("github_source_evidence_readback_digest_mismatch");
+        let readBackReport;
+        try { readBackReport = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readBackBytes)); }
+        catch { throw new Error("github_source_evidence_readback_invalid_json"); }
+        const readBackVerification = verifyGitHubSourceInspection({
+          report: readBackReport,
+          expectedManifest: state.sourceManifest,
+          expectedProvenance: state.sourceProvenance,
+          expectedWorkId: state.workId,
+        });
+        if (!readBackVerification.valid) throw new Error("github_source_evidence_readback_verification_failed:" + readBackVerification.reason);
+        const journalId = this.env.NGEN_WORK_JOURNAL.idFromName(state.workId);
+        const journalResponse = await this.env.NGEN_WORK_JOURNAL.get(journalId).fetch(new Request("https://ngen.internal/events", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + this.env.NGEN_WORK_JOURNAL_TOKEN,
+            "x-ngen-work-id": state.workId,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            eventId: "source-inspection-" + inspection.reportDigest,
+            workId: state.workId,
+            type: "source.inspection.completed",
+            payload: {
+              source: state.sourceProvenance,
+              inspection: {
+                schemaVersion: readBackReport.schemaVersion,
+                reportDigest: inspection.reportDigest,
+                fileCount: verification.fileCount,
+                totalBytes: verification.totalBytes,
+                summary: readBackReport.summary,
+              },
+              evidence: { store: "r2", key: evidenceKey, sha256: inspection.reportDigest, byteLength: readBackBytes.byteLength },
+              verification: {
+                status: "PASS",
+                verifier: "worker-independent-source-manifest-consistency.v1",
+                checks: ["approved_commit_and_tree", "exact_file_manifest", "file_hash_shape", "read_only_policy", "recomputed_inventory_totals", "r2_readback_digest"],
+              },
+            },
+          }),
+        }));
+        if (!journalResponse.ok) throw new Error("github_source_journal_append_failed");
+        const journalReceipt = await journalResponse.json();
+        if (!journalReceipt.event || journalReceipt.event.workId !== state.workId ||
+            journalReceipt.event.type !== "source.inspection.completed" ||
+            !/^[a-f0-9]{64}$/.test(journalReceipt.event.hash ?? "")) {
+          throw new Error("github_source_journal_receipt_invalid");
+        }
+        await this.updateState({
+          status: "SOURCE_INSPECTED",
+          inspectedAt: new Date().toISOString(),
+          inspection: {
+            reportDigest: inspection.reportDigest,
+            reportBytes: readBackBytes.byteLength,
+            fileCount: verification.fileCount,
+            totalBytes: verification.totalBytes,
+            summary: readBackReport.summary,
+            evidenceKey,
+            evidenceStore: "r2",
+            evidenceReadBackVerified: true,
+            verificationStatus: "PASS",
+            verifier: "worker-independent-source-manifest-consistency.v1",
+            journalSequence: journalReceipt.event.sequence,
+            journalHash: journalReceipt.event.hash,
+          },
+        });
         return;
       }
       if (nodeStatus.runState !== "READY") {
@@ -502,8 +626,8 @@ export class NgenWorkRuntime {
       await this.ctx.storage.setAlarm(Date.now() + WORK_HEARTBEAT_MS);
     } catch (error) {
       await this.updateState({
-        status: "START_FAILED",
-        errorCode: typeof error?.message === "string" ? error.message.slice(0, 80) : "work_runtime_start_failed",
+        status: sourceMaterialized ? "SOURCE_INSPECTION_FAILED" : "START_FAILED",
+        errorCode: typeof error?.message === "string" ? error.message.slice(0, 120) : "work_runtime_start_failed",
       });
     }
   }
@@ -573,10 +697,52 @@ export class NgenWorkRuntime {
     }
   }
 
+  async evidence() {
+    const state = await this.ctx.storage.get("work-state");
+    if (!state || state.sourceKind !== "github") return json({ error: "github_source_not_found" }, 404);
+    if (state.status !== "SOURCE_INSPECTED" || !state.inspection?.evidenceKey) {
+      return json({ error: "source_inspection_evidence_not_ready", status: state.status }, 409);
+    }
+    const object = await this.env.NGEN_SNAPSHOTS?.get(state.inspection.evidenceKey);
+    if (!object) return json({ error: "source_inspection_evidence_missing" }, 503);
+    const bytes = new Uint8Array(await object.arrayBuffer());
+    if (await sha256Hex(bytes) !== state.inspection.reportDigest) {
+      return json({ error: "source_inspection_evidence_integrity_failed" }, 503);
+    }
+    let report;
+    try { report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+    catch { return json({ error: "source_inspection_evidence_invalid" }, 503); }
+    const verification = verifyGitHubSourceInspection({
+      report, expectedManifest: state.sourceManifest,
+      expectedProvenance: state.sourceProvenance, expectedWorkId: state.workId,
+    });
+    if (!verification.valid) return json({ error: "source_inspection_evidence_verification_failed", reason: verification.reason }, 503);
+    return json({
+      workId: state.workId, reportDigest: state.inspection.reportDigest,
+      evidenceStore: "r2", evidenceKey: state.inspection.evidenceKey,
+      journalSequence: state.inspection.journalSequence, journalHash: state.inspection.journalHash,
+      verification: { status: "PASS", verifier: state.inspection.verifier },
+      report,
+    });
+  }
+
   async status() {
     const state = await this.ctx.storage.get("work-state");
     if (!state) return json({ error: "work_not_found" }, 404);
-    if (state.sourceKind === "github") return json({ workId: state.workId, status: state.status, verdict: null, approvalRequired: state.status === "AWAITING_APPROVAL", goal: state.workSpec.goal, source: { ...state.sourceProvenance, fileCount: state.sourceManifest.files.length, totalBytes: state.sourceManifest.totalBytes, materialized: state.status === "SOURCE_MATERIALIZED", materializedAt: state.materializedAt ?? null }, errorCode: state.errorCode ?? null });
+    if (state.sourceKind === "github") return json({
+      workId: state.workId, status: state.status, verdict: null,
+      approvalRequired: state.status === "AWAITING_APPROVAL", goal: state.workSpec.goal,
+      source: {
+        ...state.sourceProvenance, fileCount: state.sourceManifest.files.length,
+        totalBytes: state.sourceManifest.totalBytes,
+        materialized: Boolean(state.materializedAt),
+        materializedAt: state.materializedAt ?? null,
+        inspected: state.status === "SOURCE_INSPECTED",
+        inspectedAt: state.inspectedAt ?? null,
+        inspection: state.inspection ?? null,
+      },
+      errorCode: state.errorCode ?? null,
+    });
     let events = [];
     let integrity = null;
     try {
