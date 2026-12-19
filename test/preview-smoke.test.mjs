@@ -14,7 +14,7 @@ test("staging smoke check validates health and runtime status without requiring 
         ok: true, service: "ngen", state: "edge-online", version: "preview-version", executionEnabled: false,
       }), { status: 200 });
       return new Response(JSON.stringify({
-        service: "NGEN", version: "preview-version",
+        service: "NGEN", architecture: "approval-gated-work-runtime", version: "preview-version",
         model: { operatorAuthConfigured: false },
         planes: { workKernel: "container-runtime-awaiting-secrets" },
       }), { status: 200 });
@@ -38,7 +38,7 @@ test("staging smoke check retries startup but rejects non-HTTPS targets", async 
       calls += 1;
       if (new URL(url).pathname === "/health" && calls === 1) return new Response("warming", { status: 503 });
       if (new URL(url).pathname === "/health") return new Response(JSON.stringify({ ok: true, service: "ngen", state: "edge-online", version: "v1" }), { status: 200 });
-      return new Response(JSON.stringify({ service: "NGEN", version: "v1", model: {}, planes: { workKernel: "awaiting-secrets" } }), { status: 200 });
+      return new Response(JSON.stringify({ service: "NGEN", architecture: "approval-gated-work-runtime", version: "v1", model: {}, planes: { workKernel: "awaiting-secrets" } }), { status: 200 });
     },
   });
   assert.equal(result.ok, true);
