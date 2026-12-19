@@ -1,5 +1,6 @@
 import { handleSnapshotStoreRequest } from "./snapshot-store.mjs";
 import { isAuthorizedGatewayRequest } from "../work-journal-protocol.mjs";
+import { XAI_DECISION_DEFAULT_MODEL, XAI_DECISION_SYSTEM_PROMPT } from "../../kernel/xai-decision-adapter.mjs";
 
 export const INTERNAL_GATEWAY_HOSTS = Object.freeze({
   xai: "xai.internal",
@@ -9,7 +10,6 @@ export const INTERNAL_GATEWAY_HOSTS = Object.freeze({
   journal: "journal.internal",
 });
 
-const DEFAULT_MODEL = "grok-4-1-fast-reasoning";
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
@@ -100,17 +100,30 @@ export class XaiGateway extends InternalGatewayBase {
     } catch (error) {
       return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_request" }, error instanceof RangeError ? 413 : 400);
     }
-    const model = this.props.model ?? DEFAULT_MODEL;
+    const model = this.props.model ?? XAI_DECISION_DEFAULT_MODEL;
     if (!exactKeys(body, ["model", "stream", "temperature", "max_tokens", "response_format", "messages"]) ||
         body.model !== model || body.stream !== false || body.temperature !== 0.1 ||
         !Number.isSafeInteger(body.max_tokens) || body.max_tokens < 1 || body.max_tokens > 1_200 ||
         !exactKeys(body.response_format, ["type"]) || body.response_format.type !== "json_object" ||
         !Array.isArray(body.messages) || body.messages.length !== 2 ||
         !exactKeys(body.messages[0], ["role", "content"]) || body.messages[0].role !== "system" ||
-        typeof body.messages[0].content !== "string" || body.messages[0].content.length > 8_000 ||
+        body.messages[0].content !== XAI_DECISION_SYSTEM_PROMPT ||
         !exactKeys(body.messages[1], ["role", "content"]) || body.messages[1].role !== "user" ||
-        typeof body.messages[1].content !== "string" || body.messages[1].content.length > 48_000) {
+        typeof body.messages[1].content !== "string" || body.messages[1].content.length > 52_000) {
       return json({ error: "xai_decision_request_rejected" }, 400);
+    }
+    const contextPrefix = "Evaluate this bounded NGEN Work state and return one permitted decision JSON object:\n";
+    if (!body.messages[1].content.startsWith(contextPrefix)) return json({ error: "xai_decision_context_rejected" }, 400);
+    let context;
+    try { context = JSON.parse(body.messages[1].content.slice(contextPrefix.length)); }
+    catch { return json({ error: "xai_decision_context_rejected" }, 400); }
+    if (!exactKeys(context, ["stateSummary", "recentEvidence", "allowedCapabilities"]) ||
+        !context.stateSummary || typeof context.stateSummary !== "object" || Array.isArray(context.stateSummary) ||
+        !Array.isArray(context.recentEvidence) || context.recentEvidence.length > 128 ||
+        !Array.isArray(context.allowedCapabilities) ||
+        !context.allowedCapabilities.every((capability) => ["fs.patch_cas", "exec.run_allowlisted"].includes(capability)) ||
+        new Set(context.allowedCapabilities).size !== context.allowedCapabilities.length) {
+      return json({ error: "xai_decision_context_rejected" }, 400);
     }
 
     let upstream;
@@ -181,7 +194,8 @@ export class JournalGateway extends InternalGatewayBase {
 export class SnapshotGateway extends InternalGatewayBase {
   async fetch(request) {
     const url = new URL(request.url);
-    if (url.hostname !== INTERNAL_GATEWAY_HOSTS.snapshot || !url.pathname.startsWith("/internal/v1/snapshots") || url.search) {
+    if (url.hostname !== INTERNAL_GATEWAY_HOSTS.snapshot ||
+        (url.pathname !== "/internal/v1/snapshots" && !url.pathname.startsWith("/internal/v1/snapshots/")) || url.search) {
       return json({ error: "not_found" }, 404);
     }
     if (!["GET", "POST", "PUT"].includes(request.method)) return json({ error: "method_not_allowed" }, 405);
