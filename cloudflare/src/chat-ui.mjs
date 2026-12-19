@@ -163,10 +163,12 @@ async function checkStatus() {
     $('runtime-pulse').classList.add('ready');
     $('proof-model').textContent=status.xaiConfigured?'Connected':'Not configured';
     $('proof-runtime').textContent=status.runtime?.workKernelConnected
-      ? 'Work runtime connected'
-      : status.runtime?.executionProviderConfigured
-        ? 'Provider ready · Work bridge missing'
-        : 'Not connected';
+      ? 'Work runtime configured'
+      : status.runtime?.workRuntimeBindingConfigured
+        ? 'Work runtime awaiting secrets / image'
+        : status.runtime?.executionProviderConfigured
+          ? 'Provider ready · Work bridge missing'
+          : 'Not connected';
     if (!status.operatorConfigured) {
       $('connection-label').textContent='Operator auth missing';
       $('runtime-label').textContent='Setup required';
@@ -198,6 +200,13 @@ function formatWorkEvent(event) {
         detail: (p.observedFiles || []).length + " files read and hashed for this attempt.",
         message: "NGEN inspected " + (p.observedFiles || []).length + " scoped files. Their hashes and artifact references were recorded before a decision.",
         state: "done",
+      };
+    case "work.transition":
+      return {
+        title: "Work state",
+        detail: p.state || "State transition recorded.",
+        message: "The Work runtime moved into " + (p.state || "a new state") + ". This is a journaled state transition.",
+        state: "active",
       };
     case "plan.updated":
       return {
