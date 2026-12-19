@@ -14,7 +14,7 @@ The publisher and GitHub App token broker in `cloudflare/src/` are the trusted-s
 - `pull_requests: write`
 - GitHub's implicit metadata read permission
 
-It does not request Actions write, administration, secrets, or workflow management permissions. The private key remains in the trusted Worker environment. The execution Container must never receive the GitHub App private key or installation token.
+It does not request Actions write, administration or secrets permissions. Workflow-file publication requires a separate `github-workflows` approval scope; only then does the broker request `workflows: write`, and the GitHub App itself must have that permission granted. The private key remains in the trusted Worker environment. The execution Container must never receive the GitHub App private key or installation token.
 
 ## Publication invariants
 
