@@ -4,6 +4,28 @@ const MAX_ERROR_RESPONSE_BYTES = 16_384;
 const MAX_MANIFEST_RESPONSE_BYTES = 2_097_152;
 const MAX_BLOB_RESPONSE_BYTES = 1_048_576;
 const encoder = new TextEncoder();
+const DEFAULT_MAX_CONCURRENT_TRANSFERS = 4;
+const MAX_CONCURRENT_TRANSFERS = 8;
+
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  let failure = null;
+  async function worker() {
+    while (!failure) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await mapper(items[index], index);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+  if (failure) throw failure;
+  return results;
+}
 
 function assertWorkId(value) {
   if (typeof value !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value)) {
