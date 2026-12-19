@@ -21,13 +21,13 @@ test("console labels request transport telemetry honestly", () => {
   assert.match(CHAT_HTML, /evidence when connected/);
 });
 
-test("console exposes only the bounded synthetic Work approval path", () => {
-  assert.match(CHAT_HTML, /Run isolated benchmark/);
+test("console exposes explicit synthetic and GitHub source approval paths", () => {
+  assert.match(CHAT_HTML, /Run isolated benchmark/);\n  assert.match(CHAT_HTML, /Inspect GitHub/);\n  assert.match(CHAT_HTML, /repo-modal/);
   assert.match(CHAT_JS, /\/api\/work\/prepare/);
   assert.match(CHAT_JS, /Approve this exact run/);
   assert.match(CHAT_JS, /\/api\/work\//);
   assert.match(CHAT_JS, /status\.integrity\?\.valid===true&&status\.status==='COMPLETED'&&status\.verdict==='PASS'/);
-  assert.match(CHAT_JS, /No external target or repository is accessed/);
+  assert.match(CHAT_JS, /No external target or repository is accessed/);\n  assert.match(CHAT_JS, /api\\/work\\/prepare-github/);\n  assert.match(CHAT_JS, /followGitHubInspection/);\n  assert.match(CHAT_JS, /SOURCE_INSPECTED/);\n  assert.match(CHAT_JS, /R2 SHA-256/);
 });
 
 test("served browser JavaScript remains syntactically valid after template rendering", () => {
