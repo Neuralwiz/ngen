@@ -32,10 +32,10 @@ test("homepage renders a clear bootstrap state and security headers", async () =
   assert.match(html, /NGEN/);
   assert.match(html, /What are we/);
   assert.match(html, /Request trace/);
-  assert.doesNotMatch(html, /<i><\\/i> LIVE/);
+  assert.doesNotMatch(html, /\\bLIVE\\b/);
   assert.match(html, /PROOF STATUS/);
   assert.doesNotMatch(html, /Disabled — not yet isolated/);
-  assert.match(html, /One conversation\. A real runtime/);
+  assert.match(html, /One conversation\\. A clear view of model responses, runtime state and evidence when connected/);
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"), true);
 });
