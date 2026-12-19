@@ -17,7 +17,7 @@ function createGate({ mode = "test", runResult = {} } = {}) {
   let calls = 0;
   return {
     get calls() { return calls; },
-    hasCommand: (id) => ["ngen.node-tests", "ngen.syntax-check", "ngen.bootstrap-demo"].includes(id),
+    hasCommand: (id) => ["ngen.node-tests", "ngen.syntax-check", "ngen.bootstrap-demo", "ngen.verify.fixture"].includes(id),
     getCommandMode: (id) => id === "ngen.node-tests" ? mode :
       id === "ngen.syntax-check" ? "inspect" : id === "ngen.bootstrap-demo" ? "replay" : null,
     async beginWork({ allowedPaths }) {
@@ -86,12 +86,11 @@ test("terminal mode cannot relabel a trusted command or escape the Work allowlis
   await withStore(async (store) => {
     const gate = createGate();
     const loop = createBootstrapLoop({ store, gate });
-    const mismatch = await loop.run(work(), async () => ({
+    await assert.rejects(() => loop.run(work(), async () => ({
       type: "PROPOSE_OP", operation: {
         capability: "terminal.run", mode: "replay", commandId: "ngen.node-tests",
       },
-    }));
-    assert.equal(mismatch.status, "INCONCLUSIVE");
+    })), /trusted command registry definition/i);
     assert.equal(gate.calls, 0);
   });
 });
