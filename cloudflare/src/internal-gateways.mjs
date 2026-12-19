@@ -192,6 +192,11 @@ export class JournalGateway extends InternalGatewayBase {
 }
 
 export class SnapshotGateway extends InternalGatewayBase {
+  constructor(ctx, env, fetchImpl = globalThis.fetch, snapshotHandler = handleSnapshotStoreRequest) {
+    super(ctx, env, fetchImpl);
+    this.snapshotHandler = snapshotHandler;
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     if (url.hostname !== INTERNAL_GATEWAY_HOSTS.snapshot ||
@@ -227,7 +232,7 @@ export class SnapshotGateway extends InternalGatewayBase {
     headers.set("x-ngen-work-id", workId);
     headers.set("x-ngen-attempt-id", attemptId);
     const internal = internalRequest(url.pathname + url.search, request.method, headers, body);
-    const response = await handleSnapshotStoreRequest(internal, this.env);
+    const response = await this.snapshotHandler(internal, this.env);
     return response ?? json({ error: "not_found" }, 404);
   }
 }
