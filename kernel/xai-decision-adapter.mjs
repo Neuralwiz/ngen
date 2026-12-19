@@ -15,6 +15,7 @@ const DECISION_SYSTEM_PROMPT = [
   "Never invent paths, hashes, command IDs, test results, execution outcomes, or proof. Use only values present in the supplied state.",
   "Prefer the smallest reversible change. Do not request network access, credentials, secrets, or actions outside the declared scope.",
 ].join("\n");
+export const XAI_DECISION_SYSTEM_PROMPT = DECISION_SYSTEM_PROMPT;
 
 const encoder = new TextEncoder();
 
