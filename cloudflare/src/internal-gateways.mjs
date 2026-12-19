@@ -119,6 +119,9 @@ export class XaiGateway extends InternalGatewayBase {
     catch { return json({ error: "xai_decision_context_rejected" }, 400); }
     if (!exactKeys(context, ["stateSummary", "recentEvidence", "allowedCapabilities"]) ||
         !context.stateSummary || typeof context.stateSummary !== "object" || Array.isArray(context.stateSummary) ||
+        !this.workScopeMatches(context.stateSummary.workId) ||
+        typeof context.stateSummary.goal !== "string" || context.stateSummary.goal.length > 2_000 ||
+        !Number.isSafeInteger(context.stateSummary.attempt) || context.stateSummary.attempt < 1 ||
         !Array.isArray(context.recentEvidence) || context.recentEvidence.length > 128 ||
         !Array.isArray(context.allowedCapabilities) ||
         !context.allowedCapabilities.every((capability) => ["fs.patch_cas", "exec.run_allowlisted"].includes(capability)) ||
