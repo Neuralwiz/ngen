@@ -798,6 +798,12 @@ export class NgenWorkRuntime {
                 fileCount: verification.fileCount,
                 totalBytes: verification.totalBytes,
                 summary: readBackReport.summary,
+                analysis: {
+                  method: readBackReport.analysis?.method ?? null,
+                  status: readBackReport.analysis?.status ?? "missing",
+                  importEdgeCount: readBackReport.analysis?.importEdges?.length ?? 0,
+                  entrypointCandidateCount: readBackReport.analysis?.entrypointCandidates?.length ?? 0,
+                },
               },
               evidence: { store: "r2", key: evidenceKey, sha256: inspection.reportDigest, byteLength: readBackBytes.byteLength },
               verification: {
@@ -825,6 +831,12 @@ export class NgenWorkRuntime {
             fileCount: verification.fileCount,
             totalBytes: verification.totalBytes,
             summary: readBackReport.summary,
+            analysis: {
+              method: readBackReport.analysis?.method ?? null,
+              status: readBackReport.analysis?.status ?? "missing",
+              importEdgeCount: readBackReport.analysis?.importEdges?.length ?? 0,
+              entrypointCandidateCount: readBackReport.analysis?.entrypointCandidates?.length ?? 0,
+            },
             evidenceKey,
             evidenceStore: "r2",
             evidenceReadBackVerified: true,
