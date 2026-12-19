@@ -59,8 +59,7 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch, acces
   if (url.pathname === "/api/chat/status" && request.method === "GET") {
     const authorized = await accessAuth(request,env);
     if (!authorized && request.headers.has("cf-access-jwt-assertion")) {
-      const configured=typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32;
-      return json({error:configured?"unauthorized":"operator_auth_not_configured"},configured?401:503);
+      return json({error:"unauthorized"},401);
     }
     return json({
       service:"NGEN",
