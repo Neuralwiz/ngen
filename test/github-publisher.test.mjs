@@ -66,7 +66,7 @@ function mockGitHub({ baseSha = baseCommitSha, baseBlob = baseBlobSha } = {}) {
     let payload;
     if (method === "GET" && url.pathname.endsWith("/git/ref/heads/main")) {
       payload = { object: { sha: baseSha } };
-    } else if (method === "GET" && url.pathname.endsWith("/git/commits/" + baseCommitSha)) {
+    } else if (method === "GET" && url.pathname.includes("/git/commits/")) {
       payload = { tree: { sha: baseTreeSha } };
     } else if (method === "GET" && url.pathname.endsWith("/git/trees/" + baseTreeSha)) {
       payload = { truncated: false, tree: [{ path: "src/app.mjs", type: "blob", mode: "100644", sha: baseBlob }] };
