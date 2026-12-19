@@ -410,7 +410,6 @@ async function showResumedGitHubApproval(workId) {
     const result=await response.json().catch(()=>({}));
     if(!response.ok) throw new Error(result.error||result.journal||'github_work_status_unavailable');
     if(result.status==='AWAITING_APPROVAL'&&result.approvalRequired===true&&result.approvalId&&result.specHash&&result.source?.commitSha) {
-      sessionStorage.removeItem('ngen.pendingGithubWorkId');
       $('work-state').textContent='AWAITING APPROVAL';
       $('work-title').textContent=result.source.owner+'/'+result.source.repo;
       $('work-description').textContent='GitHub is connected. Review the pinned commit and approve the read-only inspection.';
@@ -419,6 +418,7 @@ async function showResumedGitHubApproval(workId) {
         allowed:result.scope?.writablePaths||[],
         readOnly:result.scope?.readOnlyPaths||[],
       });
+      sessionStorage.removeItem('ngen.pendingGithubWorkId');
       addEvent('GitHub task resumed','The same repository task resumed on commit '+result.source.commitSha+' and is waiting for your approval.','done');
       return true;
     }
