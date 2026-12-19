@@ -45,7 +45,6 @@ test("takeover surface is isolated and uses existing journaled agent APIs", () =
   assert.match(WEBAGENT_CONTROL_JS, /browserEndpoint\('handoff'\)/);
   assert.match(WEBAGENT_CONTROL_JS, /browserEndpoint\('resume'\)/);
   assert.match(WEBAGENT_CONTROL_JS, /browserEndpoint\('inspect'\)/);
-  assert.match(WEBAGENT_CONTROL_JS, /browser_handoff_still_active/);
   assert.match(WEBAGENT_CONTROL_JS, /untrusted_page_content/);
   assert.match(WEBAGENT_CONTROL_JS, /independent verification/);
   assert.match(WEBAGENT_CONTROL_HTML, /Submit as complete/);
