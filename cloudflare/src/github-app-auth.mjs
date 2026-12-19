@@ -132,16 +132,9 @@ export function createGitHubAppTokenBroker({
     return payload;
   }
 
-  async function getInstallationToken({ owner, repo, approvalScopes = [] } = {}) {
+  async function issueInstallationToken({ owner, repo, permissions, purpose }) {
     owner = validIdentity(owner, "owner");
     repo = validIdentity(repo, "repository");
-    const allowedScopes = new Set(["github-workflows", "cloudflare-infrastructure", "container-infrastructure", "dependency-manifest"]);
-    if (!Array.isArray(approvalScopes) || approvalScopes.some((scope) => !allowedScopes.has(scope)) ||
-        new Set(approvalScopes).size !== approvalScopes.length) {
-      throw new TypeError("GitHub App token request contains invalid approval scopes");
-    }
-    const permissions = { contents: "write", pull_requests: "write" };
-    if (approvalScopes.includes("github-workflows")) permissions.workflows = "write";
     const jwt = await signedAppJwt();
     const repository = await request("repos/" + owner + "/" + repo, { jwt });
     if (!Number.isSafeInteger(repository?.id) || repository.id < 1) {
@@ -163,9 +156,19 @@ export function createGitHubAppTokenBroker({
     if (expiresAt <= now() + 30_000 || expiresAt > now() + 3_700_000) {
       throw new Error("GitHub installation token expiry is outside the expected short-lived window");
     }
-    if (issued.permissions?.contents !== "write" || issued.permissions?.pull_requests !== "write" ||
-        (permissions.workflows === "write" && issued.permissions?.workflows !== "write")) {
-      throw new Error("GitHub installation token lacks the required repository-scoped permissions");
+    if (!issued.permissions || typeof issued.permissions !== "object" || Array.isArray(issued.permissions)) {
+      throw new Error("GitHub App returned invalid installation permissions");
+    }
+    for (const [name, level] of Object.entries(issued.permissions)) {
+      if (name === "metadata" && level === "read") continue;
+      if (permissions[name] !== level) {
+        throw new Error("GitHub installation token contains an unexpected permission: " + name);
+      }
+    }
+    for (const [name, level] of Object.entries(permissions)) {
+      if (issued.permissions[name] !== level) {
+        throw new Error("GitHub installation token lacks the required permission: " + name);
+      }
     }
     return Object.freeze({
       token: issued.token,
@@ -173,9 +176,44 @@ export function createGitHubAppTokenBroker({
       repositoryId: repository.id,
       owner,
       repo,
+      purpose,
       permissions: Object.freeze({ ...permissions }),
     });
   }
 
-  return Object.freeze({ getInstallationToken });
+  async function getReadOnlyInstallationToken({ owner, repo } = {}) {
+    return issueInstallationToken({
+      owner,
+      repo,
+      purpose: "read",
+      permissions: { contents: "read" },
+    });
+  }
+
+  async function getPublisherInstallationToken({ owner, repo, approvalScopes = [] } = {}) {
+    const allowedScopes = new Set([
+      "github-publish",
+      "github-workflows",
+      "cloudflare-infrastructure",
+      "container-infrastructure",
+      "dependency-manifest",
+    ]);
+    if (!Array.isArray(approvalScopes) || approvalScopes.some((scope) => !allowedScopes.has(scope)) ||
+        new Set(approvalScopes).size !== approvalScopes.length) {
+      throw new TypeError("GitHub App token request contains invalid approval scopes");
+    }
+    if (!approvalScopes.includes("github-publish")) {
+      throw new Error("A github-publish approval scope is required for write-capable tokens");
+    }
+    const permissions = { contents: "write", pull_requests: "write" };
+    if (approvalScopes.includes("github-workflows")) permissions.workflows = "write";
+    return issueInstallationToken({
+      owner,
+      repo,
+      purpose: "publish",
+      permissions,
+    });
+  }
+
+  return Object.freeze({ getReadOnlyInstallationToken, getPublisherInstallationToken });
 }
