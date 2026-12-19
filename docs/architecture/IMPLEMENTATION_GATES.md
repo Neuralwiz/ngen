@@ -17,6 +17,7 @@ exercised.
 - [x] Trusted `observeWorld` hook runs before DECIDE and records bounded outputs through the World Observer.
 - [x] Observation envelopes reject unknown fields and validate artifact references.
 - [x] Agent settlements are labeled unverified reports and cannot create Work PASS receipts.
+- [x] Planner decisions journal context/evidence digests and proposed-content digests without copying raw patches into decision receipts.
 - [x] Specialist registry, dependency-aware tasks, leases, fencing and resource locks.
 - [x] Agent mutations serialized; journal append succeeds before in-memory state changes.
 - [x] Agent/task/lease/message projections rebuilt from the canonical journal.
