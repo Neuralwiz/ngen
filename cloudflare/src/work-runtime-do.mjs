@@ -406,7 +406,11 @@ export class NgenWorkRuntime {
     const transition = await this.ctx.blockConcurrencyWhile(async () => {
       const state = await this.ctx.storage.get("work-state");
       if (!state || state.sourceKind !== "github") return { error: "github_work_not_found", status: 404 };
-      if (state.status !== "SOURCE_INSPECTED" || state.inspection?.verificationStatus !== "PASS" || state.inspection?.evidenceReadBackVerified !== true) return { error: "source_inspection_required", status: 409, currentStatus: state.status };
+      if (request.headers.get("x-ngen-work-id") !== state.workId) return { error: "work_id_mismatch", status: 403 };
+      if (!["SOURCE_INSPECTED", "AWAITING_EXECUTION_APPROVAL"].includes(state.status) ||
+          state.inspection?.verificationStatus !== "PASS" || state.inspection?.evidenceReadBackVerified !== true) {
+        return { error: "source_inspection_required", status: 409, currentStatus: state.status };
+      }
       let allowedPaths, readOnlyPaths, observePaths;
       try {
         allowedPaths = [...new Set(input.allowedPaths.map(normalizeRepoScope))].sort();
@@ -451,8 +455,9 @@ export class NgenWorkRuntime {
         },
       };
       const specHash = await sha256Hex(canonicalJson(executionSpec));
-      if (state.executionSpecHash === specHash && state.executionApprovalId) {
-        return { state, duplicate: true };
+      if (state.status === "AWAITING_EXECUTION_APPROVAL") {
+        if (state.executionSpecHash === specHash && state.executionApprovalId) return { state, duplicate: true };
+        return { error: "execution_approval_already_pending", status: 409 };
       }
       state.executionSpec = executionSpec;
       state.executionSpecHash = specHash;
