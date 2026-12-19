@@ -59,6 +59,7 @@ test("xAI adapter uses Responses API web_search with scoped domains and no serve
   assert.equal(result.costInUsdTicks, 1250);
   assert.equal(result.sources[0].contentScope, "provider_excerpt");
   assert.equal(result.claims[0].supportingSourceIds[0], result.sources[0].sourceId);
+  assert.equal(result.claims[0].verificationStatus, "unverified");
   assert.equal(result.proposedExperiments[0].basedOnClaimIds[0], result.claims[0].claimId);
 });
 
