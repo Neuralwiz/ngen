@@ -108,7 +108,7 @@ export class NgenWorkRuntime {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (!["/prepare", "/approve", "/status", "/events", "/stream"].includes(url.pathname)) {
+    if (!["/prepare", "/approve", "/status", "/events", "/stream", "/observe", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
       return json({ error: "not_found" }, 404);
     }
     if (url.search) return json({ error: "unexpected_query" }, 400);
@@ -129,6 +129,8 @@ export class NgenWorkRuntime {
     if (url.pathname === "/status" && request.method === "GET") return this.status();
     if (url.pathname === "/events" && request.method === "GET") return this.events();
     if (url.pathname === "/stream" && request.method === "GET") return this.stream();
+    if (url.pathname === "/agents" && request.method === "GET") return this.proxyRuntime(request);
+    if (["/observe", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname) && request.method === "POST") return this.proxyRuntime(request);
     return json({ error: "method_not_allowed" }, 405);
   }
 
@@ -319,6 +321,38 @@ export class NgenWorkRuntime {
         errorCode: typeof error?.message === "string" ? error.message.slice(0, 80) : "work_runtime_start_failed",
       });
     }
+  }
+
+  async proxyRuntime(request) {
+    const state = await this.ctx.storage.get("work-state");
+    if (!state || state.status !== "RUNNING" || !this.ctx.container?.running) {
+      return json({ error: "work_runtime_not_running" }, 409);
+    }
+    const declared = Number(request.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > 256 * 1024) return json({ error: "request_too_large" }, 413);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (bytes.byteLength > 256 * 1024) return json({ error: "request_too_large" }, 413);
+    const port = this.ctx.container.getTcpPort(8080);
+    const headers = new Headers({
+      authorization: `Bearer ${state.bridgeToken}`,
+      "x-ngen-work-id": state.workId,
+    });
+    const contentType = request.headers.get("content-type");
+    if (contentType) headers.set("content-type", contentType);
+    const response = await port.fetch(`http://container${new URL(request.url).pathname}`, {
+      method: request.method,
+      headers,
+      ...(request.method === "GET" ? {} : { body: bytes }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return new Response(response.body, {
+      status: response.status,
+      headers: {
+        "content-type": response.headers.get("content-type") ?? "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
   }
 
   async readJournalEvents(after = 0) {
