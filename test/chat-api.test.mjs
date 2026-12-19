@@ -21,16 +21,32 @@ test("chat payload rejects oversized and malformed conversations",()=>{
   assert.throws(()=>createNgenChatPayload(Array.from({length:25},()=>({role:"user",content:"x"}))),/invalid_messages/);
 });
 
-test("status distinguishes configured Work gateway bindings from execution-tool integration",async()=>{
-  const response=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{
+test("status does not call a partially configured Work gateway ready",async()=>{
+  const partial=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{
     XAI_API_KEY:"secret",
     NGEN_OPERATOR_TOKEN:token,
     NGEN_WORK_RUNTIME:{},
     NGEN_WORK_JOURNAL:{},
     NGEN_WORK_JOURNAL_TOKEN:"journal-token-that-is-long-enough-123456",
   });
-  const body=await response.json();
+  const partialBody=await partial.json();
+  assert.equal(partialBody.runtime.workGatewayConfigured,false);
+  assert.equal(partialBody.runtime.liveAcceptance,"not_checked");
+
+  const complete=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{
+    XAI_API_KEY:"xai-test-key-long-enough",
+    NGEN_OPERATOR_TOKEN:token,
+    NGEN_WORK_RUNTIME:{},
+    NGEN_WORK_JOURNAL:{},
+    NGEN_WORK_JOURNAL_TOKEN:"journal-token-that-is-long-enough-123456",
+    NGEN_SNAPSHOTS:{},
+    NGEN_SNAPSHOT_INGEST_TOKEN:"snapshot-token-that-is-long-enough-123456",
+    NGEN_EXECUTION:{},
+    NGEN_VERIFICATION:{},
+  });
+  const body=await complete.json();
   assert.equal(body.runtime.workGatewayConfigured,true);
+  assert.equal(body.runtime.workKernelConnected,false);
   assert.equal(body.executionToolsConnected,false);
   assert.equal(JSON.stringify(body).includes("secret"),false);
 });
