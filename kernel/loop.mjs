@@ -87,7 +87,7 @@ export function createBootstrapLoop({
   store, gate, worldObserver = null, agentCollective = null, observeWorld = null,
   maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576,
   hostReportedProvenance = {}, researchProvider = null, authorizeResearch = null,
-})
+}) {
   if (!store || !gate) throw new TypeError("A durable store and trusted execution gate are required");
   if (observeWorld !== null && typeof observeWorld !== "function") throw new TypeError("observeWorld must be a trusted adapter function");
   for (const [name, value] of Object.entries({ maxAttempts, maxDecisions, maxObservedBytes })) {
