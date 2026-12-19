@@ -638,3 +638,17 @@ The Work loop stores the canonical contract as a content-addressed artifact and 
 The terminal command is additionally checked against the contract's execution command grant. This keeps the ResearchPlan, terminal operation and Work acceptance under one immutable authority rather than separate model-authored permissions.
 
 The contract's holdout identifiers are currently reserved for the upcoming Mission Twin implementation; no holdout evaluation or promotion decision is implied by their presence. Provider identity checks are only as trustworthy as the configured Gate provider identity and its independent verification provider; a contract does not create isolation by itself.
+
+
+## 24. Reality Maps implementation slice — current branch
+
+`kernel/reality-maps.mjs` now provides deterministic, evidence-derived projections:
+
+- Spatial heatmap: bounded world coordinates, explicit coordinate system and bounds, sparse grid cells, per-cell event-kind/entity counts and source journal references.
+- Performance heatmap: scene × subsystem × device profile groups with nearest-rank p50/p95/p99 and maximum frame time, sample counts and source journal references.
+- Every sample is appended to the existing Work Event Journal under the locked Experiment Contract and a specific world snapshot digest.
+- Every projection is stored as a content-addressed artifact and emits `reality_map.projected` in the same journal.
+- The Work loop exposes `reality.recordSpatialObservation`, `reality.spatialHeatmap`, `reality.recordPerformanceSample` and `reality.performanceHeatmap`. These require a journal-locked, Work-accepted contract and verify its artifact read-back before accepting or projecting telemetry.
+- Missing cells are explicitly `no_observed_samples_not_proven_safe`; samples outside bounds are counted separately; mixed coordinate systems and mixed world snapshots are rejected.
+
+This is a deterministic projection and journal integration tested with synthetic observations. It is not yet connected to a live game engine's physics, collision, navigation, AI or rendering telemetry, and no heatmap UI has been deployed. The next step is to wire real game instrumentation to these event contracts, then let the chat/Reality Map panel render the stored projection artifact with drill-down to source events. The map is a diagnostic view, never an independent verifier or safety oracle.
