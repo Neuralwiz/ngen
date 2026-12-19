@@ -172,13 +172,13 @@ export const WEBAGENT_CONTROL_JS = `
     if (!workId) { browserMessage('Start a Work session to attach a real browser.'); return; }
     try {
       const data = await api(browserEndpoint('status'));
-      if (['IDLE', 'CLOSED', 'EXPIRED', 'FAILED'].includes(data.state)) browserLiveViewUrl = '';
-      renderBrowserState(data);
-      if (!['IDLE', 'CLOSED', 'EXPIRED', 'FAILED'].includes(data.state)) {
+      if (['IDLE', 'CLOSED', 'EXPIRED', 'FAILED'].includes(data.state)) {
+        browserLiveViewUrl = '';
+      } else {
         const view = await api(browserEndpoint('view'));
         browserLiveViewUrl = view.liveViewUrl || '';
-        renderBrowserState(data);
       }
+      renderBrowserState(data);
     } catch (error) {
       browserMessage('Browser status unavailable: ' + error.message, 'error');
     }
