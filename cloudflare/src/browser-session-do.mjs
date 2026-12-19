@@ -114,8 +114,8 @@ export class NgenBrowserSession {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (!["/start", "/status", "/handoff", "/resume", "/close"].includes(url.pathname) ||
-        url.search || (url.pathname === "/status" ? request.method !== "GET" : request.method !== "POST")) {
+    if (!["/start", "/status", "/view", "/handoff", "/resume", "/close"].includes(url.pathname) ||
+        url.search || (["/status", "/view"].includes(url.pathname) ? request.method !== "GET" : request.method !== "POST")) {
       return json({ error: "not_found_or_method_not_allowed" }, 404);
     }
     if (typeof this.env.NGEN_OPERATOR_TOKEN !== "string" || this.env.NGEN_OPERATOR_TOKEN.length < 32 ||
@@ -139,6 +139,7 @@ export class NgenBrowserSession {
     }
     if (url.pathname === "/close" && request.method === "POST") return this.close(workId);
     if (url.pathname === "/status" && request.method === "GET") return this.status(workId);
+    if (url.pathname === "/view" && request.method === "GET") return this.view(workId);
     return json({ error: "method_not_allowed" }, 405);
   }
 
@@ -233,6 +234,21 @@ export class NgenBrowserSession {
     }
   }
 
+  async view(workId) {
+    const state = await this.ctx.storage.get("browser-session");
+    if (state && state.workId !== workId) return json({ error: "browser_work_scope_mismatch" }, 403);
+    if (!state || !state.sessionId || !["RUNNING", "WAITING_FOR_HUMAN", "OPERATOR_RETURNED", "NEEDS_REVIEW"].includes(state.state)) {
+      return json({ error: "browser_session_not_available" }, 409);
+    }
+    try {
+      const target = await this.readTarget(state);
+      if (!target) return json({ error: "browser_session_expired" }, 410);
+      return json({ ...publicState(state, target), liveViewUrl: await this.liveView(state.sessionId, state.targetId) });
+    } catch {
+      return json({ error: "browser_live_view_unavailable" }, 503);
+    }
+  }
+
   async handoff(workId, input) {
     if (!exactKeys(input, ["instructions"]) || typeof input.instructions !== "string" ||
         !input.instructions.trim() || input.instructions.length > 500) {
@@ -240,14 +256,15 @@ export class NgenBrowserSession {
     }
     const state = await this.ctx.storage.get("browser-session");
     if (state && state.workId !== workId) return json({ error: "browser_work_scope_mismatch" }, 403);
-    if (!state || !state.sessionId || !["RUNNING", "OPERATOR_RETURNED"].includes(state.state)) {
+    if (!state || !state.sessionId || !["RUNNING", "OPERATOR_RETURNED", "WAITING_FOR_HUMAN"].includes(state.state)) {
       return json({ error: "browser_session_not_available_for_handoff" }, 409);
     }
     try {
       const target = await this.readTarget(state);
       if (!target) return json({ error: "browser_session_expired" }, 410);
       const liveViewUrl = await this.liveView(state.sessionId, state.targetId);
-      const next = {
+      const alreadyWaiting = state.state === "WAITING_FOR_HUMAN";
+      const next = alreadyWaiting ? state : {
         ...state,
         state: "WAITING_FOR_HUMAN",
         handoffInstructions: input.instructions.trim(),
@@ -256,13 +273,15 @@ export class NgenBrowserSession {
         operatorOutcome: null,
         verification: "pending_operator_return",
       };
-      await this.ctx.storage.put("browser-session", next);
-      await this.appendJournal(workId, "browser.handoff.requested", {
-        provider: "cloudflare.browser-run",
-        hostname: state.hostname,
-        mode: "live-view",
-        instructions: input.instructions.trim(),
-      });
+      if (!alreadyWaiting) {
+        await this.appendJournal(workId, "browser.handoff.requested", {
+          provider: "cloudflare.browser-run",
+          hostname: state.hostname,
+          mode: "live-view",
+          instructions: input.instructions.trim(),
+        });
+        await this.ctx.storage.put("browser-session", next);
+      }
       return json({ ...publicState(next, target), liveViewUrl });
     } catch (error) {
       return json({ error: String(error?.message ?? "browser_handoff_failed").slice(0, 96) }, 503);
