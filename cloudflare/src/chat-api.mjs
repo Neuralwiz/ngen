@@ -83,7 +83,10 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
       authenticated:authorized,
       executionToolsConnected:false,
       runtime:{
-        workKernelConnected:false,
+        workGatewayConfigured:Boolean(
+          env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL &&
+          env.NGEN_OPERATOR_TOKEN && env.NGEN_WORK_JOURNAL_TOKEN
+        ),
         executionProviderConfigured:Boolean(env.NGEN_EXECUTION),
         verificationProviderConfigured:Boolean(env.NGEN_VERIFICATION),
         snapshotStoreConfigured:Boolean(env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN),
