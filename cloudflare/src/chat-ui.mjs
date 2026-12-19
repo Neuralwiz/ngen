@@ -447,9 +447,11 @@ async function followGitHubInspection(workId, source, paths) {
 function withinUiScope(filePath, scope) { return filePath===scope || filePath.startsWith(scope+'/'); }
 function addGitHubExecutionOffer(workId, source, paths, report) {
   const tests=report.summary?.testFiles||[];
-  const sourceFiles=(report.files||[]).filter(file=>file.category==='source'&&paths.allowed.some(scope=>withinUiScope(file.path,scope)));
-  const testsReadOnly=tests.length>0&&tests.every(file=>paths.readOnly.some(scope=>withinUiScope(file,scope)));
-  const packageReadOnly=!(report.files||[]).some(file=>file.path==='package.json')||paths.readOnly.some(scope=>withinUiScope('package.json',scope));
+  const actualAllowed=paths.allowed.filter(scope=>(report.files||[]).some(file=>withinUiScope(file.path,scope)));
+  const actualReadOnly=paths.readOnly.filter(scope=>(report.files||[]).some(file=>withinUiScope(file.path,scope)));
+  const sourceFiles=(report.files||[]).filter(file=>file.category==='source'&&actualAllowed.some(scope=>withinUiScope(file.path,scope)));
+  const testsReadOnly=tests.length>0&&tests.every(file=>actualReadOnly.some(scope=>withinUiScope(file,scope)));
+  const packageReadOnly=!(report.files||[]).some(file=>file.path==='package.json')||actualReadOnly.some(scope=>withinUiScope('package.json',scope));
   const card=document.createElement('section'); card.className='repo-result';
   const heading=document.createElement('b'); heading.textContent='Next controlled step · isolated tests';
   const detail=document.createElement('p');
@@ -468,7 +470,7 @@ function addGitHubExecutionOffer(workId, source, paths, report) {
       const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/prepare-execution',{
         method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},
         body:JSON.stringify({
-          allowedPaths:paths.allowed,readOnlyPaths:paths.readOnly,observePaths:observe,
+          allowedPaths:actualAllowed,readOnlyPaths:actualReadOnly,observePaths:observe,
           budget:{maxOperations:8,maxDurationMs:30000},
           executionCommandIds:['ngen.github.node-tests'],verificationCommandIds:['ngen.github.node-tests']
         })
