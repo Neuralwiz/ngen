@@ -1276,6 +1276,10 @@ export class NgenWorkRuntime {
       verdict,
       approvalRequired: status === "AWAITING_APPROVAL",
       goal: state.workSpec.goal,
+      source: state.sourceKind === "connection"
+        ? { kind: "connection", provider: state.connectionProvider }
+        : { kind: state.sourceKind || "fixture" },
+      connection: state.connection ?? null,
       fixtureId: state.fixtureId,
       eventCount: events.length,
       lastEvent: events.at(-1)?.type ?? null,
