@@ -149,8 +149,16 @@ export function createWorkRuntime({
   if (!fetchAdapters || Object.keys(INTERNAL_HOSTS).some((key) => typeof fetchAdapters[key] !== "function")) {
     throw new TypeError("All five Worker-intercepted fetch adapters are required; direct egress is not supported");
   }
+  if (!Array.isArray(protectedPaths) || !Array.isArray(snapshotReadOnlyPaths) ||
+      !snapshotLimits || typeof snapshotLimits !== "object" || Array.isArray(snapshotLimits)) {
+    throw new TypeError("Protected paths, read-only paths and snapshot limits must be valid trusted configuration");
+  }
   const normalizedAllowedPaths = Object.freeze(allowedPaths.map(normalizeScopePath));
   const normalizedObservePaths = Object.freeze(observePaths.map(normalizeScopePath));
+  const normalizedProtectedPaths = Object.freeze(protectedPaths.map(normalizeScopePath));
+  const normalizedSnapshotReadOnlyPaths = Object.freeze(snapshotReadOnlyPaths.map(normalizeScopePath));
+  const trustedSnapshotLimits = Object.freeze({ ...snapshotLimits });
+  assertPositiveInteger(maxArtifactBytes, "maxArtifactBytes", 4_194_304);
   if (normalizedObservePaths.some((item) => !withinGrantedScope(item, normalizedAllowedPaths))) {
     throw new Error("Runtime observation paths exceed the trusted path grant");
   }
@@ -183,7 +191,7 @@ export function createWorkRuntime({
     endpoint: safeEndpoint.origin,
     token: bridgeToken,
     fetchImpl: fetchAdapters.snapshot,
-    snapshotLimits,
+    snapshotLimits: trustedSnapshotLimits,
   });
   const executionProviderPromise = createProvider({
     endpoint: safeEndpoint.origin,
@@ -218,7 +226,7 @@ export function createWorkRuntime({
       gatePromise = providersPromise.then(([executionProvider, verificationProvider]) => createGate({
         workspaceRoot,
         allowedPaths: normalizedAllowedPaths,
-        protectedPaths,
+        protectedPaths: normalizedProtectedPaths,
         commands: trustedCommands,
         limits: runtimeLimits,
         fencingAdapter,
@@ -226,8 +234,8 @@ export function createWorkRuntime({
         executionProvider,
         verificationProvider,
         workspaceSnapshotStore,
-        snapshotLimits,
-        snapshotReadOnlyPaths,
+        snapshotLimits: trustedSnapshotLimits,
+        snapshotReadOnlyPaths: normalizedSnapshotReadOnlyPaths,
       }));
     }
     return gatePromise;
@@ -251,7 +259,7 @@ export function createWorkRuntime({
         attemptId: makeUuid(),
         deadlineAt,
         maxArtifactBytes,
-        snapshotLimits,
+        snapshotLimits: trustedSnapshotLimits,
       });
       const store = createCombinedStore({ eventStore, artifactStore });
       const gate = await getGate();
