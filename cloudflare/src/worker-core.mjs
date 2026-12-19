@@ -296,7 +296,7 @@ export default {
       return forwardWorkRuntime(stub, "/" + workReadMatch[2], "GET", workId, env.NGEN_OPERATOR_TOKEN);
     }
 
-    const browserSessionMatch = /^\/api\/work\/([^/]+)\/browser\/(start|status|view|handoff|resume|close)$/.exec(url.pathname);
+    const browserSessionMatch = /^\/api\/work\/([^/]+)\/browser\/(start|status|view|handoff|resume|inspect|close)$/.exec(url.pathname);
     if (browserSessionMatch) {
       const action = browserSessionMatch[2];
       const expectedMethod = ["status", "view"].includes(action) ? "GET" : "POST";
@@ -313,7 +313,7 @@ export default {
       if (!workStatus.ok) return workStatus;
       if (!env.NGEN_BROWSER_SESSIONS) return json({ error: "browser_session_runtime_not_configured" }, 503);
       let body;
-      if (["start", "handoff", "resume"].includes(action)) {
+      if (["start", "handoff", "resume", "inspect"].includes(action)) {
         try { body = await readBoundedJson(request, 8 * 1024); }
         catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
       } else if (action === "close" && Number(request.headers.get("content-length") || 0) > 0) {

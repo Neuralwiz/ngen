@@ -301,6 +301,22 @@ test("Browser Run routes require an authenticated existing Work and forward only
     auth: "Bearer " + token,
     body: { url: "https://example.com", allowedDomains: ["example.com"], instructions: "Sign in." },
   });
+  const inspect = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-browser-1/browser/inspect", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  }), routedEnv, { accessAuth: async () => true });
+  assert.equal(inspect.status, 200);
+  assert.equal(forwarded[2].kind, "work");
+  assert.deepEqual(forwarded[3], {
+    kind: "browser",
+    id: "work-browser-1",
+    path: "/inspect",
+    method: "POST",
+    workId: "work-browser-1",
+    auth: "Bearer " + token,
+    body: {},
+  });
 });
 
 test("Browser Run routes reject missing Work sessions and Access before browser lookup", async () => {

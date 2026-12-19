@@ -37,10 +37,15 @@ test("takeover surface is isolated and uses existing journaled agent APIs", () =
   assert.match(WEBAGENT_CONTROL_HTML, /Takeover &amp; handoff/);
   assert.match(WEBAGENT_CONTROL_HTML, /Live browser handoff/);
   assert.match(WEBAGENT_CONTROL_HTML, /I’m done — return to NGEN/);
+  assert.match(WEBAGENT_CONTROL_HTML, /Inspect current page/);
+  assert.match(WEBAGENT_CONTROL_HTML, /Choose Done or Failed in Live View/);
+  assert.match(WEBAGENT_CONTROL_HTML, /browser-inspection/);
   assert.match(WEBAGENT_CONTROL_CSS, /browser-session/);
   assert.match(WEBAGENT_CONTROL_JS, /browserEndpoint\('start'\)/);
   assert.match(WEBAGENT_CONTROL_JS, /browserEndpoint\('handoff'\)/);
   assert.match(WEBAGENT_CONTROL_JS, /browserEndpoint\('resume'\)/);
+  assert.match(WEBAGENT_CONTROL_JS, /browserEndpoint\('inspect'\)/);
+  assert.match(WEBAGENT_CONTROL_JS, /trust: observation\.trust/);
   assert.match(WEBAGENT_CONTROL_JS, /independent verification/);
   assert.match(WEBAGENT_CONTROL_HTML, /Submit as complete/);
   assert.match(WEBAGENT_CONTROL_CSS, /handoff-module/);
