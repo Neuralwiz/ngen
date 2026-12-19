@@ -3,10 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { createExecutionGate } from "../kernel/gate.mjs";
-
-const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
 test("Gate permits observation from read-only paths but never patch writes there", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-readonly-grants-"));
@@ -55,7 +52,7 @@ test("Gate permits observation from read-only paths but never patch writes there
   }
 });
 
-test("Gate rejects overlapping or out-of-grant read-only path scopes", () => {
+test("Gate rejects overlapping or out-of-grant read-only path scopes", async () => {
   assert.throws(() => createExecutionGate({
     workspaceRoot: process.cwd(),
     allowedPaths: ["src"],
@@ -66,7 +63,7 @@ test("Gate rejects overlapping or out-of-grant read-only path scopes", () => {
     allowedPaths: ["src"],
     readOnlyPaths: ["tests"],
   });
-  assert.rejects(
+  await assert.rejects(
     gate.beginWork({
       workId: "readonly-out-of-scope",
       allowedPaths: ["src"],
