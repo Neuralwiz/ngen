@@ -204,6 +204,14 @@ test("operator Work API forwards world observations and agent coordination to th
   assert.equal(forwarded[1].path, "/agents");
   assert.equal(forwarded[1].method, "GET");
   assert.equal(forwarded[1].workId, "work-1");
+
+  const world = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/world", {
+    headers: { authorization: `Bearer ${token}` },
+  }), routedEnv);
+  assert.equal(world.status, 200);
+  assert.equal(forwarded[2].path, "/world");
+  assert.equal(forwarded[2].method, "GET");
+  assert.equal(forwarded[2].workId, "work-1");
 });
 
 test("operator Work observation API rejects unauthenticated callers before Work lookup", async () => {
