@@ -16,9 +16,11 @@ export const CHAT_HTML = `<!doctype html>
       <a class="brand" href="/" aria-label="NGEN home"><span class="brand-mark">n</span><span class="brand-name">ngen</span></a>
       <div class="topbar-center"><span class="model-indicator"><i></i><span id="model-label">Grok · xAI</span></span></div>
       <div class="top-actions">
-        <span id="runtime-pulse" hidden></span><span id="runtime-label" hidden></span><span class="connection"><i class="connection-dot" id="connection-dot"></i><span id="connection-label">Connecting</span></span>
-        <span id="activity-count" hidden>0</span><button class="icon-button" id="activity-toggle" type="button" title="Activity and evidence" aria-label="Open activity and evidence"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/></svg></button>
-        <button class="avatar-button" id="settings-button" type="button" aria-label="Sign out">N</button>
+        <span id="runtime-pulse" hidden></span><span id="runtime-label" hidden></span><span id="connection-dot" hidden></span><span id="connection-label" hidden>Connecting</span>
+        <span id="activity-count" hidden>0</span>
+        <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="app-menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
       </div>
     </header>
 
@@ -45,9 +47,6 @@ export const CHAT_HTML = `<!doctype html>
         <div class="composer-bottom">
           <div class="composer-context"><span class="context-spark">✳</span><span id="composer-status">Ready when you are</span></div>
           <div class="composer-actions">
-            <button class="tool-button" id="inspect-github" type="button"><span>⌘</span> Repository</button>
-            <button class="tool-button quiet-tool" id="run-fixture" type="button"><span>◈</span> Benchmark</button>
-            <button class="clear-button" id="clear-button" type="button" title="New conversation" aria-label="New conversation">＋</button>
             <button class="send-button" id="send-button" type="button" aria-label="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
           </div>
         </div>
@@ -82,6 +81,35 @@ export const CHAT_HTML = `<!doctype html>
     <div class="repo-actions"><button class="repo-cancel" id="repo-cancel" type="button">Cancel</button><button class="repo-submit" id="repo-submit" type="submit">Prepare inspection <span>→</span></button></div>
     <div class="repo-error" id="repo-error" role="alert"></div>
   </form>
+</div>
+
+<div class="menu-layer" id="menu-layer" hidden>
+  <button class="menu-scrim" id="menu-scrim" type="button" aria-label="Close menu"></button>
+  <aside class="app-menu" id="app-menu" role="dialog" aria-modal="true" aria-label="NGEN menu">
+    <div class="menu-header"><span class="menu-brand"><span class="brand-mark">n</span><span>ngen</span></span><button class="menu-close" id="menu-close" type="button" aria-label="Close menu">×</button></div>
+    <nav class="menu-home" id="menu-home" aria-label="Main menu">
+      <button class="menu-item" id="inspect-github" type="button"><span class="menu-item-icon">⌘</span><span><b>Repository</b><small>Inspect a codebase</small></span><span class="menu-chevron">›</span></button>
+      <button class="menu-item" id="activity-toggle" type="button"><span class="menu-item-icon">◷</span><span><b>Activity</b><small>Work and verification</small></span><span class="menu-chevron">›</span></button>
+      <button class="menu-item" data-menu-page="connections" type="button"><span class="menu-item-icon">⌁</span><span><b>API &amp; connections</b><small>Providers and account access</small></span><span class="menu-chevron">›</span></button>
+      <button class="menu-item" data-menu-page="settings" type="button"><span class="menu-item-icon">⚙</span><span><b>Settings</b><small>Account and preferences</small></span><span class="menu-chevron">›</span></button>
+      <div class="menu-separator"></div>
+      <button class="menu-item menu-item-quiet" id="clear-button" type="button"><span class="menu-item-icon">＋</span><span><b>New conversation</b><small>Start fresh</small></span></button>
+    </nav>
+    <section class="menu-page" id="menu-connections" hidden>
+      <button class="menu-back" type="button" data-menu-back>‹ Menu</button>
+      <div class="menu-page-heading"><span class="menu-eyebrow">WORKSPACE</span><h2>API &amp; connections</h2><p>Provider status and secure account access.</p></div>
+      <article class="connection-card"><div class="connection-card-head"><span class="connection-logo xai-logo">X</span><span class="connection-state" id="model-api-state">Checking</span></div><b>Model API · xAI</b><p>Reasoning and conversation provider.</p></article>
+      <article class="connection-card"><div class="connection-card-head"><span class="connection-logo github-logo">GH</span><span class="connection-state" id="github-connection-state">Checking</span></div><b>GitHub</b><p>Repository access, isolated changes and pull requests.</p></article>
+      <article class="connection-card"><div class="connection-card-head"><span class="connection-logo cloudflare-logo">CF</span><span class="connection-state" id="cloudflare-connection-state">Checking</span></div><b>Cloudflare</b><p>Workers, deployments and runtime infrastructure.</p></article>
+      <p class="menu-footnote">Secure in-app authorization is being wired. NGEN never asks for account passwords or browser cookies.</p>
+    </section>
+    <section class="menu-page" id="menu-settings" hidden>
+      <button class="menu-back" type="button" data-menu-back>‹ Menu</button>
+      <div class="menu-page-heading"><span class="menu-eyebrow">PREFERENCES</span><h2>Settings</h2><p>Keep control simple. Sensitive actions remain yours.</p></div>
+      <div class="settings-row"><span><b>Workspace</b><small>NGEN · Evidence-first work runtime</small></span><span class="settings-value">0.2</span></div>
+      <button class="signout-button" id="settings-button" type="button">Sign out</button>
+    </section>
+  </aside>
 </div>
 </body>
 </html>`;
@@ -454,13 +482,23 @@ async function startGitHubInspection(event) {
     $('repo-error').textContent=error.message; addEvent('GitHub source not prepared',error.message,'done');
   } finally { $('repo-submit').disabled=false; $('repo-submit').innerHTML='Prepare source review <span>→</span>'; }
 }
-$('run-fixture').addEventListener('click',startFixtureWork);\n$('inspect-github').addEventListener('click',openGitHubModal);\n$('repo-cancel').addEventListener('click',closeGitHubModal);\n$('repo-close').addEventListener('click',closeGitHubModal);\n$('repo-form').addEventListener('submit',startGitHubInspection);
+$('inspect-github').addEventListener('click',()=>{closeMenu();openGitHubModal()});\n$('repo-cancel').addEventListener('click',closeGitHubModal);\n$('repo-close').addEventListener('click',closeGitHubModal);\n$('repo-form').addEventListener('submit',startGitHubInspection);
 $('send-button').addEventListener('click',()=>busy?controller?.abort():sendMessage($('composer').value));
 $('composer').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage($('composer').value)}});
 $('composer').addEventListener('input',()=>{const el=$('composer');el.style.height='auto';el.style.height=Math.min(el.scrollHeight,160)+'px'});
-$('clear-button').addEventListener('click',()=>{if(busy)controller?.abort();messages.length=0;$('messages').replaceChildren();$('welcome').hidden=false;$('timeline').innerHTML='<div class="timeline-empty">Your activity will appear here.</div>';eventCount=0;$('event-total').textContent='0 events';$('activity-count').textContent='0';$('work-state').textContent='IDLE';$('work-title').textContent='No active work';$('work-description').textContent='Your work, decisions and verified results will show up here when they matter.';$('proof-state').textContent='NOT STARTED'});
-$('activity-toggle').addEventListener('click',()=>$('activity-panel').classList.toggle('open'));
+$('clear-button').addEventListener('click',()=>{closeMenu();if(busy)controller?.abort();messages.length=0;$('messages').replaceChildren();$('welcome').hidden=false;$('timeline').innerHTML='<div class="timeline-empty">Your activity will appear here.</div>';eventCount=0;$('event-total').textContent='0 events';$('activity-count').textContent='0';$('work-state').textContent='IDLE';$('work-title').textContent='No active work';$('work-description').textContent='Your work, decisions and verified results will show up here when they matter.';$('proof-state').textContent='NOT STARTED'});
+$('activity-toggle').addEventListener('click',()=>{closeMenu();$('activity-panel').classList.add('open')});
 $('activity-close')?.addEventListener('click',()=>$('activity-panel').classList.remove('open'));
+function closeMenu(){const layer=$('menu-layer');layer.hidden=true;$('menu-toggle').setAttribute('aria-expanded','false');$('menu-toggle').focus()}
+function openMenu(){const layer=$('menu-layer');layer.hidden=false;$('menu-toggle').setAttribute('aria-expanded','true')}
+function showMenuPage(name){$('menu-home').hidden=name!=='home';$('menu-connections').hidden=name!=='connections';$('menu-settings').hidden=name!=='settings';}
+function refreshConnectionStatus(){fetch('/api/chat/status',{cache:'no-store'}).then(r=>r.json()).then(s=>{const gh=s.connections?.github;const cf=s.connections?.cloudflare;$('model-api-state').textContent=s.xaiConfigured?'Connected':'Setup required';$('github-connection-state').textContent=gh?.ready?'Connected':'Setup required';$('cloudflare-connection-state').textContent=cf?.ready?'Connected':'Setup required';}).catch(()=>{$('github-connection-state').textContent='Unavailable';$('cloudflare-connection-state').textContent='Unavailable'})}
+$('menu-toggle').addEventListener('click',()=>{if($('menu-layer').hidden){openMenu();showMenuPage('home');refreshConnectionStatus()}else closeMenu()});
+$('menu-close').addEventListener('click',closeMenu);$('menu-scrim').addEventListener('click',closeMenu);
+document.querySelectorAll('[data-menu-page]').forEach(button=>button.addEventListener('click',()=>showMenuPage(button.dataset.menuPage)));
+document.querySelectorAll('[data-menu-back]').forEach(button=>button.addEventListener('click',()=>showMenuPage('home')));
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('menu-layer').hidden)closeMenu()});
+
 $('settings-button').addEventListener('click',()=>{location.href='/cdn-cgi/access/logout?returnTo='+encodeURIComponent(location.origin)});
 document.querySelectorAll('[data-prompt]').forEach(button=>button.addEventListener('click',()=>sendMessage(button.dataset.prompt)));
 checkStatus();

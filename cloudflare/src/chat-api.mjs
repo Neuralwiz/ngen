@@ -66,6 +66,16 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch, acces
       modelLabel:"Grok · xAI",
       model:env.XAI_MODEL || DEFAULT_MODEL,
       xaiConfigured:typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length >= 16,
+      connections:{
+        github:{
+          ready:typeof env.NGEN_GITHUB_APP_ID==="string"&&!!env.NGEN_GITHUB_APP_ID&&
+            typeof env.NGEN_GITHUB_INSTALLATION_ID==="string"&&!!env.NGEN_GITHUB_INSTALLATION_ID&&
+            typeof env.NGEN_GITHUB_APP_PRIVATE_KEY==="string"&&env.NGEN_GITHUB_APP_PRIVATE_KEY.length>=100,
+        },
+        cloudflare:{
+          ready:env.NGEN_CLOUDFLARE_OAUTH_CONFIGURED==="true",
+        },
+      },
       authenticated:authorized,
       executionToolsConnected:false,
       runtime:{
