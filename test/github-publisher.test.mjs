@@ -137,6 +137,7 @@ test("publisher creates a digest-pinned draft PR only after one-time approval an
   assert.equal(pull.body.base, "main");
   assert.match(pull.body.head, /^ngen\/repair\/work-123-/);
   assert.equal(pull.authorization, "Bearer github_installation_token_for_tests_0123456789");
+  assert.equal(pull.headers.get("x-github-api-version"), "2026-03-10");
   assert.equal(calls.some((call) => call.method === "PUT" || call.path.includes("/merge")), false);
 });
 
