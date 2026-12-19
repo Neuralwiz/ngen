@@ -133,9 +133,16 @@ export function createGitHubAppTokenBroker({
     return payload;
   }
 
-  async function getInstallationToken({ owner, repo } = {}) {
+  async function getInstallationToken({ owner, repo, approvalScopes = [] } = {}) {
     owner = validIdentity(owner, "owner");
     repo = validIdentity(repo, "repository");
+    const allowedScopes = new Set(["github-workflows", "cloudflare-infrastructure", "container-infrastructure", "dependency-manifest"]);
+    if (!Array.isArray(approvalScopes) || approvalScopes.some((scope) => !allowedScopes.has(scope)) ||
+        new Set(approvalScopes).size !== approvalScopes.length) {
+      throw new TypeError("GitHub App token request contains invalid approval scopes");
+    }
+    const permissions = { contents: "write", pull_requests: "write" };
+    if (approvalScopes.includes("github-workflows")) permissions.workflows = "write";
     const jwt = await signedAppJwt();
     const repository = await request("repos/" + owner + "/" + repo, { jwt });
     if (!Number.isSafeInteger(repository?.id) || repository.id < 1) {
@@ -146,7 +153,7 @@ export function createGitHubAppTokenBroker({
       jwt,
       body: {
         repository_ids: [repository.id],
-        permissions: { contents: "write", pull_requests: "write" },
+        permissions,
       },
     });
     if (typeof issued?.token !== "string" || issued.token.length < 20 ||
@@ -157,7 +164,8 @@ export function createGitHubAppTokenBroker({
     if (expiresAt <= now() + 30_000 || expiresAt > now() + 3_700_000) {
       throw new Error("GitHub installation token expiry is outside the expected short-lived window");
     }
-    if (issued.permissions?.contents !== "write" || issued.permissions?.pull_requests !== "write") {
+    if (issued.permissions?.contents !== "write" || issued.permissions?.pull_requests !== "write" ||
+        (permissions.workflows === "write" && issued.permissions?.workflows !== "write")) {
       throw new Error("GitHub installation token lacks the required repository-scoped permissions");
     }
     return Object.freeze({
@@ -166,7 +174,7 @@ export function createGitHubAppTokenBroker({
       repositoryId: repository.id,
       owner,
       repo,
-      permissions: Object.freeze({ contents: "write", pull_requests: "write" }),
+      permissions: Object.freeze({ ...permissions }),
     });
   }
 
