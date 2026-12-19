@@ -94,13 +94,20 @@ export async function buildSpatialHeatmap({
   const observations = events.filter((event) => event.type === "world.spatial_observation");
   if (observations.length > MAX_SAMPLES) throw new Error(`Spatial heatmap exceeds ${MAX_SAMPLES} source samples`);
   const coordinateSystems = new Set();
+  const sampleIds = new Set();
   const cells = new Map();
   let outsideBoundsCount = 0;
   let acceptedSamples = 0;
   for (const event of observations) {
     assertJournalEvent(event, contract.workId);
     const sample = event.payload;
+    exactKeys(sample, ["experimentId", "contractDigest", "sampleId", "worldSnapshotDigest", "frame",
+      "x", "y", "coordinateSystem", "eventKind", "entityId"], "Spatial journal sample");
     assertSampleEnvelope(sample, contract, worldSnapshotDigest);
+    assertId(sample.sampleId, "sampleId");
+    if (sampleIds.has(sample.sampleId)) throw new Error("Spatial sample IDs must be unique within a Work");
+    sampleIds.add(sample.sampleId);
+    if (sample.entityId !== null) assertId(sample.entityId, "entityId");
     if (!Number.isSafeInteger(sample.frame) || sample.frame < 0) throw new Error("Spatial sample frame is invalid");
     assertCoordinates(sample.x, sample.y);
     assertText(sample.coordinateSystem, "coordinateSystem", 80);
@@ -199,10 +206,16 @@ export async function buildPerformanceHeatmap({ store, contract, worldSnapshotDi
   const samples = events.filter((event) => event.type === "world.performance_sample");
   if (samples.length > MAX_SAMPLES) throw new Error(`Performance heatmap exceeds ${MAX_SAMPLES} source samples`);
   const groups = new Map();
+  const sampleIds = new Set();
   for (const event of samples) {
     assertJournalEvent(event, contract.workId);
     const sample = event.payload;
+    exactKeys(sample, ["experimentId", "contractDigest", "sampleId", "worldSnapshotDigest",
+      "frame", "sceneId", "subsystem", "deviceProfile", "frameTimeMs"], "Performance journal sample");
     assertSampleEnvelope(sample, contract, worldSnapshotDigest);
+    assertId(sample.sampleId, "sampleId");
+    if (sampleIds.has(sample.sampleId)) throw new Error("Performance sample IDs must be unique within a Work");
+    sampleIds.add(sample.sampleId);
     if (!Number.isSafeInteger(sample.frame) || sample.frame < 0 ||
         !Number.isFinite(sample.frameTimeMs) || sample.frameTimeMs < 0 || sample.frameTimeMs > 60_000) {
       throw new Error("Performance sample measurements are invalid");
