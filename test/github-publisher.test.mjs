@@ -62,7 +62,7 @@ function mockGitHub({ baseSha = baseCommitSha, baseBlob = baseBlobSha, pullBaseS
     const url = new URL(input);
     const method = init.method || "GET";
     const body = init.body ? JSON.parse(init.body) : null;
-    calls.push({ path: url.pathname, method, body, authorization: new Headers(init.headers).get("authorization") });
+    calls.push({ path: url.pathname, method, body, headers: new Headers(init.headers), authorization: new Headers(init.headers).get("authorization") });
     let payload;
     if (method === "GET" && url.pathname.endsWith("/git/ref/heads/main")) {
       payload = { object: { sha: baseSha } };
