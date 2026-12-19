@@ -306,7 +306,8 @@ export class NgenWorkRuntime {
     try { input = await readJson(request, 16 * 1024); }
     catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
     const keys = ["workId","goal","owner","repo","branch","commitSha","allowedPaths","readOnlyPaths","observePaths","budget"];
-    if (!exactKeys(input, keys) || !validWorkId(input.workId) || request.headers.get("x-ngen-work-id") !== input.workId || typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2000 || !validRepoIdentity(input.owner) || !validRepoIdentity(input.repo) || typeof input.branch !== "string" || !input.branch.trim() || input.branch.length > 256 || /[\r\n\0]/.test(input.branch) || !validGitSha(input.commitSha) || !Array.isArray(input.allowedPaths) || input.allowedPaths.length < 1 || input.allowedPaths.length > 64 || !Array.isArray(input.readOnlyPaths) || input.readOnlyPaths.length > 64 || !Array.isArray(input.observePaths) || input.observePaths.length < 1 || input.observePaths.length > 64 || !input.budget || typeof input.budget !== "object" || Array.isArray(input.budget) || !exactKeys(input.budget, ["maxOperations","maxDurationMs"]) || !Number.isSafeInteger(input.budget.maxOperations) || input.budget.maxOperations < 1 || input.budget.maxOperations > 32 || !Number.isSafeInteger(input.budget.maxDurationMs) || input.budget.maxDurationMs < 1000 || input.budget.maxDurationMs > 120000) return json({ error: "invalid_github_work_request" }, 400);
+    const keysWithoutCommit = keys.filter((key) => key !== "commitSha");
+    if (!(exactKeys(input, keys) || exactKeys(input, keysWithoutCommit)) || !validWorkId(input.workId) || request.headers.get("x-ngen-work-id") !== input.workId || typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2000 || !validRepoIdentity(input.owner) || !validRepoIdentity(input.repo) || typeof input.branch !== "string" || !input.branch.trim() || input.branch.length > 256 || /[\r\n\0]/.test(input.branch) || (input.commitSha !== undefined && !validGitSha(input.commitSha)) || !Array.isArray(input.allowedPaths) || input.allowedPaths.length < 1 || input.allowedPaths.length > 64 || !Array.isArray(input.readOnlyPaths) || input.readOnlyPaths.length > 64 || !Array.isArray(input.observePaths) || input.observePaths.length < 1 || input.observePaths.length > 64 || !input.budget || typeof input.budget !== "object" || Array.isArray(input.budget) || !exactKeys(input.budget, ["maxOperations","maxDurationMs"]) || !Number.isSafeInteger(input.budget.maxOperations) || input.budget.maxOperations < 1 || input.budget.maxOperations > 32 || !Number.isSafeInteger(input.budget.maxDurationMs) || input.budget.maxDurationMs < 1000 || input.budget.maxDurationMs > 120000) return json({ error: "invalid_github_work_request" }, 400);
     const missing = [];
     if (!this.env.NGEN_GITHUB_APP_ID) missing.push("NGEN_GITHUB_APP_ID");
     if (!this.env.NGEN_GITHUB_INSTALLATION_ID) missing.push("NGEN_GITHUB_INSTALLATION_ID");
@@ -331,7 +332,7 @@ export class NgenWorkRuntime {
       const cr = await gateway.fetch(new Request("https://github.internal" + prefix + "/commits/" + encodeURIComponent(input.branch), { headers }));
       if (!cr.ok) return json({ error: "github_commit_lookup_failed", upstreamStatus: cr.status }, 502);
       commit = await cr.json();
-      if (commit.sha !== input.commitSha || !validGitSha(commit.commit?.tree?.sha)) return json({ error: "github_ref_commit_mismatch" }, 409);
+      if (!validGitSha(commit.sha) || (input.commitSha && commit.sha !== input.commitSha) || !validGitSha(commit.commit?.tree?.sha)) return json({ error: "github_ref_commit_mismatch" }, 409);
       const tr = await gateway.fetch(new Request("https://github.internal" + prefix + "/git/trees/" + commit.commit.tree.sha + "?recursive=1", { headers }));
       if (!tr.ok) return json({ error: "github_tree_lookup_failed", upstreamStatus: tr.status }, 502);
       tree = await tr.json();
@@ -350,9 +351,9 @@ export class NgenWorkRuntime {
     }
     files.sort((a,b) => a.path.localeCompare(b.path));
     if (!files.length) return json({ error: "github_source_scope_empty" }, 422);
-    const sourceManifest = { schemaVersion: "ngen.github-source-manifest.v1", owner: input.owner, repo: input.repo, ref: input.branch, commitSha: input.commitSha, treeSha: commit.commit.tree.sha, files, totalBytes };
+    const sourceManifest = { schemaVersion: "ngen.github-source-manifest.v1", owner: input.owner, repo: input.repo, ref: input.branch, commitSha: commit.sha, treeSha: commit.commit.tree.sha, files, totalBytes };
     const sourceDigest = await sha256Hex(canonicalJson(sourceManifest));
-    const sourceProvenance = { kind: "github", owner: input.owner, repo: input.repo, ref: input.branch, commitSha: input.commitSha, treeSha: commit.commit.tree.sha, sourceDigest };
+    const sourceProvenance = { kind: "github", owner: input.owner, repo: input.repo, ref: input.branch, commitSha: commit.sha, treeSha: commit.commit.tree.sha, sourceDigest };
     const workSpec = { workId: input.workId, goal: input.goal.trim(), allowedPaths, readOnlyPaths, observePaths, budget: input.budget, sourceProvenance };
     const approvalSpec = { sourceKind: "github", workSpec, sourceManifest, sourceProvenance, executionCommandIds: [], verificationCommandIds: [], limits: { ...input.budget, maxAttempts: 1, maxDecisions: 1 } };
     const specHash = await sha256Hex(canonicalJson(approvalSpec));
