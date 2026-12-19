@@ -891,6 +891,25 @@ export class NgenWorkRuntime {
           JSON.stringify(prepared.verificationCommandIds) !== JSON.stringify(spec.verificationCommandIds)) {
         throw new Error("github_execution_runtime_prepare_mismatch");
       }
+      await this.appendJournalEvent({
+        eventId: "execution-provider-prepared-" + state.executionSpecHash,
+        type: "work.execution_provider_prepared",
+        payload: {
+          executionSpecHash: state.executionSpecHash,
+          sourceDigest: state.sourceProvenance.sourceDigest,
+          executionCommandIds: spec.executionCommandIds,
+          verificationCommandIds: spec.verificationCommandIds,
+          executionEnabled: true,
+          networkAccess: false,
+          credentialsAccess: false,
+          distinctExecutionAndVerificationProviders: true,
+        },
+      });
+      const current = await this.ctx.storage.get("work-state");
+      if (current?.status !== "EXECUTION_APPROVED_STARTING" ||
+          current.executionSpecHash !== state.executionSpecHash) {
+        throw new Error("github_execution_approval_no_longer_current");
+      }
       const runResponse = await port.fetch("http://container/run", {
         method: "POST",
         headers: { authorization: "Bearer " + state.bridgeToken, "content-type": "application/json" },
