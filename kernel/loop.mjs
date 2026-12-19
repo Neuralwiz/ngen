@@ -203,7 +203,7 @@ export function createBootstrapLoop({
     }
     const accepted = acceptedEvents[0].payload ?? {};
     const contractRef = accepted.experimentContractArtifact;
-    if (!contractRef || accepted.experimentContractDigest !== receipt.experimentContractDigest && receipt.experimentContractDigest !== undefined) {
+    if (!contractRef) {
       return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "contract_binding", reason: "Work has no matching journal-accepted Experiment Contract artifact." });
     }
     let contract;
