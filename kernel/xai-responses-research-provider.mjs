@@ -70,6 +70,10 @@ function validatePayload(payload) {
       !Array.isArray(payload.limitations) || payload.limitations.length > 12) {
     throw new TypeError("xAI research output exceeds its bounded schema");
   }
+  const sourceUrls = payload.sources.map((source) => {
+    try { return new URL(source.url).href; } catch { return source.url; }
+  });
+  if (new Set(sourceUrls).size !== sourceUrls.length) throw new TypeError("xAI output contains duplicate source URLs");
   payload.sources.forEach((source, index) => {
     exactKeys(source, ["url", "title", "excerpt"], `sources[${index}]`);
     assertText(source.url, `sources[${index}].url`, 2_000);
@@ -180,7 +184,7 @@ export function createXaiResponsesResearchProvider({
           const citation = citationMap.get(canonicalUrl);
           if (!citation) throw new Error("xAI output referenced a URL absent from the provider citation list");
           if (!withinDomain(url.hostname, allowedDomains)) throw new Error("xAI returned a source outside the authorized domain scope");
-          const sourceId = `src-${sha256(canonicalUrl).slice(0, 32)}`;
+          const sourceId = `src-${sha256(`${task.taskId}:${canonicalUrl}:${sha256(source.excerpt)}`).slice(0, 32)}`;
           sourceMap.set(canonicalUrl, sourceId);
         }
         const sources = payload.sources.map((source) => {
