@@ -278,7 +278,7 @@ export class NgenBrowserSession {
           provider: "cloudflare.browser-run",
           hostname: state.hostname,
           mode: "live-view",
-          instructions: input.instructions.trim(),
+          instructionProvided: true,
         });
         await this.ctx.storage.put("browser-session", next);
       }
@@ -315,7 +315,6 @@ export class NgenBrowserSession {
         verification: "pending_agent_verification",
         lastPageTitle: typeof target.title === "string" ? target.title.slice(0, 180) : "",
       };
-      await this.ctx.storage.put("browser-session", next);
       await this.appendJournal(workId, input.outcome === "done" ? "browser.handoff.returned" : "browser.handoff.blocked", {
         provider: "cloudflare.browser-run",
         hostname: state.hostname,
@@ -323,6 +322,7 @@ export class NgenBrowserSession {
         operatorConfirmed: input.outcome === "done",
         verification: "pending_agent_verification",
       });
+      await this.ctx.storage.put("browser-session", next);
       return json({
         ...publicState(next, target),
         resumedSameSession: true,
@@ -351,12 +351,12 @@ export class NgenBrowserSession {
         return json({ ...publicState(closing), closed: false, closureVerified: false }, 202);
       }
       const closed = { ...state, state: "CLOSED", sessionId: null, closedAt: nowIso() };
-      await this.ctx.storage.put("browser-session", closed);
       await this.appendJournal(workId, "browser.session.closed", {
         provider: "cloudflare.browser-run",
         hostname: state.hostname,
         closureVerified: true,
       });
+      await this.ctx.storage.put("browser-session", closed);
       return json({ ...publicState(closed), closed: true, closureVerified: true });
     } catch {
       return json({ error: "browser_closure_unverified", closed: false, closureVerified: false }, 503);
