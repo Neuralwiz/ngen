@@ -37,6 +37,9 @@
   "version_metadata": {
     "binding": "CF_VERSION_METADATA"
   },
+  "browser": {
+    "binding": "NGEN_BROWSER"
+  },
   "r2_buckets": [
     {
       "binding": "NGEN_SNAPSHOTS",
@@ -90,6 +93,10 @@
       {
         "name": "NGEN_WORK_RUNTIME",
         "class_name": "NgenWorkRuntime"
+      },
+      {
+        "name": "NGEN_BROWSER_SESSIONS",
+        "class_name": "NgenBrowserSession"
       }
     ]
   },
@@ -107,6 +114,10 @@
       "storage": "sqlite"
     },
     "NgenWorkRuntime": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "NgenBrowserSession": {
       "type": "durable-object",
       "storage": "sqlite"
     }
