@@ -193,6 +193,10 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, runtime.getAgentSnapshot());
     }
 
+    if (request.method === "GET" && url.pathname === "/world") {
+      return sendJson(response, 200, runtime.getWorldSnapshot());
+    }
+
     if (request.method === "POST" && ["/observe", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
       let payload;
       try { payload = JSON.parse(body.toString("utf8")); }
