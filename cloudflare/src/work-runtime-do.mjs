@@ -848,6 +848,7 @@ export class NgenWorkRuntime {
           sourceDigest: state.sourceProvenance.sourceDigest,
           executionCommandIds: spec.executionCommandIds,
           verificationCommandIds: spec.verificationCommandIds,
+          commandContracts: spec.commandContracts,
           executionEnabled: true,
           networkAccess: false,
           credentialsAccess: false,
@@ -930,6 +931,7 @@ export class NgenWorkRuntime {
       await this.appendJournalEvent({
         eventId: "execution-provider-prepared-" + state.executionSpecHash,
         type: "work.execution_provider_prepared",
+        at: state.executionApprovedAt,
         payload: {
           executionSpecHash: state.executionSpecHash,
           sourceDigest: state.sourceProvenance.sourceDigest,
