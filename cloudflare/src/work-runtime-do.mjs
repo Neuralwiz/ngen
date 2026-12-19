@@ -798,12 +798,19 @@ export class NgenWorkRuntime {
                 fileCount: verification.fileCount,
                 totalBytes: verification.totalBytes,
                 summary: readBackReport.summary,
+                analysis: {
+                  method: readBackReport.analysis?.method ?? null,
+                  status: readBackReport.analysis?.status ?? "missing",
+                  importEdgeCount: readBackReport.analysis?.importEdges?.length ?? 0,
+                  entrypointCandidateCount: readBackReport.analysis?.entrypointCandidates?.length ?? 0,
+                },
               },
               evidence: { store: "r2", key: evidenceKey, sha256: inspection.reportDigest, byteLength: readBackBytes.byteLength },
               verification: {
                 status: "PASS",
                 verifier: "worker-independent-source-manifest-consistency.v1",
-                checks: ["approved_commit_and_tree", "exact_file_manifest", "file_hash_shape", "read_only_policy", "recomputed_inventory_totals", "r2_readback_digest"],
+                checks: ["approved_commit_and_tree", "exact_file_manifest", "file_hash_shape", "independent_path_classification", "read_only_policy", "recomputed_inventory_totals", "bounded_analysis_references", "r2_readback_digest"],
+                analysisStatus: readBackReport.analysis?.status ?? "missing",
               },
             },
           }),
@@ -824,6 +831,12 @@ export class NgenWorkRuntime {
             fileCount: verification.fileCount,
             totalBytes: verification.totalBytes,
             summary: readBackReport.summary,
+            analysis: {
+              method: readBackReport.analysis?.method ?? null,
+              status: readBackReport.analysis?.status ?? "missing",
+              importEdgeCount: readBackReport.analysis?.importEdges?.length ?? 0,
+              entrypointCandidateCount: readBackReport.analysis?.entrypointCandidates?.length ?? 0,
+            },
             evidenceKey,
             evidenceStore: "r2",
             evidenceReadBackVerified: true,
@@ -1084,20 +1097,18 @@ export class NgenWorkRuntime {
       let integrity = null;
       let status = state.status;
       let verdict = null;
-      if (state.executionSpec && ["RUNNING", "EXECUTION_APPROVAL_RECORDING", "EXECUTION_APPROVED_STARTING", "COMPLETED", "INCONCLUSIVE", "FAILED", "WAITING_OWNER"].includes(state.status)) {
-        try {
-          const journal = await this.readJournalEvents(0);
-          events = journal.events;
-          integrity = journal.integrity;
-          const terminal = terminalFromEvents(events);
-          if (terminal && terminal.status !== state.status) {
-            status = terminal.status;
-            verdict = terminal.verdict;
-            await this.updateState({ status, verdict });
-          } else if (terminal) verdict = terminal.verdict;
-        } catch {
-          return json({ workId: state.workId, status: state.status, journal: "unavailable" }, 503);
-        }
+      try {
+        const journal = await this.readJournalEvents(0);
+        events = journal.events;
+        integrity = journal.integrity;
+        const terminal = terminalFromEvents(events);
+        if (state.executionSpec && terminal && terminal.status !== state.status) {
+          status = terminal.status;
+          verdict = terminal.verdict;
+          await this.updateState({ status, verdict });
+        } else if (terminal) verdict = terminal.verdict;
+      } catch {
+        return json({ workId: state.workId, status: state.status, journal: "unavailable" }, 503);
       }
       return json({
         workId: state.workId, status, verdict,
@@ -1111,7 +1122,7 @@ export class NgenWorkRuntime {
           totalBytes: state.sourceManifest.totalBytes,
           materialized: Boolean(state.materializedAt),
           materializedAt: state.materializedAt ?? null,
-          inspected: Boolean(state.inspectedAt),
+          inspected: Boolean(state.inspectedAt && state.inspection?.evidenceReadBackVerified === true && state.inspection?.verificationStatus === "PASS"),
           inspectedAt: state.inspectedAt ?? null,
           inspection: state.inspection ?? null,
         },

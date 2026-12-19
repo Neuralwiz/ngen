@@ -102,10 +102,83 @@ function summarizePackageManifest(filePath, bytes) {
       nodeEngine: typeof value.engines?.node === "string" ? value.engines.node.slice(0, 80) : null,
       scriptNames: scripts,
       dependencyCount,
+      dependencies: Object.fromEntries(
+        ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
+          .flatMap((key) => Object.entries(value[key] && typeof value[key] === "object" && !Array.isArray(value[key]) ? value[key] : {}))
+          .sort(([a], [b]) => a.localeCompare(b))
+          .slice(0, 250)
+          .map(([name, version]) => [name, typeof version === "string" ? version.slice(0, 120) : "[non-string]"]),
+      ),
+      main: typeof value.main === "string" ? value.main.slice(0, 240) : null,
+      module: typeof value.module === "string" ? value.module.slice(0, 240) : null,
+      bin: typeof value.bin === "string" ? value.bin.slice(0, 240) : value.bin && typeof value.bin === "object" ? Object.keys(value.bin).sort().slice(0, 40) : null,
     };
   } catch {
     return { path: filePath, parseStatus: "invalid_json" };
   }
+}
+
+function resolveLocalImport(importer, specifier, knownPaths) {
+  if (!specifier.startsWith(".")) return [];
+  const base = path.posix.normalize(path.posix.join(path.posix.dirname(importer), specifier));
+  const candidates = [base, ...[".mjs", ".cjs", ".js", ".jsx", ".ts", ".tsx", ".json"].map((ext) => base + ext),
+    ...["index.mjs", "index.cjs", "index.js", "index.ts", "index.tsx"].map((name) => path.posix.join(base, name))];
+  return [...new Set(candidates.filter((candidate) => knownPaths.has(candidate)))].sort();
+}
+
+function analyzeStaticSource(filePath, bytes, knownPaths) {
+  const text = bytes.toString("utf8");
+  if (text.includes("\0") || text.includes("\uFFFD")) return [];
+  const extension = extensionOf(filePath);
+  const edges = [];
+  const add = (specifier, kind) => {
+    if (typeof specifier !== "string" || !specifier || specifier.length > 512) return;
+    edges.push({
+      from: filePath, specifier, kind,
+      resolution: specifier.startsWith(".") ? "relative-candidate" : "external-or-builtin",
+      resolvedPaths: resolveLocalImport(filePath, specifier, knownPaths),
+    });
+  };
+  if ([".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"].includes(extension)) {
+    const patterns = [
+      { re: /\bimport\s+(?:[^"'()]*?\s+from\s*)?["']([^"']+)["']/g, kind: "static-import" },
+      { re: /\bexport\s+[^"']*?\s+from\s*["']([^"']+)["']/g, kind: "re-export" },
+      { re: /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g, kind: "dynamic-import-literal" },
+      { re: /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g, kind: "commonjs-require" },
+    ];
+    for (const { re, kind } of patterns) for (const match of text.matchAll(re)) add(match[1], kind);
+  } else if (extension === ".py") {
+    for (const match of text.matchAll(/^\s*(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_.]+))/gm)) add(match[1] ?? match[2], "python-import");
+  } else if (extension === ".go") {
+    for (const match of text.matchAll(/\bimport\s+(?:\w+\s+)?["']([^"']+)["']/g)) add(match[1], "go-import");
+  }
+  return edges;
+}
+
+function candidateEntrypoints(files, packageManifests) {
+  const paths = new Set(files.map((file) => file.path));
+  const candidates = new Map();
+  const add = (filePath, reason) => {
+    if (typeof filePath === "string" && paths.has(filePath)) {
+      const current = candidates.get(filePath) ?? [];
+      current.push(reason);
+      candidates.set(filePath, current);
+    }
+  };
+  for (const file of files) {
+    if (/(^|\/)(index|main|app|server|cli)\.(mjs|cjs|js|jsx|ts|tsx|py|go|rs)$/.test(file.path)) add(file.path, "conventional-entrypoint-filename");
+  }
+  for (const manifest of packageManifests) {
+    for (const field of ["main", "module"]) {
+      const value = manifest[field];
+      if (typeof value === "string") {
+        const normalized = path.posix.normalize(path.posix.join(path.posix.dirname(manifest.path), value));
+        add(normalized, "package-json-" + field);
+        if (!path.posix.extname(normalized)) for (const ext of [".mjs", ".cjs", ".js", ".ts"]) add(normalized + ext, "package-json-" + field);
+      }
+    }
+  }
+  return [...candidates].sort(([a], [b]) => a.localeCompare(b)).map(([filePath, reasons]) => ({ path: filePath, reasons: [...new Set(reasons)].sort() }));
 }
 
 /**
@@ -131,6 +204,8 @@ export async function inspectGitHubWorkspace({ workspace, workId, maxFiles = MAX
   const topLevel = new Set();
   const packageManifests = [];
   const files = [];
+  const knownPaths = new Set(entries.map((entry) => entry.path));
+  const importEdges = [];
 
   for (const entry of entries) {
     totalBytes += entry.byteLength;
@@ -145,6 +220,7 @@ export async function inspectGitHubWorkspace({ workspace, workId, maxFiles = MAX
     topLevel.add(entry.path.split("/")[0]);
     const packageManifest = summarizePackageManifest(entry.path, bytes);
     if (packageManifest) packageManifests.push(packageManifest);
+    importEdges.push(...analyzeStaticSource(entry.path, bytes, knownPaths));
     files.push({
       path: entry.path,
       byteLength: entry.byteLength,
@@ -185,6 +261,15 @@ export async function inspectGitHubWorkspace({ workspace, workId, maxFiles = MAX
       languageCounts: sortedCounts(languages),
       categoryCounts: sortedCounts(categories),
       packageManifests,
+      testFiles: files.filter((file) => file.category === "test").map((file) => file.path),
+      configurationFiles: files.filter((file) => file.category === "configuration").map((file) => file.path),
+    },
+    analysis: {
+      method: "bounded-static-pattern-scan.v1",
+      status: "HEURISTIC_NOT_EXECUTED",
+      importEdges: importEdges.sort((a, b) => a.from.localeCompare(b.from) || a.specifier.localeCompare(b.specifier) || a.kind.localeCompare(b.kind)),
+      entrypointCandidates: candidateEntrypoints(files, packageManifests),
+      limitations: ["regex-based parsing; not a language-complete parser", "relative import resolution is candidate-only", "external packages are not installed or executed", "findings require independent source-level confirmation"],
     },
     files,
   };
