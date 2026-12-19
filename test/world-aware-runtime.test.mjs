@@ -80,11 +80,15 @@ test("agent collective rebuilds agents, tasks, leases and settlements from journ
   const j = journal();
   const first = createAgentCollective({ workId: "work-restore", appendEvent: j.appendEvent });
   await first.registerAgent({ agentId: "scout-1", role: "scout", capabilities: ["web.read"] });
+  await first.registerAgent({ agentId: "builder-1", role: "builder", capabilities: ["code.read"] });
   await first.createTask({ taskId: "inspect", title: "Inspect target", requiredCapabilities: ["web.read"], resourceKeys: ["browser:session"] });
+  await first.sendMessage({ messageId: "handoff-1", from: "scout-1", to: "builder-1", taskId: "inspect", kind: "handoff", body: "The dashboard route renders a stale title." });
   const lease = await first.leaseTask({ taskId: "inspect", agentId: "scout-1" });
   const restored = createAgentCollective({ workId: "work-restore", appendEvent: j.appendEvent }).restore(j.events);
   assert.equal(restored.snapshot().agents.length, 1);
   assert.equal(restored.snapshot().tasks[0].state, "leased");
+  assert.equal(restored.contextSnapshot().messages[0].trust, "untrusted-data");
+  assert.match(restored.contextSnapshot().messages[0].bodyPreview, /stale title/);
   await assert.rejects(restored.leaseTask({ taskId: "inspect", agentId: "scout-1" }), /active lease/);
   await restored.settleTask({ taskId: "inspect", agentId: "scout-1", leaseId: lease.leaseId, fence: lease.fence, status: "completed", report: "Verified." });
   const again = createAgentCollective({ workId: "work-restore", appendEvent: j.appendEvent }).restore(j.events);
