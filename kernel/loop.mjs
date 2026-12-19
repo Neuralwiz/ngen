@@ -113,6 +113,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
     const grant = await gate.beginWork({
       workId: work.id,
       allowedPaths: work.allowedPaths,
+      readOnlyPaths: work.readOnlyPaths ?? [],
       commandIds: [...new Set([...executionCommandIds, ...verificationCommandIds])],
       executionCommandIds,
       verificationCommandIds,
