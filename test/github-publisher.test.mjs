@@ -250,3 +250,12 @@ test("publisher reports inconclusive if the PR exists but its journal receipt ca
   assert.equal(result.status, "INCONCLUSIVE");
   assert.equal(result.pullRequestNumber, 7);
 });
+
+
+test("GitHub publisher rejects non-canonical API origins before sending an installation token", () => {
+  assert.throws(() => createGitHubPublisher({
+    token: "ghs_" + "a".repeat(32),
+    apiBaseUrl: "https://attacker.example/",
+    fetchImpl: async () => { throw new Error("must not send installation token"); },
+  }), /canonical api\\.github\\.com HTTPS origin/i);
+});
