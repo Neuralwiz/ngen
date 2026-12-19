@@ -41,6 +41,7 @@ The stacked implementation work is being consolidated in [draft PR #32](https://
 - `kernel/exploit-receipt.mjs`: content-bound ExploitReceipt claims, artifact read-back verification, persistence into the existing Work journal, trusted adjudication and regression-resolution records.
 - `kernel/research-bundle.mjs`, `kernel/research-mesh.mjs` and `kernel/xai-responses-research-provider.mjs`: bounded parallel research, source-linked immutable bundles and an xAI Responses API web-search adapter. The Work loop can consume a read-back-verified bundle only after trusted domain/concurrency authorization; live xAI credentials and deployed integration are not yet configured.
 - `terminal.run` in `kernel/loop.mjs`: typed inspect/test/replay operations bound to trusted command-registry metadata, with journaled lifecycle events and output artifacts. Initial presets are syntax check, Node tests and bootstrap replay; this is deliberately not a free-form shell or live terminal UI.
+- `kernel/experiment-contract.mjs`: immutable Work/Experiment/target binding for paths, domains, command grants, provider identities, execution budgets, holdout identities and fail-closed stop conditions. The Research-to-Work handoff reads this contract back before execution.
 
 The latest stacked CI run for PR #30 passed the Node test suite and bootstrap demo. PR #31 will run the full chain against `main`.
 
