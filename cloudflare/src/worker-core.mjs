@@ -241,9 +241,9 @@ export default {
       return forwardWorkRuntime(stub, "/" + workReadMatch[2], "GET", workId, env.NGEN_OPERATOR_TOKEN);
     }
 
-    const worldAgentMatch = /^\/api\/work\/([^/]+)\/(observe|agents|agents\/register|agents\/tasks|agents\/lease|agents\/settle|agents\/message)$/.exec(url.pathname);
+    const worldAgentMatch = /^\/api\/work\/([^/]+)\/(observe|world|agents|agents\/register|agents\/tasks|agents\/lease|agents\/settle|agents\/message)$/.exec(url.pathname);
     if (worldAgentMatch && (((worldAgentMatch[2] === "agents" || worldAgentMatch[2] === "world") && request.method === "GET") ||
-        (worldAgentMatch[2] !== "agents" && request.method === "POST"))) {
+        (["observe", "agents/register", "agents/tasks", "agents/lease", "agents/settle", "agents/message"].includes(worldAgentMatch[2]) && request.method === "POST"))) {
       const authError = await authorizeOperator(request, env);
       if (authError) return authError;
       let workId;
