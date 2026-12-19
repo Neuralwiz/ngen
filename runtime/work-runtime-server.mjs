@@ -2,12 +2,22 @@ import { createServer } from "node:http";
 import { mkdir, rm, cp, copyFile } from "node:fs/promises";
 import path from "node:path";
 import { createWorkRuntime } from "./work-runtime.mjs";
+import { createGitHubWorkspaceBootstrap } from "./github-workspace-bootstrap.mjs";
 import { isAuthorizedGatewayRequest } from "../cloudflare/work-journal-protocol.mjs";
 
 const PORT = 8080;
 const WORK_ID = process.env.NGEN_WORK_ID;
 const BRIDGE_TOKEN = process.env.NGEN_WORK_BRIDGE_TOKEN;
 const FIXTURE_ID = process.env.NGEN_WORK_FIXTURE_ID;
+const WORK_MODE = process.env.NGEN_WORK_MODE || "fixture";
+const SOURCE_OWNER = process.env.NGEN_SOURCE_OWNER;
+const SOURCE_REPO = process.env.NGEN_SOURCE_REPO;
+const SOURCE_BRANCH = process.env.NGEN_SOURCE_BRANCH;
+const SOURCE_COMMIT_SHA = process.env.NGEN_SOURCE_COMMIT_SHA;
+const SOURCE_EXPECTED_DIGEST = process.env.NGEN_SOURCE_EXPECTED_DIGEST;
+const SOURCE_ALLOWED_PATHS = JSON.parse(process.env.NGEN_SOURCE_ALLOWED_PATHS || "[]");
+const SOURCE_READ_ONLY_PATHS = JSON.parse(process.env.NGEN_SOURCE_READ_ONLY_PATHS || "[]");
+let githubWorkspace = null;
 const MODEL = process.env.NGEN_MODEL || "grok-4-1-fast-reasoning";
 const WORKSPACE_ROOT = process.env.NGEN_WORK_ROOT || "/workspace";
 const CONTROL_PLANE_ORIGIN = process.env.NGEN_CONTROL_PLANE_ORIGIN || "https://ngen.cryptchat.chat";
@@ -56,7 +66,23 @@ function exactKeys(value, expected) {
 }
 
 async function prepareWorkspace() {
-  if (FIXTURE_ID !== "bola-api") throw new Error("unsupported_fixture");
+  if (WORK_MODE === "github-source") {
+    if (!Array.isArray(SOURCE_ALLOWED_PATHS) || !Array.isArray(SOURCE_READ_ONLY_PATHS) ||
+        SOURCE_ALLOWED_PATHS.length < 1 || SOURCE_ALLOWED_PATHS.length > 64 ||
+        SOURCE_READ_ONLY_PATHS.length > 64 ||
+        typeof SOURCE_EXPECTED_DIGEST !== "string" || !/^[a-f0-9]{64}$/.test(SOURCE_EXPECTED_DIGEST)) {
+      throw new Error("github_source_configuration_invalid");
+    }
+    githubWorkspace = await createGitHubWorkspaceBootstrap({
+      owner: SOURCE_OWNER, repo: SOURCE_REPO, branch: SOURCE_BRANCH,
+      commitSha: SOURCE_COMMIT_SHA, workId: WORK_ID, bridgeToken: BRIDGE_TOKEN,
+      includePaths: [...SOURCE_ALLOWED_PATHS, ...SOURCE_READ_ONLY_PATHS],
+      expectedSourceDigest: SOURCE_EXPECTED_DIGEST,
+      workspaceParent: WORKSPACE_ROOT,
+    });
+    return;
+  }
+  if (WORK_MODE !== "fixture" || FIXTURE_ID !== "bola-api") throw new Error("unsupported_fixture");
   await rm(WORKSPACE_ROOT, { recursive: true, force: true });
   await mkdir(WORKSPACE_ROOT, { recursive: true });
   const fixtureSource = "/app/fixtures/security/bola-api";
@@ -120,10 +146,10 @@ if (typeof WORK_ID !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(WORK_ID) ||
 }
 
 await prepareWorkspace();
-const runtime = createRuntime();
-const providerStatus = await runtime.status();
+const runtime = WORK_MODE === "github-source" ? null : createRuntime();
+const providerStatus = runtime ? await runtime.status() : null;
 
-let runState = "READY";
+let runState = WORK_MODE === "github-source" ? "SOURCE_READY" : "READY";
 let runSummary = null;
 let runPromise = null;
 
@@ -138,13 +164,24 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://container");
 
     if (request.method === "GET" && url.pathname === "/health") {
-      return sendJson(response, 200, { ok: true, ready: true, workId: WORK_ID, fixtureId: FIXTURE_ID });
+      return sendJson(response, 200, { ok: true, ready: true, workId: WORK_ID, mode: WORK_MODE, ...(WORK_MODE === "github-source" ? { sourceProvenance: githubWorkspace.sourceProvenance } : { fixtureId: FIXTURE_ID }) });
+    }
+
+    if (request.method === "GET" && url.pathname === "/source/status") {
+      if (WORK_MODE !== "github-source" || !githubWorkspace) return sendJson(response, 404, { error: "github_source_not_loaded" });
+      return sendJson(response, 200, {
+        workId: WORK_ID, ready: true, readOnly: true, executionEnabled: false,
+        sourceProvenance: githubWorkspace.sourceProvenance,
+        sourceManifestDigest: githubWorkspace.sourceManifestDigest,
+        fileCount: githubWorkspace.workspace.fileCount,
+        totalBytes: githubWorkspace.workspace.totalBytes,
+      });
     }
 
     if (request.method === "GET" && url.pathname === "/status") {
       return sendJson(response, 200, {
         workId: WORK_ID,
-        fixtureId: FIXTURE_ID,
+        ...(WORK_MODE === "github-source" ? { mode: WORK_MODE, sourceProvenance: githubWorkspace.sourceProvenance, sourceManifestDigest: githubWorkspace.sourceManifestDigest, fileCount: githubWorkspace.workspace.fileCount, totalBytes: githubWorkspace.workspace.totalBytes } : { fixtureId: FIXTURE_ID }),
         runState,
         runSummary,
         providerStatus,
@@ -152,6 +189,7 @@ const server = createServer(async (request, response) => {
     }
 
     if (request.method === "POST" && url.pathname === "/run") {
+      if (!runtime) return sendJson(response, 409, { error: "github_source_mode_is_read_only" });
       if (runPromise) return sendJson(response, 409, { error: "work_already_started", runState });
       let payload;
       try { payload = JSON.parse(body.toString("utf8")); }
@@ -190,14 +228,17 @@ const server = createServer(async (request, response) => {
     }
 
     if (request.method === "GET" && url.pathname === "/agents") {
+      if (!runtime) return sendJson(response, 409, { error: "github_source_mode_is_read_only" });
       return sendJson(response, 200, runtime.getAgentSnapshot());
     }
 
     if (request.method === "GET" && url.pathname === "/world") {
+      if (!runtime) return sendJson(response, 409, { error: "github_source_mode_is_read_only" });
       return sendJson(response, 200, runtime.getWorldSnapshot());
     }
 
     if (request.method === "POST" && ["/observe", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
+      if (!runtime) return sendJson(response, 409, { error: "github_source_mode_is_read_only" });
       let payload;
       try { payload = JSON.parse(body.toString("utf8")); }
       catch { return sendJson(response, 400, { error: "invalid_json" }); }

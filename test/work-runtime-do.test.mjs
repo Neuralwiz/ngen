@@ -34,6 +34,10 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
           proxiedPaths.push(pathname);
           if (pathname === "/health") return Response.json({ ready: true, workId });
           if (pathname === "/status") return Response.json({ workId, runState: runtimeState });
+          if (pathname === "/source/status") {
+            const state = values.get("work-state");
+            return Response.json({ workId, ready: true, readOnly: true, executionEnabled: false, sourceProvenance: state.sourceProvenance, sourceManifestDigest: state.sourceProvenance.sourceDigest, fileCount: state.sourceManifest.files.length, totalBytes: state.sourceManifest.totalBytes });
+          }
           if (pathname === "/run") return new Response(JSON.stringify({ accepted: true }), { status: 202 });
           return Response.json({ error: "not_found" }, { status: 404 });
         },
@@ -152,11 +156,21 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
     workId, approvalId: approval.approvalId, specHash: approval.specHash,
   }));
   assert.equal(approved.status, 202);
-  assert.deepEqual(await approved.json(), {
-    workId, status: "SOURCE_APPROVED", accepted: true, executionStarted: false,
-  });
-  assert.equal(h.values.get("work-state").status, "SOURCE_APPROVED");
-  assert.equal(h.startOptions, undefined);
+  assert.equal((await approved.json()).status, "APPROVED_STARTING");
+  await Promise.all(h.background);
+  assert.equal(h.values.get("work-state").status, "SOURCE_MATERIALIZED");
+  assert.equal(h.startOptions.enableInternet, false);
+  assert.equal(h.startOptions.env.NGEN_WORK_MODE, "github-source");
+  assert.equal(h.startOptions.env.NGEN_SOURCE_COMMIT_SHA, "a".repeat(40));
+  assert.equal(h.startOptions.env.NGEN_SOURCE_EXPECTED_DIGEST, state.sourceProvenance.sourceDigest);
+  assert.equal("NGEN_MODEL" in h.startOptions.env, false);
+  assert.deepEqual(h.intercepts.map((item) => item.host), ["github.internal"]);
+  assert.ok(h.exportProps.some((entry) => entry.name === "GitHubReadGateway"));
+  const status = await h.runtime.fetch(apiRequest("/status", "GET"));
+  const statusPayload = await status.json();
+  assert.equal(statusPayload.status, "SOURCE_MATERIALIZED");
+  assert.equal(statusPayload.source.materialized, true);
+  assert.equal(statusPayload.source.commitSha, "a".repeat(40));
 });
 
 test("GitHub source preparation rejects branch movement and overlapping scopes", async () => {
