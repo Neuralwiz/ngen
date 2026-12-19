@@ -269,7 +269,7 @@ export function createBootstrapLoop({
             protectedPaths: grant.protectedPaths ?? [],
             snapshotLimits: grant.snapshotLimits ?? {},
             sourceProvenance: work.sourceProvenance ?? null,
-            budget: work.budget ?? {},
+            budget: workBudget,
             experimentContractDigest: experimentContract?.digest ?? null,
             experimentContractArtifact: experimentContractArtifact ?? null,
             researchPlanDigest: researchEvents.find((event) => event.type === "research.plan_locked")?.payload.planDigest ?? null,
