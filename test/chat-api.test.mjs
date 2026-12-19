@@ -73,3 +73,22 @@ test("chat maps upstream auth and rate-limit errors to safe public errors",async
     assert.equal((await response.json()).error,expected);
   }
 });
+
+test("chat status reports configured container and R2 bindings without claiming a Work runtime", async () => {
+  const binding = { idFromName: () => "test" };
+  const response = await handleChatRequest(
+    new Request("https://ngen.test/api/chat/status"),
+    {
+      NGEN_EXECUTION: binding,
+      NGEN_VERIFICATION: binding,
+      NGEN_SNAPSHOTS: {},
+      NGEN_SNAPSHOT_INGEST_TOKEN: token,
+    },
+  );
+  const body = await response.json();
+  assert.equal(body.runtime.executionProviderConfigured, true);
+  assert.equal(body.runtime.verificationProviderConfigured, true);
+  assert.equal(body.runtime.snapshotStoreConfigured, true);
+  assert.equal(body.runtime.workKernelConnected, false);
+  assert.equal(body.executionToolsConnected, false);
+});
