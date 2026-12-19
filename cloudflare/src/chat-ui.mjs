@@ -423,7 +423,11 @@ async function showResumedGitHubApproval(workId) {
       return true;
     }
     if(result.status==='AWAITING_CONNECTION') {
-      addEvent('GitHub task still waiting','The original task remains checkpointed and is waiting for GitHub authorization.','active');
+      if(result.connection?.provider==='github') {
+        addEvent('GitHub connected; task resume needs attention','Access is saved, but source inspection did not resume. Check that the selected GitHub installation includes '+(result.source?.owner+'/'+result.source?.repo||'the target repository')+'.','done');
+      } else {
+        addEvent('GitHub task still waiting','The original task remains checkpointed and is waiting for GitHub authorization.','active');
+      }
       return false;
     }
     addEvent('GitHub task resume needs review','NGEN connected GitHub, but the original task did not return an approval preview. Current state: '+result.status+'.','done');
