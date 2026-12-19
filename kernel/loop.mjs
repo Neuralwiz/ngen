@@ -216,7 +216,7 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
               source: "work-gate",
               subject: "file-" + sha256(file.path).slice(0, 32),
               confidence: 1,
-              trust: "observed",
+              trust: "untrusted",
               payload: {
                 path: file.path,
                 sha256: file.sha256,
@@ -350,7 +350,7 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
               await worldObserver.record({
                 kind: "terminal.command", source: "execution-gate",
                 subject: "command-" + sha256(operation.commandId).slice(0, 32),
-                confidence: 0.5, trust: "observed",
+                confidence: 0.5, trust: "untrusted",
                 payload: { commandId: operation.commandId, outcome: "inconclusive", error: reason },
               });
             }
@@ -427,7 +427,7 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
               kind: "terminal.command", source: "execution-gate",
               subject: "command-" + sha256(operation.commandId).slice(0, 32),
               confidence: outcome === "completed" ? 1 : 0.5,
-              trust: "observed",
+              trust: "untrusted",
               payload: {
                 commandId: operation.commandId, outcome, exitCode: result.exitCode,
                 timedOut: result.timedOut, spawnError: result.spawnError,
