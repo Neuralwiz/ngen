@@ -17,6 +17,6 @@
     "cloudflare:dry-run": "npx --yes wrangler@4.172.1 deploy --dry-run --outdir .wrangler/deploy-dry-run --config cloudflare/wrangler.jsonc",
     "cloudflare:deploy": "npx --yes wrangler@4.172.1 deploy --config cloudflare/wrangler.jsonc",
     "cloudflare:preview-dry-run": "npx --yes wrangler@4.172.1 deploy --dry-run --outdir .wrangler/preview-dry-run --config cloudflare/wrangler.preview.jsonc",
-    "cloudflare:deploy-preview": "npx --yes wrangler@4.172.1 deploy --config cloudflare/wrangler.preview.jsonc"
+    "cloudflare:deploy-preview": "npx --yes wrangler@4.172.1 preview --config cloudflare/wrangler.preview.jsonc"
   }
 }
