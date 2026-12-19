@@ -254,7 +254,7 @@ export default {
       if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
       let body;
       if (request.method === "POST") {
-        try { body = await readBoundedJson(request); }
+        try { body = await readBoundedJson(request, worldAgentMatch[2] === "observe" ? 256 * 1024 : 32 * 1024); }
         catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
       }
       return forwardWorkRuntime(stub, "/" + worldAgentMatch[2], request.method, workId, env.NGEN_OPERATOR_TOKEN, body);
