@@ -34,6 +34,11 @@ test("console exposes explicit synthetic and GitHub source approval paths", () =
   assert.match(CHAT_JS, /followGitHubInspection/);
   assert.match(CHAT_JS, /SOURCE_INSPECTED/);
   assert.match(CHAT_JS, /R2 SHA-256/);
+  assert.ok(CHAT_JS.includes('/prepare-execution'));
+  assert.ok(CHAT_JS.includes('/approve-execution'));
+  assert.match(CHAT_JS, /Approve this exact test run/);
+  assert.match(CHAT_JS, /followGitHubExecution/);
+  assert.match(CHAT_JS, /node --test/);
 });
 
 test("served browser JavaScript remains syntactically valid after template rendering", () => {
