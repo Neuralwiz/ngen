@@ -676,3 +676,65 @@ test("GitHub connection work persists a checkpoint and consumes manifest/install
   assert.equal(statusBody.goal, "Connect GitHub");
   assert.equal(statusBody.eventCount, 2);
 });
+
+
+test("GitHub repository work resumes from the same durable checkpoint after App authorization", async () => {
+  const h = makeHarness({ configured: true, githubConnected: false });
+  const request = {
+    workId,
+    goal: "Inspect this repository and identify a reproducible defect.",
+    owner: "acme",
+    repo: "demo",
+    branch: "main",
+    allowedPaths: ["src"],
+    readOnlyPaths: ["docs", "test", "package.json"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+  };
+  const prepared = await h.runtime.fetch(apiRequest("/prepare-github", "POST", request));
+  assert.equal(prepared.status, 202);
+  const pending = await prepared.json();
+  assert.equal(pending.status, "AWAITING_CONNECTION");
+  assert.equal(pending.connectionRequired, true);
+  assert.equal(pending.workId, workId);
+
+  const pendingStatus = await h.runtime.fetch(apiRequest("/status", "GET"));
+  const pendingBody = await pendingStatus.json();
+  assert.equal(pendingBody.status, "AWAITING_CONNECTION");
+  assert.equal(pendingBody.source.pending, true);
+  assert.equal(pendingBody.source.owner, "acme");
+  assert.equal(pendingBody.source.repo, "demo");
+
+  h.connectGitHub();
+  const completed = await h.runtime.fetch(apiRequest("/connection-complete", "POST", {
+    workId,
+    provider: "github",
+    accountLogin: "acme",
+    appSlug: "ngen-agent",
+    installationId: "654321",
+    repositorySelection: "selected",
+  }));
+  assert.equal(completed.status, 201);
+  const approval = await completed.json();
+  assert.equal(approval.status, "AWAITING_APPROVAL");
+  assert.equal(approval.approvalRequired, true);
+  assert.equal(approval.resumed, true);
+  assert.equal(approval.workId, workId);
+  assert.equal(approval.source.commitSha, "a".repeat(40));
+
+  const resumedState = h.values.get("work-state");
+  assert.equal(resumedState.sourceKind, "github");
+  assert.equal(resumedState.status, "AWAITING_APPROVAL");
+  assert.equal(resumedState.connection.accountLogin, "acme");
+
+  const status = await h.runtime.fetch(apiRequest("/status", "GET"));
+  const statusBody = await status.json();
+  assert.equal(statusBody.status, "AWAITING_APPROVAL");
+  assert.equal(statusBody.approvalId, approval.approvalId);
+  assert.equal(statusBody.specHash, approval.specHash);
+  assert.deepEqual(statusBody.scope.writablePaths, ["src"]);
+  assert.deepEqual(statusBody.scope.readOnlyPaths, ["docs", "package.json", "test"]);
+  assert.equal(statusBody.source.branch, "main");
+  assert.equal(statusBody.source.commitSha, "a".repeat(40));
+  assert.deepEqual(h.journalReceipts.map(event => event.type), ["connection.required", "connection.completed"]);
+});
