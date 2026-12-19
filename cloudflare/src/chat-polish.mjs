@@ -13,6 +13,8 @@ button,a,input,textarea{-webkit-tap-highlight-color:transparent}
 button{transition:background-color .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease,transform .16s ease}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:0;box-shadow:var(--focus-ring);border-color:#8eb8ff!important}
 button:disabled{cursor:not-allowed;opacity:.48}
+.live-badge{color:#91a0b4}
+.live-badge i{background:#8eb8ff;box-shadow:none}
 .nav-item:hover,.icon-button:hover,.attach-button:hover{background:var(--surface-hover);border-color:#3a506c;color:var(--text-strong)}
 .new-work:hover{border-color:#668bb9;background:linear-gradient(110deg,#1b2e46,#142235)}
 .prompt-card:focus-visible{outline:0;border-color:#8eb8ff;box-shadow:var(--focus-ring)}
