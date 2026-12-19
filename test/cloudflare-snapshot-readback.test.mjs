@@ -79,10 +79,13 @@ function setup({ tamperBlobRead = false, beforeHandle = null } = {}) {
       audience: "snapshot-store", workId, attemptId, scope,
     });
     headers.set("authorization", "Bearer " + capability);
+    if (body !== undefined && !(body instanceof Uint8Array) && !headers.has("content-type")) {
+      headers.set("content-type", "application/json");
+    }
     const request = new Request(incoming.url, {
       method: incoming.method,
       headers,
-      ...(body === undefined ? {} : { body }),
+      ...(body === undefined ? {} : { body: body instanceof Uint8Array ? body : JSON.stringify(body) }),
     });
     await beforeHandle?.(request);
     const response = await handleSnapshotStoreRequest(request, env) ?? new Response("not found", { status: 404 });
