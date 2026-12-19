@@ -112,6 +112,28 @@ async function acceptContract(store, contract) {
       experimentContractArtifact: contractArtifact,
     },
   });
+  await store.appendEvent({
+    workId: contract.workId,
+    type: "experiment.contract_locked",
+    payload: { experimentId: contract.experimentId, contractDigest: contract.digest, targetDigest: contract.targetDigest, artifactDigest: contractArtifact.digest },
+  });
+}
+
+async function recordProbeStart(store, receipt) {
+  await store.appendEvent({
+    workId: receipt.workId,
+    type: "red.probe_started",
+    payload: {
+      attemptId: receipt.attemptId,
+      redRunId: receipt.redRunId,
+      redProducerId: receipt.redProducerId,
+      redTrustDomain: receipt.redTrustDomain,
+      targetDigest: receipt.targetDigest,
+      scopeDigest: receipt.scopeDigest,
+      harnessDigest: receipt.harnessDigest,
+      commandDefinitionDigest: receipt.commandDefinitionDigest,
+    },
+  });
 }
 
 test("adversarial entrypoint fails closed when independent verifiers are not configured", async (t) => {
@@ -134,6 +156,7 @@ test("adversarial receipt must match the Work-locked target and scope", async (t
     verifyAdjudicationReceipt: async () => ({ status: "passed", receiptDigest: digest("d") }),
   });
   const receipt = await makeReceipt(store, contract, digest("f"));
+  await recordProbeStart(store, receipt);
   const result = await loop.adversarial.handleExploitReceipt(receipt, {
     round: 1,
     maxRounds: 3,
@@ -156,6 +179,7 @@ test("a bound Red claim is paused, independently adjudicated and terminally stop
   await acceptContract(store, contract);
   const scopeDigest = sha256(canonicalJson(contract.scope));
   const receipt = await makeReceipt(store, contract, scopeDigest);
+  await recordProbeStart(store, receipt);
   const verifierReceipt = { schema: "fixture.adjudication.v1", reproduced: true };
   const verifierReceiptDigest = sha256(canonicalJson(verifierReceipt));
   const adjudication = {
