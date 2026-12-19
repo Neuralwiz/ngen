@@ -54,10 +54,10 @@ export function createNgenChatPayload(messages, model = DEFAULT_MODEL) {
   return payload;
 }
 
-export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}) {
+export async function handleChatRequest(request, env, { fetchImpl = fetch, accessAuth = isAuthorizedAccessRequest } = {}) {
   const url = new URL(request.url);
   if (url.pathname === "/api/chat/status" && request.method === "GET") {
-    const authorized = await isAuthorizedOperatorRequest(request,env);
+    const authorized = await accessAuth(request,env);
     if (!authorized && request.headers.has("cf-access-jwt-assertion")) {
       const configured=typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32;
       return json({error:configured?"unauthorized":"operator_auth_not_configured"},configured?401:503);
@@ -90,7 +90,7 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
     });
   }
   if (url.pathname !== "/api/chat" || request.method !== "POST") return null;
-  if (!await isAuthorizedOperatorRequest(request,env)) {
+  if (!await accessAuth(request,env)) {
     const configured=typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32;
     return json({error:configured?"unauthorized":"operator_auth_not_configured"},configured?401:503);
   }
