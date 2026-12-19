@@ -10,7 +10,7 @@ test("premium console layer preserves mobile safe areas and touch sizing", () =>
 });
 
 test("premium console layer includes keyboard focus and reduced-motion support", () => {
-  assert.match(CHAT_POLISH_CSS, /:focus-visible/);
+  assert.match(CHAT_POLISH_CSS, /:focus-visible/);\n  assert.match(CHAT_POLISH_CSS, /\.live-badge\\{color:#91a0b4\\}/);
   assert.match(CHAT_POLISH_CSS, /prefers-reduced-motion:reduce/);
 });
 
