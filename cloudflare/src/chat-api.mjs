@@ -1,3 +1,5 @@
+import { isAuthorizedAccessRequest } from "./access-auth.mjs";
+
 const MAX_REQUEST_BYTES = 64_000;
 const MAX_MESSAGES = 24;
 const MAX_MESSAGE_CHARS = 16_000;
@@ -17,21 +19,8 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
 });
 
-async function digest(value) {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
-}
-
-async function equalSecret(expected, supplied) {
-  if (typeof expected !== "string" || expected.length < 32 || typeof supplied !== "string" || !supplied) return false;
-  const [a,b] = await Promise.all([digest(expected),digest(supplied)]);
-  let diff=0;
-  for(let i=0;i<a.length;i++) diff |= a[i] ^ b[i];
-  return diff === 0;
-}
-
 export async function isAuthorizedOperatorRequest(request, env) {
-  const supplied = request.headers.get("authorization")?.replace(/^Bearer\s+/i,"") ?? "";
-  return equalSecret(env.NGEN_OPERATOR_TOKEN,supplied);
+  return isAuthorizedAccessRequest(request, env);
 }
 
 export function validateChatMessages(messages) {
@@ -65,12 +54,11 @@ export function createNgenChatPayload(messages, model = DEFAULT_MODEL) {
   return payload;
 }
 
-export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}) {
+export async function handleChatRequest(request, env, { fetchImpl = fetch, accessAuth = isAuthorizedAccessRequest } = {}) {
   const url = new URL(request.url);
   if (url.pathname === "/api/chat/status" && request.method === "GET") {
-    const supplied = request.headers.get("authorization");
-    const authorized = supplied ? await isAuthorizedOperatorRequest(request,env) : false;
-    if (supplied && !authorized) {
+    const authorized = await accessAuth(request,env);
+    if (!authorized && request.headers.has("cf-access-jwt-assertion")) {
       const configured=typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32;
       return json({error:configured?"unauthorized":"operator_auth_not_configured"},configured?401:503);
     }
@@ -102,10 +90,7 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
     });
   }
   if (url.pathname !== "/api/chat" || request.method !== "POST") return null;
-  if (!await isAuthorizedOperatorRequest(request,env)) {
-    const configured=typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32;
-    return json({error:configured?"unauthorized":"operator_auth_not_configured"},configured?401:503);
-  }
+  if (!await accessAuth(request,env)) return json({error:"access_session_required"},401);
   if (typeof env.XAI_API_KEY !== "string" || !env.XAI_API_KEY) return json({error:"model_not_configured"},503);
   const declared=Number(request.headers.get("content-length"));
   if(Number.isFinite(declared)&&declared>MAX_REQUEST_BYTES) return json({error:"request_too_large"},413);
