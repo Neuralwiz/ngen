@@ -90,7 +90,10 @@ function terminalFromEvents(events) {
     ["work.completed", "work.inconclusive", "work.waiting_owner", "work.failed", "work.cancelled", "work.stopped"].includes(item.type));
   if (!event) return null;
   if (event.type === "work.completed") {
-    return { status: "COMPLETED", verdict: event.payload?.verdict ?? event.payload?.result?.verdict ?? (event.payload?.status === "verified" ? "PASS" : "UNKNOWN"), event };
+    const verdict = event.payload?.verdict ?? event.payload?.result?.verdict ?? (event.payload?.status === "verified" ? "PASS" : "UNKNOWN");
+    return verdict === "PASS"
+      ? { status: "COMPLETED", verdict, event }
+      : { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", event };
   }
   if (event.type === "work.waiting_owner") return { status: "WAITING_OWNER", verdict: "INCONCLUSIVE", event };
   if (event.type === "work.cancelled") return { status: "CANCELLED", verdict: "INCONCLUSIVE", event };
