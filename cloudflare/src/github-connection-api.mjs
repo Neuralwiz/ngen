@@ -274,9 +274,6 @@ export async function handleGitHubConnectionRequest(request, env, {
         !["install", "update"].includes(setupAction ?? "")) {
       return htmlPage("GitHub installation invalid", "The GitHub installation callback was incomplete or expired. Start again from NGEN.");
     }
-    if (!await consumeConnectionState({ env, workRuntimeStub, forwardWorkRuntime }, payload, "install")) {
-      return htmlPage("Installation already processed", "This GitHub installation response has already been processed.");
-    }
     let registration;
     let installation;
     try {
@@ -290,6 +287,13 @@ export async function handleGitHubConnectionRequest(request, env, {
       });
       installation = await broker.getInstallationInfo();
       if (String(installation.id) !== installationId) throw new Error("github_installation_mismatch");
+    } catch {
+      return htmlPage("GitHub installation could not be verified", "NGEN could not verify the app installation. No repository work will start until the connection is valid.");
+    }
+    if (!await consumeConnectionState({ env, workRuntimeStub, forwardWorkRuntime }, payload, "install")) {
+      return htmlPage("Installation already processed", "This GitHub installation response has already been processed.");
+    }
+    try {
       await writeGitHubAppConnection(env, {
         installationId,
         accountLogin: installation.accountLogin,
@@ -297,7 +301,7 @@ export async function handleGitHubConnectionRequest(request, env, {
         permissions: installation.permissions,
       });
     } catch {
-      return htmlPage("GitHub installation could not be verified", "NGEN could not verify the app installation. No repository work will start until the connection is valid.");
+      return htmlPage("Secure storage unavailable", "NGEN could not store the verified installation securely. No repository work will start.");
     }
     const completed = await completeConnection(
       { env, workRuntimeStub, forwardWorkRuntime },
