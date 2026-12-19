@@ -108,6 +108,7 @@ export const WEBAGENT_CONTROL_CSS = `
 #handoff-report:focus{border-color:#a6bd94;box-shadow:0 0 0 2px #a6bd9422}.handoff-active-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
 .handoff-active-actions .handoff-secondary{background:transparent;color:#d2ddca}.handoff-trust-note{margin-top:9px;color:#9da991;font-size:8px;line-height:1.55}
 .handoff-footnote{margin-top:11px;color:#879381;font-size:8px;line-height:1.55}
+.ngen-connection-mode #handoff-refresh,.ngen-connection-mode #browser-manual-controls,.ngen-connection-mode #browser-live-link,.ngen-connection-mode #browser-blocked,.ngen-connection-mode #browser-inspect,.ngen-connection-mode #handoff-task-list,.ngen-connection-mode #handoff-active,.ngen-connection-mode .handoff-footnote{display:none!important}.ngen-connection-mode #handoff-title{font-size:14px}.ngen-connection-mode .browser-session{margin-top:10px}
 @media(max-width:760px){.handoff-module{padding:13px}.handoff-active-actions button{flex:1}}
 `;
 export const WEBAGENT_CONTROL_JS = `
