@@ -22,8 +22,13 @@ test("console labels request transport telemetry honestly", () => {
 });
 
 test("console exposes explicit synthetic and GitHub source approval paths", () => {
-  assert.match(CHAT_HTML, /Benchmark/);
+  assert.doesNotMatch(CHAT_HTML, /Benchmark/);
   assert.match(CHAT_HTML, /Repository/);
+  assert.match(CHAT_HTML, /Connections/);
+  assert.match(CHAT_HTML, /Settings/);
+  assert.match(CHAT_HTML, /menu-toggle/);
+  assert.match(CHAT_HTML, /GitHub App settings/);
+  assert.match(CHAT_HTML, /Cloudflare dashboard/);
   assert.match(CHAT_HTML, /repo-modal/);
   assert.match(CHAT_JS, /\/api\/work\/prepare/);
   assert.match(CHAT_JS, /Approve this exact run/);
@@ -38,4 +43,14 @@ test("console exposes explicit synthetic and GitHub source approval paths", () =
 
 test("served browser JavaScript remains syntactically valid after template rendering", () => {
   assert.doesNotThrow(() => new Script(CHAT_JS));
+});
+
+test("mobile navigation consolidates workspace actions behind one menu", () => {
+  assert.match(CHAT_HTML, /id="menu-toggle"/);
+  assert.match(CHAT_HTML, /id="activity-toggle"/);
+  assert.match(CHAT_HTML, /id="inspect-github"/);
+  assert.match(CHAT_HTML, /id="settings-button"/);
+  assert.doesNotMatch(CHAT_HTML, /id="run-fixture"/);
+  assert.match(CHAT_JS, /function closeMenu\(\)/);
+  assert.match(CHAT_JS, /refreshConnectionStatus/);
 });
