@@ -424,7 +424,7 @@ async function showResumedGitHubApproval(workId) {
     }
     if(result.status==='AWAITING_CONNECTION') {
       if(result.connection?.provider==='github') {
-        addEvent('GitHub connected; task resume needs attention','Access is saved, but source inspection did not resume. Check that the selected GitHub installation includes '+(result.source?.owner+'/'+result.source?.repo||'the target repository')+'.','done');
+        addEvent('GitHub connected; task resume needs attention','Access is saved, but source inspection did not resume. Check that the selected GitHub installation includes '+(result.source?.owner&&result.source?.repo?result.source.owner+'/'+result.source.repo:'the target repository')+'.','done');
       } else {
         addEvent('GitHub task still waiting','The original task remains checkpointed and is waiting for GitHub authorization.','active');
       }
