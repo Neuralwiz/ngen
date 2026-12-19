@@ -48,6 +48,9 @@ function responseFor(task) {
       basedOnClaimIds: [claimId], requiredEvidence: ["Command receipt", "Output digest"],
     }],
     limitations: [],
+    providerResponseId: `resp-${task.taskId}`,
+    serverSideToolCalls: 1,
+    costInUsdTicks: 10,
   };
 }
 
