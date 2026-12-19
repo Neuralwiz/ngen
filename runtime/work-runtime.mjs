@@ -315,6 +315,9 @@ export function createWorkRuntime({
       activeStore = store;
       worldObserver = createWorldObserver({ workId, appendEvent: store.appendEvent, putArtifact: store.putArtifact });
       agentCollective = createAgentCollective({ workId, appendEvent: store.appendEvent });
+      const priorEvents = await store.readEvents(workId);
+      worldObserver.restore(priorEvents);
+      agentCollective.restore(priorEvents);
       const loop = createLoop({ store, gate, maxAttempts, maxDecisions });
       const result = await loop.run(work, decide);
       const events = await store.readEvents(workId);
