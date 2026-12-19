@@ -88,6 +88,12 @@ export const WEBAGENT_CONTROL_JS = `
   const operatorId = sessionStorage.getItem('ngen.operatorAgentId') || ('operator-' + crypto.randomUUID());
   sessionStorage.setItem('ngen.operatorAgentId', operatorId);
   const endpoint = (suffix) => '/api/work/' + encodeURIComponent(workId) + '/agents' + (suffix ? '/' + suffix : '');
+  const leaseKey = (taskId) => 'ngen.operatorLease.' + workId + '.' + taskId;
+  function switchWorkId(next) {
+    if (typeof next !== 'string' || !next) return;
+    if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); }
+    workId = next; sessionStorage.setItem('ngen.activeWorkId', workId);
+  }
   function message(value, error) { summary.textContent = value; summary.style.color = error ? '#e2a39b' : ''; }
   async function api(url, options = {}) {
     const response = await window.fetch(url, { cache: 'no-store', credentials: 'same-origin', ...options,
@@ -127,7 +133,7 @@ export const WEBAGENT_CONTROL_JS = `
       ]);
       if(agentResult.status==='fulfilled'){
         const snap=agentResult.value;tasks=Array.isArray(snap.tasks)?snap.tasks:[];
-        if(!activeLease){for(const task of tasks){const saved=sessionStorage.getItem('ngen.operatorLease.'+task.taskId);if(saved){try{const lease=JSON.parse(saved);if(lease.expiresAt>Date.now()){activeLease=lease;$('handoff-active-title').textContent='You have taken over: '+task.title;$('handoff-active-copy').textContent='Your fenced lease is active. Submit a report to return the task to the runtime journal.';$('handoff-report').value='';active.hidden=false;}else sessionStorage.removeItem('ngen.operatorLease.'+task.taskId);}catch{sessionStorage.removeItem('ngen.operatorLease.'+task.taskId);}}}}
+        if(!activeLease){for(const task of tasks){const saved=sessionStorage.getItem(leaseKey(task.taskId));if(saved){try{const lease=JSON.parse(saved);if(lease.expiresAt>Date.now()){activeLease=lease;$('handoff-active-title').textContent='You have taken over: '+task.title;$('handoff-active-copy').textContent='Your fenced lease is active. Submit a report to return the task to the runtime journal.';$('handoff-report').value='';active.hidden=false;}else sessionStorage.removeItem(leaseKey(task.taskId));}catch{sessionStorage.removeItem(leaseKey(task.taskId));}}}}
         message(tasks.length+' delegated task(s) · '+(snap.agents?.length||0)+' registered agent(s)');render();
       }else message('Task control unavailable: '+agentResult.reason.message,true);
       const stateNode=$('handoff-work-state');
@@ -158,7 +164,7 @@ export const WEBAGENT_CONTROL_JS = `
     try {
       await api(endpoint('register'),{method:'POST',body:JSON.stringify({agentId:operatorId,role:'operator',capabilities:Array.isArray(task.requiredCapabilities)?task.requiredCapabilities:[],trustDomain:'human'})});
       const lease=await api(endpoint('lease'),{method:'POST',body:JSON.stringify({taskId:task.taskId,agentId:operatorId,leaseMs:900000})});
-      activeLease={...lease,task}; sessionStorage.setItem('ngen.operatorLease.'+task.taskId,JSON.stringify(activeLease));
+      activeLease={...lease,task}; sessionStorage.setItem(leaseKey(task.taskId),JSON.stringify(activeLease));
       $('handoff-active-title').textContent='You have taken over: '+task.title;
       $('handoff-active-copy').textContent='Your 15-minute fenced lease is active. Submit a report to return the task to the runtime journal.';
       $('handoff-report').value=''; active.hidden=false; message('Human takeover active · task lease acquired and journaled.'); await refresh();
@@ -175,7 +181,7 @@ export const WEBAGENT_CONTROL_JS = `
     const buttons=[$('handoff-complete'),$('handoff-inconclusive'),$('handoff-copy')]; buttons.forEach(b=>b.disabled=true);
     try {
       await api(endpoint('settle'),{method:'POST',body:JSON.stringify({taskId:activeLease.task.taskId,agentId:operatorId,leaseId:activeLease.leaseId,fence:activeLease.fence,status,report,artifactRefs:[]})});
-      sessionStorage.removeItem('ngen.operatorLease.'+activeLease.task.taskId); activeLease=null; active.hidden=true;
+      sessionStorage.removeItem(leaseKey(activeLease.task.taskId)); activeLease=null; active.hidden=true;
       message(status==='completed'?'Submitted as complete · journaled operator report · independent verification still required.':'Submitted as inconclusive · returned for further work.');
       await refresh();
     } catch(e) { message('Handoff was not accepted: '+e.message+'. Refresh task state before retrying.',true); }
@@ -192,13 +198,12 @@ export const WEBAGENT_CONTROL_JS = `
       const url=typeof args[0]==='string'?args[0]:args[0]?.url;
       if(typeof url==='string') {
         if(url.includes('/api/work/prepare')) {
-          response.clone().json().then(data=>{if(data.workId){workId=data.workId;sessionStorage.setItem('ngen.activeWorkId',workId);refresh();}}).catch(()=>{});
+          response.clone().json().then(data=>{if(data.workId){switchWorkId(data.workId);refresh();}}).catch(()=>{});
         } else {
           const rest=url.split('/api/work/')[1];
           const parts=rest?rest.split('/'): [];
           if(parts.length>=2) {
-            workId=decodeURIComponent(parts[0])||workId;
-            sessionStorage.setItem('ngen.activeWorkId',workId);
+            switchWorkId(decodeURIComponent(parts[0])||workId);
             if(['approve','approve-execution','status'].includes(parts[1])) refresh();
           }
         }
