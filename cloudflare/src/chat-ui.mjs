@@ -391,7 +391,7 @@ function addGitHubApprovalCard(result, paths) {
       $('work-description').textContent='The exact approved commit is being materialized and inspected read-only. Waiting for R2 read-back and the canonical journal receipt.';
       $('proof-state').textContent='SOURCE REVIEW';
       addEvent('GitHub source approved','Approval bound to commit '+result.source.commitSha+'. Repository code execution remains disabled.','done');
-      await followGitHubInspection(result.workId,result.source);
+      await followGitHubInspection(result.workId,result.source,paths);
     } catch(error) {
       approve.disabled=false; close.disabled=false; approve.textContent='Retry read-only approval';
       $('work-state').textContent=accepted?'INSPECTION INTERRUPTED':'APPROVAL FAILED';
@@ -400,7 +400,7 @@ function addGitHubApprovalCard(result, paths) {
     }
   });
 }
-async function followGitHubInspection(workId, source) {
+async function followGitHubInspection(workId, source, paths) {
   let lastStatus='';
   for(let attempt=0;attempt<120;attempt++) {
     const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
@@ -437,11 +437,126 @@ async function followGitHubInspection(workId, source) {
       $('proof-runtime').textContent='Read-only inspection · journal valid';
       addEvent('R2 evidence read-back verified','Report '+evidence.reportDigest+' is present in R2 and bound to journal sequence '+status.source.inspection.journalSequence+'.','done');
       addEvent('Repository map ready','Entrypoints, dependencies, tests and heuristic import edges are available for the next analysis phase.','done');
+      addGitHubExecutionOffer(workId,source,paths,report);
       return;
     }
     await new Promise(resolve=>setTimeout(resolve,1500));
   }
   throw new Error('github_source_inspection_timeout');
+}
+function withinUiScope(filePath, scope) { return filePath===scope || filePath.startsWith(scope+'/'); }
+function addGitHubExecutionOffer(workId, source, paths, report) {
+  const tests=report.summary?.testFiles||[];
+  const actualAllowed=paths.allowed.filter(scope=>(report.files||[]).some(file=>withinUiScope(file.path,scope)));
+  const actualReadOnly=paths.readOnly.filter(scope=>(report.files||[]).some(file=>withinUiScope(file.path,scope)));
+  const sourceFiles=(report.files||[]).filter(file=>file.category==='source'&&actualAllowed.some(scope=>withinUiScope(file.path,scope)));
+  const testsReadOnly=tests.length>0&&tests.every(file=>actualReadOnly.some(scope=>withinUiScope(file,scope)));
+  const packageReadOnly=!(report.files||[]).some(file=>file.path==='package.json')||actualReadOnly.some(scope=>withinUiScope('package.json',scope));
+  const card=document.createElement('section'); card.className='repo-result';
+  const heading=document.createElement('b'); heading.textContent='Next controlled step · isolated tests';
+  const detail=document.createElement('p');
+  if(!tests.length||!testsReadOnly||!sourceFiles.length||!packageReadOnly) {
+    detail.textContent='No test run is offered. NGEN requires pinned test files and package metadata to remain read-only, plus at least one pinned source file in the approved potential-repair scope. No code was executed.';
+    card.append(heading,detail); $('messages').append(card); scrollBottom(); return;
+  }
+  detail.textContent='Found '+tests.length+' pinned test file(s) and '+sourceFiles.length+' source file(s) in the approved scope. The only available command is node --test. Dependencies will not be installed; network and credentials remain disabled. A separate approval is required.';
+  const actions=document.createElement('div'); actions.className='work-approval-actions';
+  const prepare=document.createElement('button'); prepare.type='button'; prepare.textContent='Prepare isolated test run';
+  actions.append(prepare); card.append(heading,detail,actions); $('messages').append(card); scrollBottom();
+  prepare.addEventListener('click',async()=>{
+    prepare.disabled=true; prepare.textContent='Preparing exact test plan…';
+    try {
+      const observe=[...new Set([...tests,...sourceFiles.map(file=>file.path),...(report.files||[]).filter(file=>file.path==='package.json').map(file=>file.path)])].slice(0,64);
+      const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/prepare-execution',{
+        method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},
+        body:JSON.stringify({
+          allowedPaths:actualAllowed,readOnlyPaths:actualReadOnly,observePaths:observe,
+          budget:{maxOperations:8,maxDurationMs:30000},
+          executionCommandIds:['ngen.github.node-tests'],verificationCommandIds:['ngen.github.node-tests']
+        })
+      });
+      const plan=await response.json().catch(()=>({}));
+      if(!response.ok||plan.status!=='AWAITING_EXECUTION_APPROVAL'||!plan.approvalRequired||!plan.approvalId||!plan.specHash) {
+        throw new Error(plan.error||'execution_approval_preview_incomplete');
+      }
+      prepare.remove();
+      const preview=document.createElement('section'); preview.className='work-approval';
+      const previewTitle=document.createElement('b'); previewTitle.textContent='Second approval required · exact isolated test command';
+      const previewDetail=document.createElement('p');
+      previewDetail.textContent='Repository: '+source.owner+'/'+source.repo+' · Commit: '+source.commitSha+'. Command: node --test. Writable scope: '+plan.scope.allowedPaths.join(', ')+'. Read-only: '+plan.scope.readOnlyPaths.join(', ')+'. Budget: '+plan.scope.budget.maxOperations+' operations / '+plan.scope.budget.maxDurationMs+' ms. Network: disabled. Credentials: disabled. Dependency install: disabled. GitHub writes: disabled. Execution command digest: '+plan.scope.commandContracts.execution.digest+'. Verification command digest: '+plan.scope.commandContracts.verification.digest+'. Separate verifier provider: '+plan.scope.verificationProviderDistinct+'.';
+      const previewActions=document.createElement('div'); previewActions.className='work-approval-actions';
+      const approve=document.createElement('button'); approve.type='button'; approve.textContent='Approve this exact test run';
+      const close=document.createElement('button'); close.type='button'; close.textContent='Close';
+      previewActions.append(approve,close); preview.append(previewTitle,previewDetail,previewActions); $('messages').append(preview); scrollBottom();
+      close.addEventListener('click',()=>preview.remove(),{once:true});
+      approve.addEventListener('click',async()=>{
+        approve.disabled=true; close.disabled=true; approve.textContent='Recording approval…';
+        let accepted=false;
+        try {
+          const approvalResponse=await fetch('/api/work/'+encodeURIComponent(workId)+'/approve-execution',{
+            method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},
+            body:JSON.stringify({approvalId:plan.approvalId,specHash:plan.specHash})
+          });
+          const receipt=await approvalResponse.json().catch(()=>({}));
+          if(!approvalResponse.ok||receipt.accepted!==true) throw new Error(receipt.error||'execution_approval_failed');
+          accepted=true; preview.remove();
+          $('work-state').textContent='EXECUTION APPROVED'; $('work-title').textContent=source.owner+'/'+source.repo;
+          $('work-description').textContent='The exact node --test command was approved and journaled. Waiting for isolated execution and separate verification.';
+          $('proof-state').textContent='TESTS RUNNING';
+          addEvent('Second approval accepted','Execution spec hash and provider command contracts were approved and journaled.','done');
+          await followGitHubExecution(workId,source);
+        } catch(error) {
+          $('work-state').textContent=accepted?'EXECUTION STATUS UNKNOWN':'EXECUTION APPROVAL FAILED';
+          $('work-description').textContent=error.message;
+          addEvent('Test run not verified',error.message,'done');
+          if(accepted) {
+            const recovery=document.createElement('section'); recovery.className='repo-result';
+            const recoveryTitle=document.createElement('b'); recoveryTitle.textContent='Execution accepted · status needs refresh';
+            const recoveryDetail=document.createElement('p'); recoveryDetail.textContent='The runtime accepted the approval, but this browser did not receive a verified terminal result. Check the durable Work status before drawing a conclusion.';
+            const retry=document.createElement('button'); retry.type='button'; retry.textContent='Refresh Work status';
+            retry.addEventListener('click',async()=>{retry.disabled=true;retry.textContent='Checking…';try{await followGitHubExecution(workId,source)}catch(nextError){retry.disabled=false;retry.textContent='Retry status check';recoveryDetail.textContent=nextError.message}});
+            recovery.append(recoveryTitle,recoveryDetail,retry); $('messages').append(recovery); scrollBottom();
+          } else {
+            approve.disabled=false; close.disabled=false; approve.textContent='Retry exact test approval';
+          }
+        }
+      });
+    } catch(error) {
+      prepare.disabled=false; prepare.textContent='Retry test plan';
+      detail.textContent='Could not prepare the bounded test plan: '+error.message;
+      addEvent('Test plan rejected',error.message,'done');
+    }
+  });
+}
+async function followGitHubExecution(workId, source) {
+  let lastStatus='';
+  for(let attempt=0;attempt<180;attempt++) {
+    const response=await fetch('/api/work/'+encodeURIComponent(workId)+'/status',{headers:{authorization:'Bearer '+authToken},cache:'no-store'});
+    const status=await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(status.error||status.journal||'execution_status_unavailable');
+    if(status.status!==lastStatus) {
+      lastStatus=status.status;
+      addEvent('Execution · '+status.status,'Canonical journal events '+(status.eventCount??0),'active');
+      $('work-state').textContent=status.status;
+    }
+    if(['COMPLETED','FAILED','INCONCLUSIVE','OUTCOME_UNKNOWN','START_FAILED'].includes(status.status)) {
+      const providers=status.execution?.providerStatus?.identities;
+      const providersVerified=status.execution?.providerStatus?.ready===true&&providers?.execution?.id!==providers?.verification?.id&&/^[a-f0-9]{64}$/.test(providers?.execution?.runtimeDigest||'')&&/^[a-f0-9]{64}$/.test(providers?.verification?.runtimeDigest||'');
+      const verified=status.status==='COMPLETED'&&status.verdict==='PASS'&&status.integrity?.valid===true&&providersVerified;
+      $('proof-state').textContent=verified?'PASS · INDEPENDENT TESTS':status.verdict==='FAIL'?'FAIL':'INCONCLUSIVE';
+      $('work-title').textContent=source.owner+'/'+source.repo;
+      $('work-description').textContent=verified?'The isolated test run and separate verification completed PASS with valid journal integrity. No repository changes were published.':'No verified PASS. Status: '+status.status+' · verdict: '+(status.verdict||'unknown')+'. No result is promoted to PASS without terminal journal evidence.';
+      const card=document.createElement('section'); card.className='repo-result';
+      const heading=document.createElement('b'); heading.textContent=verified?'Independent test verification passed':'Test run ended without verified PASS';
+      const detail=document.createElement('p'); detail.textContent='Commit '+source.commitSha+' · status '+status.status+' · verdict '+(status.verdict||'unknown')+'. Execution and verification provider identities are recorded in Work status. Repository writes and PR publication remain disabled.';
+      const receipt=document.createElement('p'); receipt.textContent='Journal integrity: '+(status.integrity?.valid===true?'valid':'not verified')+'. Approval journal hash: '+(status.execution?.approvalJournalHash||'not available')+'.';
+      card.append(heading,detail,receipt); $('messages').append(card); scrollBottom();
+      addEvent(verified?'Independent verification passed':'Execution did not produce verified PASS',detail.textContent,'done');
+      return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,1500));
+  }
+  throw new Error('github_execution_status_timeout');
 }
 async function startGitHubInspection(event) {
   event?.preventDefault();
