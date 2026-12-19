@@ -279,17 +279,26 @@ async function startFixtureWork() {
     cancel.addEventListener('click',()=>{card.remove();button.disabled=false;$('work-state').textContent='DECLINED';$('work-title').textContent='Run declined';$('work-description').textContent='No execution was started.';addEvent('Approval declined','The benchmark was not executed.','done')},{once:true});
     approve.addEventListener('click',async()=>{
       approve.disabled=true; cancel.disabled=true; approve.textContent='Starting…';
+      let acceptedByRuntime=false;
       try {
         const accepted=await fetch('/api/work/'+encodeURIComponent(result.workId)+'/approve',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+authToken},body:JSON.stringify({approvalId:result.approvalId,specHash:result.specHash})});
         const receipt=await accepted.json().catch(()=>({}));
         if(!accepted.ok||receipt.accepted!==true) throw new Error(receipt.error||'work_approval_failed');
+        acceptedByRuntime=true;
         card.remove(); $('work-state').textContent='RUNNING'; $('work-title').textContent='Synthetic BOLA / IDOR benchmark'; $('work-description').textContent='Approved. Receiving journal events from the canonical Work runtime.'; $('proof-state').textContent='VERIFYING';
         addEvent('Approval accepted','Runtime accepted the exact approval ID and specification hash.','done');
         await followWorkStream(result.workId);
       } catch(error) {
-        approve.disabled=false; cancel.disabled=false; approve.textContent='Retry approval';
-        addEvent('Work approval failed',error.message,'done');
-        $('work-state').textContent='APPROVAL FAILED'; $('work-description').textContent=error.message;
+        if(acceptedByRuntime) {
+          $('work-state').textContent='STREAM INTERRUPTED';
+          $('proof-state').textContent='INCONCLUSIVE';
+          $('work-description').textContent='The runtime accepted the approval, but the live event stream was interrupted. Check Work status before drawing a conclusion.';
+          addEvent('Event stream interrupted',error.message,'done');
+        } else {
+          approve.disabled=false; cancel.disabled=false; approve.textContent='Retry approval';
+          addEvent('Work approval failed',error.message,'done');
+          $('work-state').textContent='APPROVAL FAILED'; $('work-description').textContent=error.message;
+        }
       } finally { button.disabled=false; }
     },{once:true});
   } catch(error) {
