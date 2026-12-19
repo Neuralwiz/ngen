@@ -213,9 +213,9 @@ test("Work Durable Object rearms container timeout and durable alarm after recon
 test("Work alarm keeps a running process alive and schedules the next durable check", async () => {
   const h = makeHarness();
   h.values.set("work-state", { workId, status: "RUNNING", bridgeToken: "a".repeat(64), workSpec: { goal: "test" } });
-  h.ctx.container.running = true;
   h.runtimeState = "RUNNING";
   const runtime = new NgenWorkRuntime(h.ctx, h.env);
+  h.ctx.container.running = true;
   await runtime.alarm();
   assert.equal(h.inactivityTimeout, 5 * 60 * 1000);
   assert.equal(h.alarms.length, 1);
@@ -230,9 +230,9 @@ test("Work alarm settles only from the journal and never trusts a container PASS
   };
   const h = makeHarness({ journalEvents: [event] });
   h.values.set("work-state", { workId, status: "RUNNING", bridgeToken: "a".repeat(64), workSpec: { goal: "test" } });
-  h.ctx.container.running = true;
   h.runtimeState = "COMPLETED";
   const runtime = new NgenWorkRuntime(h.ctx, h.env);
+  h.ctx.container.running = true;
   await runtime.alarm();
   assert.equal(h.values.get("work-state").status, "COMPLETED");
   assert.equal(h.values.get("work-state").verdict, "PASS");
