@@ -1085,20 +1085,18 @@ export class NgenWorkRuntime {
       let integrity = null;
       let status = state.status;
       let verdict = null;
-      if (state.executionSpec && ["RUNNING", "EXECUTION_APPROVAL_RECORDING", "EXECUTION_APPROVED_STARTING", "COMPLETED", "INCONCLUSIVE", "FAILED", "WAITING_OWNER"].includes(state.status)) {
-        try {
-          const journal = await this.readJournalEvents(0);
-          events = journal.events;
-          integrity = journal.integrity;
-          const terminal = terminalFromEvents(events);
-          if (terminal && terminal.status !== state.status) {
-            status = terminal.status;
-            verdict = terminal.verdict;
-            await this.updateState({ status, verdict });
-          } else if (terminal) verdict = terminal.verdict;
-        } catch {
-          return json({ workId: state.workId, status: state.status, journal: "unavailable" }, 503);
-        }
+      try {
+        const journal = await this.readJournalEvents(0);
+        events = journal.events;
+        integrity = journal.integrity;
+        const terminal = terminalFromEvents(events);
+        if (state.executionSpec && terminal && terminal.status !== state.status) {
+          status = terminal.status;
+          verdict = terminal.verdict;
+          await this.updateState({ status, verdict });
+        } else if (terminal) verdict = terminal.verdict;
+      } catch {
+        return json({ workId: state.workId, status: state.status, journal: "unavailable" }, 503);
       }
       return json({
         workId: state.workId, status, verdict,
@@ -1112,7 +1110,7 @@ export class NgenWorkRuntime {
           totalBytes: state.sourceManifest.totalBytes,
           materialized: Boolean(state.materializedAt),
           materializedAt: state.materializedAt ?? null,
-          inspected: Boolean(state.inspectedAt),
+          inspected: Boolean(state.inspectedAt && state.inspection?.evidenceReadBackVerified === true && state.inspection?.verificationStatus === "PASS"),
           inspectedAt: state.inspectedAt ?? null,
           inspection: state.inspection ?? null,
         },
