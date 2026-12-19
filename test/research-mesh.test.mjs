@@ -36,7 +36,7 @@ function responseFor(task) {
     sources: [{
       sourceId, url: `https://docs.example.com/${task.taskId}`, title: `Reference ${task.taskId}`,
       domain: "docs.example.com", retrievedAt: "2026-12-19T00:00:02.000Z",
-      contentDigest: digest(`content-${task.taskId}`), excerpt: "Bounded source excerpt.",
+      contentScope: "provider_excerpt", contentDigest: digest(`content-${task.taskId}`), excerpt: "Bounded source excerpt.",
     }],
     claims: [{
       claimId, text: `Evidence claim from ${task.taskId}`, status: "supported",
