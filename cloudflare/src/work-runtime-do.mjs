@@ -800,10 +800,12 @@ export class NgenWorkRuntime {
           executionEnabled: true,
           networkAccess: false,
           credentialsAccess: false,
-          executionProvider: prepared.providerStatus?.execution?.identity ?? prepared.providerStatus?.execution ?? null,
-          verificationProvider: prepared.providerStatus?.verification?.identity ?? prepared.providerStatus?.verification ?? null,
+          distinctExecutionAndVerificationProviders: true,
         },
       });
+      current = await this.ctx.storage.get("work-state");
+      if (current?.status !== "EXECUTION_APPROVED_STARTING" ||
+          current.executionSpecHash !== state.executionSpecHash) throw new Error("github_execution_approval_no_longer_current");
       const runResponse = await port.fetch("http://container/run", {
         method: "POST",
         headers: {
@@ -886,7 +888,7 @@ export class NgenWorkRuntime {
       await this.updateState({
         status: "RUNNING",
         executionStartedAt: new Date().toISOString(),
-        executionProviderStatus: prepared.providerStatus ?? null,
+        executionProviderStatus: { ready: true, executionCommandIds: spec.executionCommandIds, verificationCommandIds: spec.verificationCommandIds },
       });
       await this.ctx.storage.setAlarm(Date.now() + WORK_HEARTBEAT_MS);
     } catch (error) {
