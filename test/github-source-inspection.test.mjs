@@ -68,7 +68,7 @@ test("read-only inspection creates a deterministic, pinned repository map", asyn
     },
     expectedWorkId: input.workId,
   });
-  assert.equal(verified.valid, true);
+  assert.equal(verified.valid, true, verified.reason);
 });
 
 test("independent verifier rejects forged file classification and unsafe graph references", async (t) => {
