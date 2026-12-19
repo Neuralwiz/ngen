@@ -38,15 +38,27 @@ test("bootstrap materializes only the pinned GitHub source through the per-Work 
     return new Response("unexpected endpoint", { status: 404 });
   };
 
+  const canonicalize = (value) => Array.isArray(value) ? value.map(canonicalize) :
+    value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])])) : value;
+  const approvedManifest = {
+    schemaVersion: "ngen.github-source-manifest.v1",
+    owner: "acme", repo: "demo", ref: "main", commitSha, treeSha,
+    files: [{ path: "src/index.mjs", gitBlobSha: blobSha, byteLength: bytes.length, mode: "100644" }],
+    totalBytes: bytes.length,
+  };
+  const expectedSourceDigest = createHash("sha256").update(JSON.stringify(canonicalize(approvedManifest))).digest("hex");
+
   try {
     const prepared = await createGitHubWorkspaceBootstrap({
       owner: "acme", repo: "demo", branch: "main", commitSha,
       workId: "work-123", bridgeToken: "x".repeat(64),
+      includePaths: ["src"], expectedSourceDigest,
       fetchImpl, workspaceParent: parent,
     });
     assert.equal(prepared.workspace.commitSha, commitSha);
     assert.equal(prepared.workspace.treeSha, treeSha);
     assert.equal(prepared.workspace.fileCount, 1);
+    assert.equal(prepared.sourceManifestDigest, expectedSourceDigest);
     assert.equal(await readFile(path.join(prepared.workspace.workspaceRoot, "src/index.mjs"), "utf8"), bytes.toString());
     assert.equal(calls.length, 3);
     assert.ok(calls.every((call) => call.url.startsWith("https://github.internal/")));
