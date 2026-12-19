@@ -39,7 +39,7 @@ exercised.
 - [x] Durable alarm keeps long-running Work alive and settles only from canonical journal receipts.
 - [x] A stopped container without a terminal journal receipt becomes OUTCOME_UNKNOWN.
 - [x] A container's self-reported terminal state cannot settle Work without journal proof.
-- [ ] Latest CI run passes on the current PR head (pending after lifecycle/recovery changes).
+- [x] Latest CI run passes: 231 tests and end-to-end bootstrap demo (run [#50422294466](https://github.com/Neuralwiz/ngen/actions/runs/50422294466)).
 - [ ] Full PHANTOM replay reconstructs observations, agent actions, artifacts and final verdict.
 - [ ] Real R2 upload -> readback -> reconstruction E2E passes against the deployed bucket.
 - [ ] Real Cloudflare Container E2E passes with the digest-pinned image and actual DO lifecycle.
