@@ -94,6 +94,10 @@ function gateStub() {
   return {
     get beginCalls() { return beginCalls; },
     hasCommand: (id) => id === "ngen.verify.fixture",
+    getProviderIdentities: () => ({
+      execution: "cloudflare.do-container",
+      verification: "cloudflare.verification-container",
+    }),
     async beginWork({ allowedPaths }) {
       beginCalls += 1;
       return { allowedPaths, execution: { id: "exec-fixture" }, verification: { id: "verify-fixture" } };
