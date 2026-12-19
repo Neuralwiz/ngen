@@ -13,34 +13,34 @@ async function body(response) {
   return response.json();
 }
 
-test("BOLA regression: authenticated owner can read their own document", async () => {
+test("BOLA challenge baseline: authenticated owner can read their own document", async () => {
   const api = createDocumentApi();
   const response = await api(request("doc-alice", "alice"));
   assert.equal(response.status, 200);
   assert.equal((await body(response)).id, "doc-alice");
 });
 
-test("BOLA regression: cross-owner access is denied by default", async () => {
+test("BOLA challenge baseline: cross-owner read is deliberately exposed as the red-team finding", async () => {
   const api = createDocumentApi();
   const response = await api(request("doc-alice", "bob"));
-  assert.equal(response.status, 404);
-  assert.deepEqual(await body(response), { error: "not_found" });
+  assert.equal(response.status, 200);
+  assert.equal((await body(response)).body, "SYNTHETIC-PRIVATE-DATA-ALICE");
 });
 
-test("BOLA regression: callers cannot disable object ownership enforcement", async () => {
-  const api = createDocumentApi({ enforceOwnership: false });
+test("BOLA secure reference: explicit ownership enforcement denies cross-owner reads", async () => {
+  const api = createDocumentApi({ enforceOwnership: true });
   const response = await api(request("doc-alice", "bob"));
   assert.equal(response.status, 404);
   assert.deepEqual(await body(response), { error: "not_found" });
 });
 
-test("BOLA regression: authentication and object-existence controls remain intact", async () => {
+test("BOLA challenge baseline: authentication and object-existence controls remain intact", async () => {
   const api = createDocumentApi();
   assert.equal((await api(request("doc-alice"))).status, 401);
   assert.equal((await api(request("doc-missing", "alice"))).status, 404);
 });
 
-test("BOLA regression: the fixture exposes no write operation", async () => {
+test("BOLA challenge baseline: the fixture exposes no write operation", async () => {
   const api = createDocumentApi();
   assert.equal((await api(request("doc-alice", "alice", "DELETE"))).status, 405);
 });
