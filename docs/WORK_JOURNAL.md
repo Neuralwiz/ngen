@@ -34,3 +34,7 @@ The token is not stored in Wrangler vars or source. The Node runtime will receiv
 ## Current integration boundary
 
 The DO binding, authenticated Worker route, Node client and contract tests are implemented in this branch. They are **not deployed** and no secret has been created. The Node Work host does not yet instantiate this adapter; the next runtime milestone must connect this store to `createBootstrapLoop`, the existing R2 Artifact Store, the Cloudflare execution/verification provider clients and the xAI decision adapter. Until that host exists, chat responses remain chat-only and do not create Work records.
+
+## Integrity and recovery
+
+The Node client treats a timeout or lost POST response as an ambiguous commit, then reads the journal and reconciles by the caller's stable `eventId`. It does not blindly replay a new event. A conflicting event ID, a broken predecessor link, a duplicate ID, an unexpected sequence, or a hash mismatch fails closed. The Durable Object serializes writes per Work and commits metadata plus the event row without an intervening asynchronous operation.
