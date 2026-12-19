@@ -160,3 +160,66 @@ test("edge gateway rejects unauthenticated journal access before Durable Object 
   assert.equal(response.status, 401);
   assert.equal(lookups, 0);
 });
+
+
+test("operator Work API forwards world observations and agent coordination to the scoped Work Durable Object", async () => {
+  const token = "test-operator-token-0123456789abcdef";
+  const forwarded = [];
+  const binding = {
+    idFromName(name) { return name; },
+    get(id) {
+      return {
+        async fetch(request) {
+          const body = request.method === "POST" ? await request.json() : null;
+          forwarded.push({ id, path: new URL(request.url).pathname, method: request.method, workId: request.headers.get("x-ngen-work-id"), body });
+          return Response.json({ accepted: true, path: new URL(request.url).pathname });
+        },
+      };
+    },
+  };
+  const routedEnv = { ...env, NGEN_OPERATOR_TOKEN: token, NGEN_WORK_RUNTIME: binding };
+  const observation = {
+    kind: "browser.dom",
+    source: "browser-session",
+    subject: "app-home",
+    confidence: 0.99,
+    trust: "untrusted",
+    payload: { title: "Dashboard" },
+  };
+  const observed = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/observe", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(observation),
+  }), routedEnv);
+  assert.equal(observed.status, 200);
+  assert.equal(forwarded[0].id, "work-1");
+  assert.equal(forwarded[0].path, "/observe");
+  assert.equal(forwarded[0].workId, "work-1");
+  assert.deepEqual(forwarded[0].body, observation);
+
+  const agents = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/agents", {
+    headers: { authorization: `Bearer ${token}` },
+  }), routedEnv);
+  assert.equal(agents.status, 200);
+  assert.equal(forwarded[1].path, "/agents");
+  assert.equal(forwarded[1].method, "GET");
+  assert.equal(forwarded[1].workId, "work-1");
+});
+
+test("operator Work observation API rejects unauthenticated callers before Work lookup", async () => {
+  let lookups = 0;
+  const response = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-1/observe", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "browser.dom" }),
+  }), {
+    ...env,
+    NGEN_OPERATOR_TOKEN: "test-operator-token-0123456789abcdef",
+    NGEN_WORK_RUNTIME: {
+      idFromName() { lookups += 1; return "work-1"; },
+      get() { lookups += 1; },
+    },
+  });
+  assert.equal(response.status, 401);
+  assert.equal(lookups, 0);
+});
