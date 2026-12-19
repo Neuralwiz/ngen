@@ -169,7 +169,6 @@ export class NgenBrowserSession {
         hostname: spec.hostname,
         origin: spec.origin,
         allowedDomains: spec.allowedDomains,
-        instructions: spec.instructions,
         state: "RUNNING",
         startedAt: nowIso(),
         expiresAt: Date.now() + 600_000,
@@ -193,6 +192,18 @@ export class NgenBrowserSession {
     } catch (error) {
       if (session?.sessionId) {
         try { await this.env.NGEN_BROWSER.closeSession(session.sessionId); } catch { /* fail closed; no ID is exposed */ }
+        const stored = await this.ctx.storage.get("browser-session");
+        if (stored?.sessionId === session.sessionId) {
+          const failed = { ...stored, sessionId: null, state: "FAILED", lastError: "browser_start_failed" };
+          await this.ctx.storage.put("browser-session", failed);
+          try {
+            await this.appendJournal(workId, "browser.session.failed", {
+              provider: "cloudflare.browser-run",
+              hostname: stored.hostname,
+              reason: "live_view_or_start_failed",
+            });
+          } catch { /* a failed journal must never be replaced with a success claim */ }
+        }
       }
       return json({ error: String(error?.message ?? "browser_start_failed").slice(0, 96) }, 503);
     }
@@ -267,7 +278,6 @@ export class NgenBrowserSession {
       const next = alreadyWaiting ? state : {
         ...state,
         state: "WAITING_FOR_HUMAN",
-        handoffInstructions: input.instructions.trim(),
         handoffRequestedAt: nowIso(),
         operatorReturnedAt: null,
         operatorOutcome: null,
@@ -313,7 +323,6 @@ export class NgenBrowserSession {
         operatorOutcome: input.outcome,
         operatorReturnedAt: nowIso(),
         verification: "pending_agent_verification",
-        lastPageTitle: typeof target.title === "string" ? target.title.slice(0, 180) : "",
       };
       await this.appendJournal(workId, input.outcome === "done" ? "browser.handoff.returned" : "browser.handoff.blocked", {
         provider: "cloudflare.browser-run",
