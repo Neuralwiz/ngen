@@ -52,11 +52,11 @@ async function makeCandidate(overrides = {}) {
   return { ...unsigned, candidateDigest: await digest(stableJson(unsigned)) };
 }
 
-function approval(candidateDigest) {
-  return { approvalId: "approval-12345678", workId: "work-123", status: "approved", candidateDigest };
+function approval(candidateDigest, scopes = []) {
+  return { approvalId: "approval-12345678", workId: "work-123", status: "approved", candidateDigest, scopes };
 }
 
-function mockGitHub({ baseSha = baseCommitSha, baseBlob = baseBlobSha } = {}) {
+function mockGitHub({ baseSha = baseCommitSha, baseBlob = baseBlobSha, pullBaseSha = baseCommitSha } = {}) {
   const calls = [];
   const fetchImpl = async (input, init = {}) => {
     const url = new URL(input);
@@ -81,7 +81,9 @@ function mockGitHub({ baseSha = baseCommitSha, baseBlob = baseBlobSha } = {}) {
     } else if (method === "DELETE" && url.pathname.includes("/git/refs/heads/")) {
       payload = {};
     } else if (method === "POST" && url.pathname.endsWith("/pulls")) {
-      payload = { number: 7, html_url: "https://github.com/acme/demo/pull/7" };
+      payload = { number: 7, html_url: "https://github.com/acme/demo/pull/7", draft: true, base: { sha: pullBaseSha }, head: { sha: "1".repeat(40) } };
+    } else if (method === "PATCH" && url.pathname.endsWith("/pulls/7")) {
+      payload = { state: "closed" };
     } else {
       throw new Error("Unexpected GitHub request: " + method + " " + url.pathname);
     }
@@ -195,6 +197,40 @@ test("publisher refuses to publish a candidate whose base blob identity changed"
     appendEvent: async () => {},
   }), /base blob changed/i);
   assert.equal(calls.some((call) => call.method === "POST" && call.path.endsWith("/git/blobs")), false);
+});
+
+test("publisher refuses high-risk workflow changes without a separate approval scope", async () => {
+  const candidate = await makeCandidate({
+    changes: [{
+      path: ".github/workflows/test.yml",
+      action: "add",
+      sha256: await digest(Buffer.from(candidateContent, "base64")),
+      byteLength: Buffer.from(candidateContent, "base64").byteLength,
+      mode: "100644",
+      contentBase64: candidateContent,
+    }],
+  });
+  const { calls, fetchImpl } = mockGitHub();
+  await assert.rejects(() => publisher(fetchImpl).publishCandidate({
+    owner, repo: repoName, baseBranch: "main", baseCommitSha, workId: "work-123",
+    candidate, approval: approval(candidate.candidateDigest),
+    verifyAndConsumeApproval: async () => true,
+    appendEvent: async () => {},
+  }), /additional explicit user approval scopes/i);
+  assert.equal(calls.length, 0);
+});
+
+test("publisher closes a draft PR if GitHub reports a different approved base commit", async () => {
+  const candidate = await makeCandidate();
+  const { calls, fetchImpl } = mockGitHub({ pullBaseSha: "9".repeat(40) });
+  await assert.rejects(() => publisher(fetchImpl).publishCandidate({
+    owner, repo: repoName, baseBranch: "main", baseCommitSha, workId: "work-123",
+    candidate, approval: approval(candidate.candidateDigest),
+    verifyAndConsumeApproval: async () => true,
+    appendEvent: async () => {},
+  }), /did not preserve the approved base/i);
+  assert.equal(calls.some((call) => call.method === "PATCH" && call.path.endsWith("/pulls/7")), true);
+  assert.equal(calls.some((call) => call.method === "DELETE" && call.path.includes("/git/refs/heads/")), true);
 });
 
 test("publisher reports inconclusive if the PR exists but its journal receipt cannot be recorded", async () => {
