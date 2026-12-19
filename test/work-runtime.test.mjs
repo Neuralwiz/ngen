@@ -44,8 +44,8 @@ function makeFactories(capture = {}) {
       capture.gateOptions = options;
       return { trustedGate: true };
     },
-    createBootstrapLoop: ({ store, gate, maxAttempts, maxDecisions }) => {
-      capture.loopOptions = { gate, maxAttempts, maxDecisions };
+    createBootstrapLoop: ({ store, gate, worldObserver, agentCollective, maxAttempts, maxDecisions }) => {
+      capture.loopOptions = { gate, worldObserver, agentCollective, maxAttempts, maxDecisions };
       return {
         async run(work, decide) {
           capture.work = work;
@@ -119,9 +119,21 @@ test("Work runtime composes the kernel, independent providers, R2 artifacts, jou
   assert.equal(capture.gateOptions.workspaceRoot, workspaceRoot);
   assert.equal(capture.gateOptions.executionProvider.identity.id, "cloudflare.do-container");
   assert.equal(capture.gateOptions.verificationProvider.identity.id, "cloudflare.verification-container");
+  assert.equal(typeof capture.loopOptions.worldObserver.contextSnapshot, "function");
+  assert.equal(typeof capture.loopOptions.agentCollective.contextSnapshot, "function");
   assert.equal(capture.artifactOptions.workId, workId);
   assert.equal(capture.artifactOptions.attemptId, "123e4567-e89b-42d3-a456-426614174000");
   assert.equal(result.providerIdentities.verification.id, "cloudflare.verification-container");
+  await assert.rejects(() => runtime.recordObservation({
+    kind: "browser.dom", source: "browser-session", subject: "late-page",
+    confidence: 1, trust: "untrusted", payload: { title: "late" },
+  }), /work_runtime_not_active/);
+  await assert.rejects(() => runtime.registerAgent({
+    agentId: "late-scout", role: "scout", capabilities: ["web.read"],
+  }), /work_runtime_not_active/);
+  await assert.rejects(() => runtime.run({
+    id: workId, goal: "rerun", allowedPaths: ["src"], observePaths: ["src"],
+  }), /already_started/);
 });
 
 test("Work runtime rejects path, command, budget and request-shape escalation before running", async (t) => {
@@ -176,4 +188,38 @@ test("Work runtime requires a fixed internal fetch implementation and an indepen
   };
   assert.throws(() => createWorkRuntime({ ...base, fetchImpl: null }), /fetch implementation/);
   assert.throws(() => createWorkRuntime({ ...base, verificationCommandIds: [] }), /separate verification command allowlist/);
+});
+
+test("Work runtime keeps read-only observation grants separate from writable paths", async (t) => {
+  const workspaceRoot = await makeWorkspace();
+  t.after(() => rm(workspaceRoot, { recursive: true, force: true }));
+  await mkdir(path.join(workspaceRoot, "tests"), { recursive: true });
+  const capture = { events: [] };
+  const runtime = createWorkRuntime({
+    endpoint: "https://ngen.cryptchat.chat",
+    bridgeToken,
+    workId,
+    workspaceRoot,
+    allowedPaths: ["src"],
+    readOnlyPaths: ["tests"],
+    observePaths: ["src", "tests"],
+    commands: {
+      "fixture.verify": { executable: process.execPath, args: ["verify.mjs"], timeoutMs: 10_000, maxOutputBytes: 16_384 },
+    },
+    executionCommandIds: [],
+    verificationCommandIds: ["fixture.verify"],
+    limits: { maxOperations: 8, maxDurationMs: 30_000 },
+    factories: makeFactories(capture),
+  });
+  await runtime.run({
+    id: workId,
+    goal: "Inspect the source and read-only regression suite.",
+    allowedPaths: ["src"],
+    readOnlyPaths: ["tests"],
+    observePaths: ["src", "tests"],
+  });
+  assert.deepEqual(capture.work.allowedPaths, ["src"]);
+  assert.deepEqual(capture.work.readOnlyPaths, ["tests"]);
+  assert.deepEqual(capture.work.observePaths, ["src", "tests"]);
+  assert.deepEqual(capture.gateOptions.readOnlyPaths, ["tests"]);
 });

@@ -1,11 +1,12 @@
 import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
 import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
 import { NgenWorkJournal } from "./work-journal-do.mjs";
-import { isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
+import { NgenWorkRuntime } from "./work-runtime-do.mjs";
 import { handleChatRequest } from "./chat-api.mjs";
 import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
+import { isAuthorizedGatewayRequest, isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
 
-export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal };
+export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, NgenWorkRuntime };
 
 const VERSION = "0.2.0-chat-console";
 
@@ -27,6 +28,51 @@ function json(data, status = 200) {
     },
   });
 }
+
+async function readBoundedJson(request, maxBytes = 8 * 1024) {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) throw new RangeError("request_too_large");
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength > maxBytes) throw new RangeError("request_too_large");
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+}
+
+function validWorkId(value) {
+  return typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
+}
+
+function exactKeys(value, expected) {
+  return value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).sort().join(",") === [...expected].sort().join(",");
+}
+
+async function authorizeOperator(request, env) {
+  if (typeof env.NGEN_OPERATOR_TOKEN !== "string" || env.NGEN_OPERATOR_TOKEN.length < 32) {
+    return json({ error: "operator_auth_not_configured" }, 503);
+  }
+  if (!await isAuthorizedGatewayRequest(request, env.NGEN_OPERATOR_TOKEN)) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  return null;
+}
+
+function workRuntimeStub(env, workId) {
+  if (!env.NGEN_WORK_RUNTIME) return null;
+  return env.NGEN_WORK_RUNTIME.get(env.NGEN_WORK_RUNTIME.idFromName(workId));
+}
+
+function forwardWorkRuntime(stub, path, method, workId, operatorToken, body) {
+  return stub.fetch(new Request("https://ngen.internal" + path, {
+    method,
+    headers: {
+      authorization: "Bearer " + operatorToken,
+      "x-ngen-work-id": workId,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  }));
+}
+
 
 function page(version) {
   const html = `<!doctype html>
@@ -139,6 +185,81 @@ export default {
     if (request.method === "GET" && url.pathname === "/assets/app.js") {
       return new Response(CHAT_JS, { headers: { "content-type": "text/javascript; charset=utf-8", ...securityHeaders } });
     }
+    const workRuntimeConfigured = Boolean(
+      env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL && env.NGEN_SNAPSHOTS &&
+      env.NGEN_EXECUTION && env.NGEN_VERIFICATION &&
+      env.NGEN_OPERATOR_TOKEN && env.XAI_API_KEY &&
+      env.NGEN_WORK_JOURNAL_TOKEN && env.NGEN_SNAPSHOT_INGEST_TOKEN
+    );
+
+    if (url.pathname === "/api/work/prepare" && request.method === "POST") {
+      const authError = await authorizeOperator(request, env);
+      if (authError) return authError;
+      let input;
+      try { input = await readBoundedJson(request); }
+      catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+      if (!exactKeys(input, ["goal", "fixtureId"]) ||
+          typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2_000 ||
+          (input.fixtureId !== undefined && input.fixtureId !== "bola-api")) {
+        return json({ error: "invalid_work_request" }, 400);
+      }
+      const workId = crypto.randomUUID();
+      const stub = workRuntimeStub(env, workId);
+      if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
+      return forwardWorkRuntime(stub, "/prepare", "POST", workId, env.NGEN_OPERATOR_TOKEN, {
+        workId, goal: input.goal.trim(), fixtureId: "bola-api",
+      });
+    }
+
+    const approveMatch = /^\/api\/work\/([^/]+)\/approve$/.exec(url.pathname);
+    if (approveMatch && request.method === "POST") {
+      const authError = await authorizeOperator(request, env);
+      if (authError) return authError;
+      let workId;
+      try { workId = decodeURIComponent(approveMatch[1]); }
+      catch { return json({ error: "invalid_work_id" }, 400); }
+      if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+      let input;
+      try { input = await readBoundedJson(request); }
+      catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+      if (!exactKeys(input, ["approvalId", "specHash"])) return json({ error: "invalid_approval_request" }, 400);
+      const stub = workRuntimeStub(env, workId);
+      if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
+      return forwardWorkRuntime(stub, "/approve", "POST", workId, env.NGEN_OPERATOR_TOKEN, { ...input, workId });
+    }
+
+    const workReadMatch = /^\/api\/work\/([^/]+)\/(status|events|stream)$/.exec(url.pathname);
+    if (workReadMatch && request.method === "GET") {
+      const authError = await authorizeOperator(request, env);
+      if (authError) return authError;
+      let workId;
+      try { workId = decodeURIComponent(workReadMatch[1]); }
+      catch { return json({ error: "invalid_work_id" }, 400); }
+      if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+      const stub = workRuntimeStub(env, workId);
+      if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
+      return forwardWorkRuntime(stub, "/" + workReadMatch[2], "GET", workId, env.NGEN_OPERATOR_TOKEN);
+    }
+
+    const worldAgentMatch = /^\/api\/work\/([^/]+)\/(observe|world|agents|agents\/register|agents\/tasks|agents\/lease|agents\/settle|agents\/message)$/.exec(url.pathname);
+    if (worldAgentMatch && (((worldAgentMatch[2] === "agents" || worldAgentMatch[2] === "world") && request.method === "GET") ||
+        (["observe", "agents/register", "agents/tasks", "agents/lease", "agents/settle", "agents/message"].includes(worldAgentMatch[2]) && request.method === "POST"))) {
+      const authError = await authorizeOperator(request, env);
+      if (authError) return authError;
+      let workId;
+      try { workId = decodeURIComponent(worldAgentMatch[1]); }
+      catch { return json({ error: "invalid_work_id" }, 400); }
+      if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+      const stub = workRuntimeStub(env, workId);
+      if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
+      let body;
+      if (request.method === "POST") {
+        try { body = await readBoundedJson(request, worldAgentMatch[2] === "observe" ? 256 * 1024 : 32 * 1024); }
+        catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+      }
+      return forwardWorkRuntime(stub, "/" + worldAgentMatch[2], request.method, workId, env.NGEN_OPERATOR_TOKEN, body);
+    }
+
     const journalMatch = /^\/internal\/v1\/work-journal\/([^/]+)\/events$/.exec(url.pathname);
     if (journalMatch) {
       let workId;
@@ -226,7 +347,7 @@ export default {
         service: "ngen",
         version,
         state: "edge-online",
-        executionEnabled: false,
+        executionEnabled: workRuntimeConfigured,
       });
     }
 
@@ -245,13 +366,19 @@ export default {
           control: "edge-bootstrap-online",
           execution: env.NGEN_EXECUTION ? "container-provider-configured" : "not-configured",
           verification: env.NGEN_VERIFICATION ? "container-provider-configured" : "local-prototype",
-          workKernel: "not-connected",
+          workKernel: workRuntimeConfigured
+            ? "approval-gated-container-runtime-configured"
+            : env.NGEN_WORK_RUNTIME
+              ? "container-runtime-awaiting-secrets-or-bindings"
+              : "not-configured",
           journal: env.NGEN_WORK_JOURNAL && env.NGEN_WORK_JOURNAL_TOKEN ? "durable-object-sqlite-configured" : "not-configured",
           evidence: env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
         },
         safety: {
           untrustedRepositoryExecution: "blocked",
-          remoteSandbox: env.NGEN_EXECUTION ? "container-provider-configured-work-runtime-not-connected" : "not-configured",
+          remoteSandbox: env.NGEN_EXECUTION && env.NGEN_VERIFICATION
+            ? "separate-execution-and-verification-containers"
+            : "not-configured",
           productionMutations: "not-enabled",
         },
       });

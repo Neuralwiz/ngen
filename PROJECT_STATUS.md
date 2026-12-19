@@ -1,5 +1,65 @@
 # Project status
 
+**Updated:** 2026-12-19  
+**Stage:** Draft Work Runtime integration + World-Aware loop foundations  
+**Acceptance:** G0–G3 remain unaccepted; no production runtime is approved.
+
+## Current integration state (2026-12-19)
+
+The current implementation is materially beyond the original local Bootstrap Core spike, but it is still a draft integration stack. Source code, passing unit tests, provider-backed execution and production deployment are separate evidence levels.
+
+### Connected PR stack
+
+1. [PR #44](https://github.com/Neuralwiz/ngen/pull/44) — internal runtime gateways.
+2. [PR #47](https://github.com/Neuralwiz/ngen/pull/47) — approval-gated Cloudflare Container Work host, based on #44. CI: 211 tests passed and the bootstrap demo passed.
+3. [PR #46](https://github.com/Neuralwiz/ngen/pull/46) — World Observer, Agent Collective, durable Work supervision and canonical planner integration, based on #47. CI: 231 tests passed and the bootstrap demo passed (run [#50422294466](https://github.com/Neuralwiz/ngen/actions/runs/50422294466)).
+
+[PR #45](https://github.com/Neuralwiz/ngen/pull/45) remains a separate adversarial-loop branch. The current #46 branch independently adds a completion gate: an unresolved, independently verified Red finding blocks PASS and triggers a digest/CAS rollback when the Work permit still allows it. The complete ExploitReceipt → independent adjudication → repair/regression workflow is not yet connected to this Work Runtime.
+
+### Implemented in the draft source stack
+
+- Work approval bound to an immutable prepared spec.
+- Cloudflare Work Runtime Durable Object and isolated Container host code, with fixed internal gateways and internet disabled by default.
+- Durable alarm supervision and container inactivity timeout re-arming.
+- Journal-only terminal settlement; container exit without a terminal receipt becomes OUTCOME_UNKNOWN.
+- World Observer with bounded evidence, provenance, confidence/trust labels, content-addressed artifacts, atomic observation/state journal events, and journal reconstruction.
+- Filesystem reads, allowlisted terminal results and independent verifier outcomes feed the World Model; external trusted adapters can add browser observations.
+- Bounded World and Agent context, including journaled inter-agent handoffs, enters the canonical planner before decisions. Agent messages/reports are explicitly untrusted in the xAI decision prompt.
+- Agent Collective with capability matching, dependency-aware tasks, leases/fencing, resource locks, serialized journal-first mutations and journal reconstruction.
+- Specialist settlements are marked unverified; they cannot create a Work PASS receipt.
+- Planner decision receipts bind context/evidence digests and proposed-content digests without copying raw patches into the journal.
+- Authenticated Work APIs expose observations, agent coordination and a read-only World snapshot.
+- Mutating observation/agent APIs close after Work settles; one runtime instance cannot be replayed.
+
+Detailed acceptance checkboxes: [IMPLEMENTATION_GATES.md](docs/architecture/IMPLEMENTATION_GATES.md).
+
+### Explicitly not proven or not implemented
+
+- The live Worker has not been verified to use the candidate DO, Container, R2 or Browser Run bindings. Do not describe this code as deployed.
+- CI uses controlled synthetic/bootstrap paths; it does not prove a real Cloudflare Container execution.
+- Real R2 upload → readback → reconstruction E2E and PHANTOM replay over the new observation chain remain open.
+- Browser Run session ownership, reconnect, DOM/accessibility/screenshot/network capture and login handoff remain open.
+- Terminal is still limited to trusted allowlisted commands; there is no unrestricted shell.
+- Model-backed specialist spawning/dispatch and a real two-agent collaboration run remain open.
+- Red probe execution and the full independent adjudication/repair/regression path remain open.
+- Heatmaps/reality maps and Research Mesh are not yet integrated into this Work Runtime branch.
+
+### Gate status (current)
+
+| Gate | Status | Acceptance boundary |
+|---|---|---|
+| G0 Preservation | Not accepted | Backup inventory, restore proof and isolation map |
+| G1 Archaeology | In progress | Complete source/test trace with provenance |
+| G2 Minimum architecture | Provisional | Contracts, threat model and ADR review |
+| G3 Kernel/runtime | Prototype + draft integration; not accepted | Real provider E2E, recovery, isolation, replay and proof |
+| G4 Intelligence | Foundations only | Measured model-driven planning and adaptation |
+| G5 Capabilities | Not accepted | Browser, terminal, Git and specialist capabilities with policy |
+| G6 Reality | Not accepted | Benchmarks, security, cost and recovery evidence |
+| G7 Evolution | Not accepted | Isolated, measured and reversible improvement |
+
+No PR is merged and no production deployment is authorized by this status update.
+
+
 **Updated:** 2026-12-18  
 **Stage:** Bootstrap Core spike + preservation, archaeology and G2 refinement  
 **Implementation:** Local prototype started; no production runtime or deployment.

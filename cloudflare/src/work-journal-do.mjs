@@ -53,11 +53,21 @@ export class NgenWorkJournal {
     const workId = request.headers.get("x-ngen-work-id");
     if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
 
-    if (request.method === "GET") return this.read(workId);
+    if (request.method === "GET") {
+      const queryKeys = [...url.searchParams.keys()];
+      if (queryKeys.some((key) => key !== "after") || url.searchParams.getAll("after").length > 1) {
+        return json({ error: "invalid_journal_query" }, 400);
+      }
+      const afterRaw = url.searchParams.get("after") ?? "0";
+      if (!/^(0|[1-9][0-9]*)$/.test(afterRaw)) return json({ error: "invalid_journal_cursor" }, 400);
+      const after = Number(afterRaw);
+      if (!Number.isSafeInteger(after) || after > WORK_JOURNAL_MAX_EVENTS) return json({ error: "invalid_journal_cursor" }, 400);
+      return this.read(workId, after);
+    }
     return this.append(request, workId);
   }
 
-  async read(workId) {
+  async read(workId, afterSequence = 0) {
     const meta = this.ctx.storage.sql.exec(
       "SELECT work_id FROM work_journal_meta WHERE singleton = 1",
     ).toArray()[0];
@@ -72,7 +82,13 @@ export class NgenWorkJournal {
     catch { return json({ error: "work_journal_corrupt_json" }, 503); }
     const integrity = await verifyJournalEvents(events, workId);
     if (!integrity.valid) return json({ error: "work_journal_integrity_failed", reason: integrity.reason }, 503);
-    return json({ workId, events, integrity });
+    return json({
+      workId,
+      events: events.filter((event) => event.sequence > afterSequence),
+      eventCount: events.length,
+      lastSequence: events.at(-1)?.sequence ?? 0,
+      integrity,
+    });
   }
 
   async append(request, workId) {
