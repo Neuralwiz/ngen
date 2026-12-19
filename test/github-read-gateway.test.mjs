@@ -47,6 +47,7 @@ function fixture({ upstreamStatus = 200, connected = true } = {}) {
       async get(key) {
         return key === "connections/github-app/v1.enc" ? { async text() { return encryptedConnection; } } : null;
       },
+      async put() {},
     } } : {}),
   };
   const gateway = new GitHubReadGateway(ctx, env, {
