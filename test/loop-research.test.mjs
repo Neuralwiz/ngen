@@ -200,3 +200,27 @@ test("partial research cannot silently authorize Work execution", async () => {
     assert.equal(gate.beginCalls, 0);
   });
 });
+
+test("Research refuses to start when the live execution or verifier provider differs from the contract", async () => {
+  await withStore(async (store) => {
+    const gate = gateStub();
+    gate.getProviderIdentities = () => ({
+      execution: "unexpected.execution.provider",
+      verification: "cloudflare.verification-container",
+    });
+    let providerCalls = 0;
+    const guardedProvider = {
+      ...provider,
+      async searchTask() { providerCalls += 1; return provider.searchTask(...arguments); },
+    };
+    const loop = createBootstrapLoop({
+      store, gate, researchProvider: guardedProvider,
+      async authorizeResearch({ plan: requested }) {
+        return { status: "authorized", maxParallelTasks: 1, allowedDomains: requested.allowedDomains };
+      },
+    });
+    await assert.rejects(() => loop.research(work(), plan(), { contract: contract() }), /provider identity differs/i);
+    assert.equal(providerCalls, 0);
+    assert.deepEqual(await store.readEvents(work().id), []);
+  });
+});
