@@ -90,14 +90,15 @@ export const CHAT_HTML = `<!doctype html>
     <nav class="menu-home" id="menu-home" aria-label="Main menu">
       <button class="menu-item" id="inspect-github" type="button"><span class="menu-item-icon">⌘</span><span><b>Repository</b><small>Inspect a codebase</small></span><span class="menu-chevron">›</span></button>
       <button class="menu-item" id="activity-toggle" type="button"><span class="menu-item-icon">◷</span><span><b>Activity</b><small>Work and verification</small></span><span class="menu-chevron">›</span></button>
-      <button class="menu-item" data-menu-page="connections" type="button"><span class="menu-item-icon">⌁</span><span><b>Connections</b><small>GitHub and Cloudflare</small></span><span class="menu-chevron">›</span></button>
+      <button class="menu-item" data-menu-page="connections" type="button"><span class="menu-item-icon">⌁</span><span><b>API &amp; connections</b><small>Providers and account access</small></span><span class="menu-chevron">›</span></button>
       <button class="menu-item" data-menu-page="settings" type="button"><span class="menu-item-icon">⚙</span><span><b>Settings</b><small>Account and preferences</small></span><span class="menu-chevron">›</span></button>
       <div class="menu-separator"></div>
       <button class="menu-item menu-item-quiet" id="clear-button" type="button"><span class="menu-item-icon">＋</span><span><b>New conversation</b><small>Start fresh</small></span></button>
     </nav>
     <section class="menu-page" id="menu-connections" hidden>
       <button class="menu-back" type="button" data-menu-back>‹ Menu</button>
-      <div class="menu-page-heading"><span class="menu-eyebrow">WORKSPACE</span><h2>Connections</h2><p>Secure account access for NGEN's work runtime.</p></div>
+      <div class="menu-page-heading"><span class="menu-eyebrow">WORKSPACE</span><h2>API &amp; connections</h2><p>Provider status and secure account access.</p></div>
+      <article class="connection-card"><div class="connection-card-head"><span class="connection-logo xai-logo">X</span><span class="connection-state" id="model-api-state">Checking</span></div><b>Model API · xAI</b><p>Reasoning and conversation provider.</p></article>
       <article class="connection-card"><div class="connection-card-head"><span class="connection-logo github-logo">GH</span><span class="connection-state" id="github-connection-state">Checking</span></div><b>GitHub</b><p>Repository access, isolated changes and pull requests.</p><a href="https://github.com/settings/apps" target="_blank" rel="noopener noreferrer">GitHub App settings ↗</a></article>
       <article class="connection-card"><div class="connection-card-head"><span class="connection-logo cloudflare-logo">CF</span><span class="connection-state" id="cloudflare-connection-state">Checking</span></div><b>Cloudflare</b><p>Workers, deployments and runtime infrastructure.</p><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Cloudflare dashboard ↗</a></article>
       <p class="menu-footnote">NGEN never asks for your account password or reads browser cookies. Connections use provider authorization and scoped credentials.</p>
@@ -491,7 +492,7 @@ $('activity-close')?.addEventListener('click',()=>$('activity-panel').classList.
 function closeMenu(){const layer=$('menu-layer');layer.hidden=true;$('menu-toggle').setAttribute('aria-expanded','false');$('menu-toggle').focus()}
 function openMenu(){const layer=$('menu-layer');layer.hidden=false;$('menu-toggle').setAttribute('aria-expanded','true')}
 function showMenuPage(name){$('menu-home').hidden=name!=='home';$('menu-connections').hidden=name!=='connections';$('menu-settings').hidden=name!=='settings';}
-function refreshConnectionStatus(){fetch('/api/chat/status',{cache:'no-store'}).then(r=>r.json()).then(s=>{const gh=s.connections?.github;const cf=s.connections?.cloudflare;$('github-connection-state').textContent=gh?.ready?'Connected':'Setup required';$('cloudflare-connection-state').textContent=cf?.ready?'Connected':'Setup required';}).catch(()=>{$('github-connection-state').textContent='Unavailable';$('cloudflare-connection-state').textContent='Unavailable'})}
+function refreshConnectionStatus(){fetch('/api/chat/status',{cache:'no-store'}).then(r=>r.json()).then(s=>{const gh=s.connections?.github;const cf=s.connections?.cloudflare;$('model-api-state').textContent=s.xaiConfigured?'Connected':'Setup required';$('github-connection-state').textContent=gh?.ready?'Connected':'Setup required';$('cloudflare-connection-state').textContent=cf?.ready?'Connected':'Setup required';}).catch(()=>{$('github-connection-state').textContent='Unavailable';$('cloudflare-connection-state').textContent='Unavailable'})}
 $('menu-toggle').addEventListener('click',()=>{if($('menu-layer').hidden){openMenu();showMenuPage('home');refreshConnectionStatus()}else closeMenu()});
 $('menu-close').addEventListener('click',closeMenu);$('menu-scrim').addEventListener('click',closeMenu);
 document.querySelectorAll('[data-menu-page]').forEach(button=>button.addEventListener('click',()=>showMenuPage(button.dataset.menuPage)));
