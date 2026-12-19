@@ -122,9 +122,12 @@ function validateResearchBody(body) {
   assertUnique(claimIds, "claim IDs");
   const claimSet = new Set(claimIds);
   for (const [index, claim] of body.claims.entries()) {
-    exactKeys(claim, ["claimId", "text", "status", "supportingSourceIds", "contradictingSourceIds"], `claims[${index}]`);
+    exactKeys(claim, ["claimId", "text", "status", "verificationStatus", "supportingSourceIds", "contradictingSourceIds"], `claims[${index}]`);
     assertText(claim.text, `claims[${index}].text`, 1_000);
     if (!CLAIM_STATUSES.has(claim.status)) throw new TypeError(`claims[${index}].status is invalid`);
+    if (claim.verificationStatus !== "unverified") {
+      throw new TypeError("Research provider claims must remain unverified until a separate adjudicator checks the sources");
+    }
     for (const field of ["supportingSourceIds", "contradictingSourceIds"]) {
       if (!Array.isArray(claim[field]) || claim[field].length > MAX_SOURCES) throw new TypeError(`claims[${index}].${field} must be a bounded array`);
       claim[field].forEach((id) => {
