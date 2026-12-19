@@ -295,7 +295,7 @@ Added `kernel/reality-maps.mjs` with journal-backed spatial and performance proj
 - The Work loop exposes a Reality Maps API only after the Work has accepted the contract and the contract artifact has passed read-back verification.
 - Empty cells are explicitly unknown/unobserved, not safe; mixed coordinate systems and world snapshots are rejected.
 
-Verification: GitHub Actions run [#50417660353](https://github.com/Neuralwiz/ngen/actions/runs/50417660353) passed **212 tests, 0 failures**, plus the end-to-end bootstrap demo.
+Verification: GitHub Actions run [#50417880419](https://github.com/Neuralwiz/ngen/actions/runs/50417880419) passed **215 tests, 0 failures**, plus the end-to-end bootstrap demo.
 
 This is synthetic telemetry contract/projection coverage only. No live game engine is yet emitting player, collision, navigation, AI or rendering samples; no heatmap UI is deployed. The maps are diagnostic projections and are not an independent verification oracle.
 
