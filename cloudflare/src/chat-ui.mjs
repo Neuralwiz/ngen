@@ -538,7 +538,9 @@ async function followGitHubExecution(workId, source) {
       $('work-state').textContent=status.status;
     }
     if(['COMPLETED','FAILED','INCONCLUSIVE','OUTCOME_UNKNOWN','START_FAILED'].includes(status.status)) {
-      const verified=status.status==='COMPLETED'&&status.verdict==='PASS'&&status.integrity?.valid===true;
+      const providers=status.execution?.providerStatus?.identities;
+      const providersVerified=status.execution?.providerStatus?.ready===true&&providers?.execution?.id!==providers?.verification?.id&&/^[a-f0-9]{64}$/.test(providers?.execution?.runtimeDigest||'')&&/^[a-f0-9]{64}$/.test(providers?.verification?.runtimeDigest||'');
+      const verified=status.status==='COMPLETED'&&status.verdict==='PASS'&&status.integrity?.valid===true&&providersVerified;
       $('proof-state').textContent=verified?'PASS · INDEPENDENT TESTS':status.verdict==='FAIL'?'FAIL':'INCONCLUSIVE';
       $('work-title').textContent=source.owner+'/'+source.repo;
       $('work-description').textContent=verified?'The isolated test run and separate verification completed PASS with valid journal integrity. No repository changes were published.':'No verified PASS. Status: '+status.status+' · verdict: '+(status.verdict||'unknown')+'. No result is promoted to PASS without terminal journal evidence.';
