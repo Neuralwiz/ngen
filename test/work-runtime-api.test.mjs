@@ -64,6 +64,23 @@ test("Work prepare is operator-authenticated and creates a server-generated Work
   assert.equal(calls[1].authorization, `Bearer ${operatorToken}`);
 });
 
+test("GitHub source intake accepts a branch and lets the Durable Object pin the exact commit", async () => {
+  const { env, calls } = makeEnv();
+  const response = await worker.fetch(request("/api/work/prepare-github", "POST", {
+    goal: "Inspect this repository.",
+    owner: "acme", repo: "demo", branch: "main",
+    allowedPaths: ["src"], readOnlyPaths: ["docs", "test", "package.json"],
+    observePaths: ["src", "docs", "test", "package.json"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+  }), env);
+  assert.equal(response.status, 200);
+  assert.equal(calls[0].operation, "idFromName");
+  assert.match(calls[0].name, /^[0-9a-f-]{36}$/i);
+  assert.equal(calls[1].path, "/prepare-github");
+  assert.equal(calls[1].body.commitSha, undefined);
+  assert.equal(calls[1].body.workId, calls[0].name);
+});
+
 test("Work routes reject missing or invalid operator credentials before reaching the DO", async () => {
   const { env, calls } = makeEnv();
   const missing = await worker.fetch(request("/api/work/prepare", "POST", {
