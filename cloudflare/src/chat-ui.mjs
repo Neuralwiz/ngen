@@ -370,7 +370,7 @@ function addGitHubApprovalCard(result, paths) {
   card.className='work-approval';
   const heading=document.createElement('b'); heading.textContent='Approval required · pinned GitHub source';
   const detail=document.createElement('p');
-  detail.textContent='Repository: '+result.source.owner+'/'+result.source.repo+' · Branch: '+result.source.ref+' · Commit: '+result.source.commitSha+' · Files: '+result.source.fileCount+' · Bytes: '+result.source.totalBytes+'. Potential repair paths: '+paths.allowed.join(', ')+'. Read-only: '+paths.readOnly.join(', ')+'. No repository code will run in this phase.';
+  detail.textContent='Repository: '+result.source.owner+'/'+result.source.repo+' · Branch: '+result.source.branch+' · Commit: '+result.source.commitSha+' · Files: '+result.source.fileCount+' · Bytes: '+result.source.totalBytes+'. Potential repair paths: '+paths.allowed.join(', ')+'. Read-only: '+paths.readOnly.join(', ')+'. No repository code will run in this phase.';
   const actions=document.createElement('div'); actions.className='work-approval-actions';
   const approve=document.createElement('button'); approve.type='button'; approve.textContent='Approve read-only inspection';
   const close=document.createElement('button'); close.type='button'; close.textContent='Close';
