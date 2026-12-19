@@ -132,3 +132,6 @@ This is deliberately limited to the named synthetic fixture. It does not expose 
 A browser-script compilation regression test was added because the console embeds JavaScript in a template literal; newline escapes must survive template rendering before the browser can parse the served script.
 
 All of these changes remain on the development integration branch. No completed CI run has yet been observed for its latest head, and no deployment has been made.
+
+
+The stacked console-only PR #48 has since been closed as superseded. Its responsive polish was ported to the actual runtime Worker entrypoint in PR #32, and the same branch now contains the bounded synthetic Work approval + journal-stream console path. Latest observed development head: `282f86c7dde9902adedc3081d9cbef48e872828d`. No completed CI run exists for this head; no merge or deployment has occurred.
