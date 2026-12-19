@@ -1,5 +1,5 @@
 const ID = /^[a-zA-Z0-9._:-]{1,128}$/;
-const ROLES = new Set(["mission", "scout", "observer", "builder", "red-team", "experimenter", "verifier"]);
+const ROLES = new Set(["mission", "scout", "observer", "operator", "builder", "red-team", "experimenter", "verifier"]);
 const TASK_STATES = new Set(["queued", "leased", "completed", "failed", "inconclusive"]);
 const MAX_MESSAGE_BYTES = 32 * 1024;
 const MAX_TASKS = 128;
