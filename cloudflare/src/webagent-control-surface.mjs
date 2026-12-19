@@ -1,0 +1,211 @@
+/**
+ * Isolated WebAgent human-takeover UI. Uses the existing journaled AgentCollective
+ * APIs; operator reports remain unverified until independent verification.
+ */
+export function canTakeOverTask(task, now = Date.now()) {
+  return !!task && (task.state === "queued" ||
+    (task.state === "leased" && Number.isFinite(task.leaseExpiresAt) && task.leaseExpiresAt <= now));
+}
+export function createOperatorHandoffPacket({ workId, task, report = "", createdAt = new Date().toISOString() } = {}) {
+  if (typeof workId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(workId)) throw new TypeError("Invalid handoff work ID");
+  if (!task || typeof task.taskId !== "string" || typeof task.title !== "string") throw new TypeError("A task identity and title are required");
+  if (typeof report !== "string" || report.length > 8000) throw new TypeError("Invalid handoff report");
+  return Object.freeze({
+    protocol: "ngen.operator-handoff.v1", workId,
+    task: Object.freeze({ taskId: task.taskId, title: task.title, state: task.state,
+      requiredCapabilities: Array.isArray(task.requiredCapabilities) ? task.requiredCapabilities.slice(0,32) : [],
+      dependencies: Array.isArray(task.dependencies) ? task.dependencies.slice(0,32) : [] }),
+    report, trust: "operator-authored-unverified", verification: "required", createdAt,
+  });
+}
+export function projectWorkStatus(snapshot) {
+  if (!snapshot || typeof snapshot !== "object" || typeof snapshot.status !== "string") return { state: "unknown", label: "Status unknown" };
+  const status=snapshot.status;
+  if(status==="SOURCE_INSPECTED"){
+    const verified=snapshot.integrity?.valid===true&&snapshot.source?.inspection?.verificationStatus==="PASS"&&snapshot.source?.inspection?.evidenceReadBackVerified===true;
+    return verified?{state:"verified",label:"Inspection verified"}:{state:"unknown",label:"Inspection reported · proof incomplete"};
+  }
+  if(status==="COMPLETED"&&snapshot.verdict==="PASS"&&snapshot.integrity?.valid===true)return {state:"verified",label:"Verified complete"};
+  if(status==="COMPLETED")return {state:"reported",label:"Completed · verification not confirmed"};
+  if(["WAITING_OWNER","AWAITING_APPROVAL","AWAITING_EXECUTION_APPROVAL"].includes(status))return {state:"waiting",label:"Waiting on you"};
+  if(["RUNNING","APPROVED_STARTING","EXECUTION_APPROVED_STARTING"].includes(status))return {state:"running",label:"In progress"};
+  if(["OUTCOME_UNKNOWN","INCONCLUSIVE","STREAM_TIMEOUT"].includes(status))return {state:"unknown",label:"Needs review"};
+  if(["FAILED","START_FAILED","SOURCE_INSPECTION_FAILED"].includes(status))return {state:"failed",label:"Failed"};
+  if(["CANCELLED","CANCELLED_BY_OWNER"].includes(status))return {state:"cancelled",label:"Cancelled"};
+  return {state:"unknown",label:"Unrecognized state"};
+}
+export function projectWorkEvents(events) {
+  const labels={"work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
+  const seen=new Set();
+  return (Array.isArray(events)?events:[]).filter(e=>e&&Number.isSafeInteger(e.sequence)&&typeof e.type==="string"&&labels[e.type]&&!seen.has(e.sequence)&&seen.add(e.sequence)).slice(-8).map(e=>({sequence:e.sequence,label:labels[e.type],at:typeof e.at==="string"?e.at:null}));
+}
+export const WEBAGENT_CONTROL_HTML = \`<section class="handoff-module" id="handoff-module" aria-labelledby="handoff-title">
+  <div class="handoff-heading"><div><div class="handoff-eyebrow">HUMAN + AGENT CONTROL</div><h3 id="handoff-title">Takeover &amp; handoff</h3></div><button class="handoff-refresh" id="handoff-refresh" type="button" aria-label="Refresh delegated tasks">↻</button></div>
+  <div class="handoff-summary" id="handoff-summary" role="status">Waiting for an active Work session.</div><div class="handoff-work-state" id="handoff-work-state"><div class="handoff-work-state-top"><span>WORK STATUS</span><b id="handoff-work-label">No active work</b></div><p id="handoff-work-detail">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class="handoff-work-events" id="handoff-work-events"></div></div>
+  <div class="handoff-task-list" id="handoff-task-list"><div class="handoff-empty">Delegated tasks appear here when the runtime creates them.</div></div>
+  <div class="handoff-active" id="handoff-active" hidden>
+    <div class="handoff-active-top"><span class="handoff-live-dot"></span><b id="handoff-active-title">Human takeover active</b><span id="handoff-lease-clock"></span></div>
+    <p id="handoff-active-copy">You hold the current task lease. Add a concise report before handing the result back.</p>
+    <label class="handoff-report-label" for="handoff-report">What did you do / discover?</label>
+    <textarea id="handoff-report" maxlength="8000" rows="4" placeholder="Summarize changes, findings, files touched, blockers and next steps…"></textarea>
+    <div class="handoff-active-actions"><button id="handoff-copy" type="button" class="handoff-secondary">Copy handoff brief</button><button id="handoff-complete" type="button" class="handoff-primary">Submit as complete</button><button id="handoff-inconclusive" type="button" class="handoff-secondary">Needs more work</button></div>
+    <div class="handoff-trust-note">Submission is journaled as an operator report — not independent verification or proof of completion.</div>
+  </div>
+  <div class="handoff-footnote">Takeovers use fenced runtime leases. Active leases are never silently stolen; expired leases can be reclaimed.</div>
+</section>\`;
+export const WEBAGENT_CONTROL_CSS = \`
+.handoff-module{margin:0 0 16px;padding:15px;border:1px solid #3b4637;border-radius:13px;background:linear-gradient(145deg,#1b211a,#151a14);color:#e6ecdf}
+.handoff-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.handoff-eyebrow{font-size:8px;letter-spacing:.16em;color:#a6b69b;font-weight:700}
+.handoff-heading h3{margin:5px 0 0;font-size:15px;font-weight:570;letter-spacing:-.025em}.handoff-refresh{width:29px;height:29px;border:1px solid #46513f;border-radius:8px;background:#ffffff06;color:#dce5d4;font-size:17px}
+.handoff-summary{margin:12px 0 10px;color:#a9b5a1;font-size:10px;line-height:1.55}.handoff-task-list{display:grid;gap:7px}
+.handoff-work-state{margin:10px 0;padding:10px;border:1px solid #394333;border-radius:9px;background:#11160f}.handoff-work-state-top{display:flex;align-items:center;justify-content:space-between;gap:8px}.handoff-work-state-top span{font-size:8px;letter-spacing:.1em;color:#9eae94}.handoff-work-state-top b{font-size:9px;color:#dce7d4}.handoff-work-state p{margin:7px 0 0;color:#9ca995;font-size:9px;line-height:1.55}.handoff-work-events{display:grid;gap:4px;margin-top:8px}.handoff-work-event{display:flex;justify-content:space-between;gap:8px;color:#9ba795;font-size:8px;line-height:1.45}.handoff-work-event span:last-child{flex:none;color:#71806a;font-variant-numeric:tabular-nums}.handoff-work-state[data-state="verified"]{border-color:#647a55}.handoff-work-state[data-state="failed"]{border-color:#79534c}.handoff-task{padding:10px;border:1px solid #394333;border-radius:9px;background:#11160f}.handoff-task-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.handoff-task-title{font-size:11px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}.handoff-task-state{flex:none;color:#a8b79c;font-size:8px;letter-spacing:.08em;text-transform:uppercase}
+.handoff-task-meta{margin-top:5px;color:#899684;font-size:9px;line-height:1.5}.handoff-task-actions{display:flex;gap:6px;margin-top:8px}
+.handoff-task-actions button,.handoff-active-actions button{min-height:30px;padding:0 9px;border:1px solid #66765b;border-radius:7px;background:#d7e2ce;color:#172016;font-size:9px;font-weight:650}
+.handoff-task-actions button:disabled,.handoff-active-actions button:disabled{opacity:.45}
+.handoff-empty{padding:12px;border:1px dashed #3c4738;border-radius:9px;color:#879381;font-size:10px;line-height:1.6}
+.handoff-active{margin-top:12px;padding:12px;border:1px solid #697d5d;border-radius:10px;background:#20291d}.handoff-active-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:10px}
+.handoff-live-dot{width:7px;height:7px;border-radius:50%;background:#a6d18d;box-shadow:0 0 0 3px #a6d18d20}
+#handoff-lease-clock{margin-left:auto;color:#b8c5ae;font-variant-numeric:tabular-nums}.handoff-active p{margin:8px 0 12px;color:#aebaa5;font-size:10px;line-height:1.55}
+.handoff-report-label{display:block;margin-bottom:6px;color:#cbd6c3;font-size:9px;font-weight:600}
+#handoff-report{display:block;width:100%;min-height:82px;resize:vertical;padding:9px;border:1px solid #4b5a43;border-radius:8px;background:#11170f;color:#e8eee2;font:10px/1.6 system-ui,sans-serif;outline:none}
+#handoff-report:focus{border-color:#a6bd94;box-shadow:0 0 0 2px #a6bd9422}.handoff-active-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.handoff-active-actions .handoff-secondary{background:transparent;color:#d2ddca}.handoff-trust-note{margin-top:9px;color:#9da991;font-size:8px;line-height:1.55}
+.handoff-footnote{margin-top:11px;color:#879381;font-size:8px;line-height:1.55}
+@media(max-width:760px){.handoff-module{padding:13px}.handoff-active-actions button{flex:1}}
+\`;
+export const WEBAGENT_CONTROL_JS = \`
+(() => {
+  const panel = document.getElementById('activity-panel');
+  if (!panel || document.getElementById('handoff-module')) return;
+  const holder = document.createElement('div'); holder.innerHTML = "<section class=\"handoff-module\" id=\"handoff-module\" aria-labelledby=\"handoff-title\"><div class=\"handoff-heading\"><div><div class=\"handoff-eyebrow\">HUMAN + AGENT CONTROL</div><h3 id=\"handoff-title\">Takeover &amp; handoff</h3></div><button class=\"handoff-refresh\" id=\"handoff-refresh\" type=\"button\" aria-label=\"Refresh delegated tasks\">↻</button></div><div class=\"handoff-summary\" id=\"handoff-summary\" role=\"status\">Waiting for an active Work session.</div><div class=\"handoff-task-list\" id=\"handoff-task-list\"><div class=\"handoff-empty\">Delegated tasks appear here when the runtime creates them.</div></div><div class=\"handoff-active\" id=\"handoff-active\" hidden><div class=\"handoff-active-top\"><span class=\"handoff-live-dot\"></span><b id=\"handoff-active-title\">Human takeover active</b><span id=\"handoff-lease-clock\"></span></div><p id=\"handoff-active-copy\">You hold the current task lease. Add a concise report before handing the result back.</p><label class=\"handoff-report-label\" for=\"handoff-report\">What did you do / discover?</label><textarea id=\"handoff-report\" maxlength=\"8000\" rows=\"4\" placeholder=\"Summarize changes, findings, files touched, blockers and next steps…\"></textarea><div class=\"handoff-active-actions\"><button id=\"handoff-copy\" type=\"button\" class=\"handoff-secondary\">Copy handoff brief</button><button id=\"handoff-complete\" type=\"button\" class=\"handoff-primary\">Submit as complete</button><button id=\"handoff-inconclusive\" type=\"button\" class=\"handoff-secondary\">Needs more work</button></div><div class=\"handoff-trust-note\">Submission is journaled as an operator report — not independent verification or proof of completion.</div></div><div class=\"handoff-footnote\">Takeovers use fenced runtime leases. Active leases are never silently stolen; expired leases can be reclaimed.</div></section>";
+  const moduleNode = holder.firstElementChild;
+  const proof = panel.querySelector('.proof-card');
+  if (proof) panel.insertBefore(moduleNode, proof); else panel.append(moduleNode);
+  const $ = (id) => document.getElementById(id);
+  const taskList = $('handoff-task-list'), summary = $('handoff-summary'), active = $('handoff-active');
+  let workId = sessionStorage.getItem('ngen.activeWorkId') || '', tasks = [], activeLease = null, busy = false;
+  const operatorId = sessionStorage.getItem('ngen.operatorAgentId') || ('operator-' + crypto.randomUUID());
+  sessionStorage.setItem('ngen.operatorAgentId', operatorId);
+  const endpoint = (suffix) => '/api/work/' + encodeURIComponent(workId) + '/agents' + (suffix ? '/' + suffix : '');
+  function message(value, error) { summary.textContent = value; summary.style.color = error ? '#e2a39b' : ''; }
+  async function api(url, options = {}) {
+    const response = await window.fetch(url, { cache: 'no-store', credentials: 'same-origin', ...options,
+      headers: { ...(options.headers || {}), ...(options.body ? { 'content-type': 'application/json' } : {}) } });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || data.reason || 'runtime_request_failed_' + response.status);
+    return data;
+  }
+  function button(label, fn) { const b=document.createElement('button'); b.type='button'; b.textContent=label; b.addEventListener('click',fn); return b; }
+  function render() {
+    taskList.replaceChildren();
+    if (!tasks.length) { const e=document.createElement('div'); e.className='handoff-empty'; e.textContent=workId?'No delegated tasks yet. They appear here when NGEN creates mission work.':'Start a Work session to connect human takeover.'; taskList.append(e); return; }
+    for (const task of tasks) {
+      const card=document.createElement('article'); card.className='handoff-task';
+      const top=document.createElement('div'); top.className='handoff-task-top';
+      const title=document.createElement('div'); title.className='handoff-task-title'; title.textContent=task.title || task.taskId;
+      const state=document.createElement('span'); state.className='handoff-task-state';
+      state.textContent=({queued:'READY',leased:'IN PROGRESS',completed:'REPORTED DONE',failed:'FAILED',inconclusive:'NEEDS REVIEW'})[task.state] || 'UNKNOWN';
+      top.append(title,state); card.append(top);
+      const meta=document.createElement('div'); meta.className='handoff-task-meta';
+      meta.textContent=task.taskId + (task.leasedTo?' · held by '+task.leasedTo:'') + (task.leaseExpiresAt?' · lease '+(task.leaseExpiresAt<=Date.now()?'expired':'active'):'');
+      card.append(meta);
+      if (task.state==='completed') { const note=document.createElement('div'); note.className='handoff-task-meta'; note.textContent='Agent-reported complete. Independent verification remains separate.'; card.append(note); }
+      const expired=task.state==='leased' && Number.isFinite(task.leaseExpiresAt) && task.leaseExpiresAt<=Date.now();
+      if (task.state==='queued' || expired) { const actions=document.createElement('div'); actions.className='handoff-task-actions'; actions.append(button(expired?'Take over expired lease':'Take over task',()=>takeOver(task))); card.append(actions); }
+      taskList.append(card);
+    }
+  }
+  async function refresh() {
+    if (!workId || busy) return;
+    busy=true;
+    try {
+      const [agentResult,statusResult,eventResult]=await Promise.allSettled([
+        api(endpoint(''),{}),
+        api('/api/work/'+encodeURIComponent(workId)+'/status',{}),
+        api('/api/work/'+encodeURIComponent(workId)+'/events',{})
+      ]);
+      if(agentResult.status==='fulfilled'){
+        const snap=agentResult.value;tasks=Array.isArray(snap.tasks)?snap.tasks:[];
+        if(!activeLease){for(const task of tasks){const saved=sessionStorage.getItem('ngen.operatorLease.'+task.taskId);if(saved){try{const lease=JSON.parse(saved);if(lease.expiresAt>Date.now()){activeLease=lease;$('handoff-active-title').textContent='You have taken over: '+task.title;$('handoff-active-copy').textContent='Your fenced lease is active. Submit a report to return the task to the runtime journal.';$('handoff-report').value='';active.hidden=false;}else sessionStorage.removeItem('ngen.operatorLease.'+task.taskId);}catch{sessionStorage.removeItem('ngen.operatorLease.'+task.taskId);}}}}
+        message(tasks.length+' delegated task(s) · '+(snap.agents?.length||0)+' registered agent(s)');render();
+      }else message('Task control unavailable: '+agentResult.reason.message,true);
+      const stateNode=$('handoff-work-state');
+      if(statusResult.status==='fulfilled'){
+        const status=statusResult.value;const label=status.status;let state='unknown',title='Status unknown',detail='No trustworthy runtime status is available.';
+        if(label==='SOURCE_INSPECTED'){
+          const verified=status.integrity?.valid===true&&status.source?.inspection?.verificationStatus==='PASS'&&status.source?.inspection?.evidenceReadBackVerified===true;
+          state=verified?'verified':'unknown';title=verified?'Inspection verified':'Inspection reported · proof incomplete';detail=verified?'Pinned source inspection passed and evidence read-back was verified.':'Integrity and evidence read-back are not both confirmed.';
+        }else if(label==='COMPLETED'&&status.verdict==='PASS'&&status.integrity?.valid===true){state='verified';title='Verified complete';detail='Runtime verdict is PASS and journal integrity is valid.';}
+        else if(label==='COMPLETED'){state='reported';title='Completed · verification not confirmed';detail='The run ended, but a verified PASS is not available.';}
+        else if(['WAITING_OWNER','AWAITING_APPROVAL','AWAITING_EXECUTION_APPROVAL'].includes(label)){state='waiting';title='Waiting on you';detail='An owner decision or approval is required before this work can continue.';}
+        else if(['RUNNING','APPROVED_STARTING','EXECUTION_APPROVED_STARTING'].includes(label)){state='running';title='In progress';detail='The runtime accepted the work. Completion has not been established.';}
+        else if(['OUTCOME_UNKNOWN','INCONCLUSIVE','STREAM_TIMEOUT'].includes(label)){state='unknown';title='Needs review';detail='The outcome is uncertain or inconclusive. Do not treat this as complete.';}
+        else if(['FAILED','START_FAILED','SOURCE_INSPECTION_FAILED'].includes(label)){state='failed';title='Failed';detail='The runtime recorded a failure. Review the journal before retrying.';}
+        else if(['CANCELLED','CANCELLED_BY_OWNER'].includes(label)){state='cancelled';title='Cancelled';detail='The work was cancelled. No completion claim is made.';}
+        stateNode.dataset.state=state;$('handoff-work-label').textContent=title;$('handoff-work-detail').textContent=detail;
+      }else{$('handoff-work-label').textContent='Status unavailable';$('handoff-work-detail').textContent='Runtime status could not be read. No completion claim is made.';stateNode.dataset.state='unknown';}
+      const eventNode=$('handoff-work-events');eventNode.replaceChildren();
+      if(eventResult.status==='fulfilled'){
+        const labels={"work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
+        const seen=new Set();const rows=(Array.isArray(eventResult.value.events)?eventResult.value.events:[]).filter(e=>e&&Number.isSafeInteger(e.sequence)&&labels[e.type]&&!seen.has(e.sequence)&&seen.add(e.sequence)).slice(-6);
+        for(const event of rows){const row=document.createElement('div');row.className='handoff-work-event';const name=document.createElement('span');name.textContent=labels[event.type];const time=document.createElement('span');time.textContent=event.at?new Date(event.at).toLocaleTimeString():'—';row.append(name,time);eventNode.append(row);}
+      }
+    } catch(e) { message('Work status could not be refreshed: '+e.message,true); }
+    finally { busy=false; }
+  }
+  async function takeOver(task) {
+    try {
+      await api(endpoint('register'),{method:'POST',body:JSON.stringify({agentId:operatorId,role:'human-operator',capabilities:Array.isArray(task.requiredCapabilities)?task.requiredCapabilities:[],trustDomain:'human'})});
+      const lease=await api(endpoint('lease'),{method:'POST',body:JSON.stringify({taskId:task.taskId,agentId:operatorId,leaseMs:900000})});
+      activeLease={...lease,task}; sessionStorage.setItem('ngen.operatorLease.'+task.taskId,JSON.stringify(activeLease));
+      $('handoff-active-title').textContent='You have taken over: '+task.title;
+      $('handoff-active-copy').textContent='Your 15-minute fenced lease is active. Submit a report to return the task to the runtime journal.';
+      $('handoff-report').value=''; active.hidden=false; message('Human takeover active · task lease acquired and journaled.'); await refresh();
+    } catch(e) { message('Could not take over this task: '+e.message,true); await refresh(); }
+  }
+  function packet() {
+    if (!activeLease) return '';
+    return JSON.stringify({protocol:'ngen.operator-handoff.v1',workId,task:{taskId:activeLease.task.taskId,title:activeLease.task.title,state:'leased',requiredCapabilities:activeLease.task.requiredCapabilities||[],dependencies:activeLease.task.dependencies||[]},lease:{leaseId:activeLease.leaseId,fence:activeLease.fence,expiresAt:activeLease.expiresAt},report:$('handoff-report').value.trim(),trust:'operator-authored-unverified',verification:'required'},null,2);
+  }
+  async function settle(status) {
+    if (!activeLease) return;
+    const report=$('handoff-report').value.trim();
+    if (!report) { message('Add a short report before submitting the handoff.',true); $('handoff-report').focus(); return; }
+    const buttons=[$('handoff-complete'),$('handoff-inconclusive'),$('handoff-copy')]; buttons.forEach(b=>b.disabled=true);
+    try {
+      await api(endpoint('settle'),{method:'POST',body:JSON.stringify({taskId:activeLease.task.taskId,agentId:operatorId,leaseId:activeLease.leaseId,fence:activeLease.fence,status,report,artifactRefs:[]})});
+      sessionStorage.removeItem('ngen.operatorLease.'+activeLease.task.taskId); activeLease=null; active.hidden=true;
+      message(status==='completed'?'Submitted as complete · journaled operator report · independent verification still required.':'Submitted as inconclusive · returned for further work.');
+      await refresh();
+    } catch(e) { message('Handoff was not accepted: '+e.message+'. Refresh task state before retrying.',true); }
+    finally { buttons.forEach(b=>b.disabled=false); }
+  }
+  $('handoff-refresh').addEventListener('click',refresh);
+  $('handoff-complete').addEventListener('click',()=>settle('completed'));
+  $('handoff-inconclusive').addEventListener('click',()=>settle('inconclusive'));
+  $('handoff-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(packet());message('Handoff packet copied · explicitly marked unverified.');}catch{message('Clipboard unavailable in this browser session.',true);}});
+  const originalFetch=window.fetch.bind(window);
+  window.fetch=async(...args)=>{
+    const response=await originalFetch(...args);
+    try {
+      const url=typeof args[0]==='string'?args[0]:args[0]?.url;
+      if(typeof url==='string') {
+        if(url.includes('/api/work/prepare')) {
+          response.clone().json().then(data=>{if(data.workId){workId=data.workId;sessionStorage.setItem('ngen.activeWorkId',workId);refresh();}}).catch(()=>{});
+        } else {
+          const rest=url.split('/api/work/')[1];
+          const parts=rest?rest.split('/'): [];
+          if(parts.length>=2) {
+            workId=decodeURIComponent(parts[0])||workId;
+            sessionStorage.setItem('ngen.activeWorkId',workId);
+            if(['approve','approve-execution','status'].includes(parts[1])) refresh();
+          }
+        }
+      }
+    } catch {}
+    return response;
+  };
+  if(workId) refresh();
+  window.setInterval(()=>{if(workId&&!document.hidden)refresh();if(activeLease){const left=Math.max(0,activeLease.expiresAt-Date.now());$('handoff-lease-clock').textContent=left?'LEASE · '+Math.ceil(left/60000)+'m left':'LEASE EXPIRED';}},8000);
+})();\`;
