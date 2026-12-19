@@ -1,4 +1,5 @@
 import { createGitHubAppTokenBroker } from "./github-app-auth.mjs";
+import { readGitHubAppConnection } from "./github-connection-vault.mjs";
 import { createTrustedGitHubApiBase } from "../../kernel/github-api-url.mjs";
 import { isAuthorizedGatewayRequest } from "../work-journal-protocol.mjs";
 
@@ -95,17 +96,12 @@ export class GitHubReadGateway {
     if (!this.tokenPromise) {
       const { owner, repo } = this.props;
       if (!validIdentity(owner) || !validIdentity(repo)) throw new Error("github_work_repository_scope_invalid");
-      const appId = this.env.NGEN_GITHUB_APP_ID;
-      const installationId = this.env.NGEN_GITHUB_INSTALLATION_ID;
-      const privateKeyPem = this.env.NGEN_GITHUB_APP_PRIVATE_KEY;
-      if (typeof appId !== "string" || typeof installationId !== "string" ||
-          typeof privateKeyPem !== "string" || privateKeyPem.length < 100) {
-        throw new Error("github_app_credentials_not_configured");
-      }
+      const connection = await readGitHubAppConnection(this.env);
+      if (!connection) throw new Error("github_app_credentials_not_configured");
       const broker = this.tokenBrokerFactory({
-        appId,
-        installationId,
-        privateKeyPem,
+        appId: connection.appId,
+        installationId: connection.installationId,
+        privateKeyPem: connection.privateKeyPem,
         fetchImpl: this.fetchImpl,
       });
       this.tokenPromise = broker.getReadOnlyInstallationToken({ owner, repo });
