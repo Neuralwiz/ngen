@@ -248,3 +248,80 @@ test("operator Work observation API rejects unauthenticated callers before Work 
   assert.equal(response.status, 401);
   assert.equal(lookups, 0);
 });
+
+test("Browser Run routes require an authenticated existing Work and forward only scoped session actions", async () => {
+  const token = "test-browser-operator-token-0123456789abcdef";
+  const forwarded = [];
+  const workRuntime = {
+    idFromName(id) { return id; },
+    get(id) {
+      return { async fetch(request) {
+        forwarded.push({ kind: "work", id, path: new URL(request.url).pathname });
+        return Response.json({ workId: id, status: "RUNNING" });
+      } };
+    },
+  };
+  const browserSessions = {
+    idFromName(id) { return id; },
+    get(id) {
+      return { async fetch(request) {
+        forwarded.push({
+          kind: "browser",
+          id,
+          path: new URL(request.url).pathname,
+          method: request.method,
+          workId: request.headers.get("x-ngen-work-id"),
+          auth: request.headers.get("authorization"),
+          body: request.method === "POST" && new URL(request.url).pathname !== "/close" ? await request.json() : null,
+        });
+        return Response.json({ state: "RUNNING", hostname: "example.com" });
+      } };
+    },
+  };
+  const routedEnv = {
+    ...env,
+    NGEN_OPERATOR_TOKEN: token,
+    NGEN_WORK_RUNTIME: workRuntime,
+    NGEN_BROWSER_SESSIONS: browserSessions,
+  };
+  const response = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/work-browser-1/browser/start", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url: "https://example.com", allowedDomains: ["example.com"], instructions: "Sign in." }),
+  }), routedEnv, { accessAuth: async () => true });
+  assert.equal(response.status, 200);
+  assert.equal(forwarded[0].kind, "work");
+  assert.equal(forwarded[0].path, "/status");
+  assert.deepEqual(forwarded[1], {
+    kind: "browser",
+    id: "work-browser-1",
+    path: "/start",
+    method: "POST",
+    workId: "work-browser-1",
+    auth: "Bearer " + token,
+    body: { url: "https://example.com", allowedDomains: ["example.com"], instructions: "Sign in." },
+  });
+});
+
+test("Browser Run routes reject missing Work sessions and Access before browser lookup", async () => {
+  const token = "test-browser-operator-token-0123456789abcdef";
+  let browserLookups = 0;
+  const routedEnv = {
+    ...env,
+    NGEN_OPERATOR_TOKEN: token,
+    NGEN_WORK_RUNTIME: {
+      idFromName(id) { return id; },
+      get(id) { return { async fetch() { return Response.json({ error: "work_not_found" }, { status: 404 }); } }; },
+    },
+    NGEN_BROWSER_SESSIONS: {
+      idFromName(id) { return id; },
+      get(id) { browserLookups += 1; return { async fetch() { return Response.json({}); } }; },
+    },
+  };
+  const missingWork = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/no-work/browser/status"), routedEnv, { accessAuth: async () => true });
+  assert.equal(missingWork.status, 404);
+  assert.equal(browserLookups, 0);
+  const denied = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/work/no-work/browser/status"), routedEnv, { accessAuth: async () => false });
+  assert.equal(denied.status, 401);
+  assert.equal(browserLookups, 0);
+});

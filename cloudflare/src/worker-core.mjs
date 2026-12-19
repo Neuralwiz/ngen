@@ -296,6 +296,41 @@ export default {
       return forwardWorkRuntime(stub, "/" + workReadMatch[2], "GET", workId, env.NGEN_OPERATOR_TOKEN);
     }
 
+    const browserSessionMatch = /^\/api\/work\/([^/]+)\/browser\/(start|status|view|handoff|resume|close)$/.exec(url.pathname);
+    if (browserSessionMatch) {
+      const action = browserSessionMatch[2];
+      const expectedMethod = ["status", "view"].includes(action) ? "GET" : "POST";
+      if (request.method !== expectedMethod) return json({ error: "method_not_allowed" }, 405);
+      const authError = await authorizeOperator(request, env, ctx);
+      if (authError) return authError;
+      let workId;
+      try { workId = decodeURIComponent(browserSessionMatch[1]); }
+      catch { return json({ error: "invalid_work_id" }, 400); }
+      if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+      const workStub = workRuntimeStub(env, workId);
+      if (!workStub) return json({ error: "work_runtime_not_configured" }, 503);
+      const workStatus = await forwardWorkRuntime(workStub, "/status", "GET", workId, env.NGEN_OPERATOR_TOKEN);
+      if (!workStatus.ok) return workStatus;
+      if (!env.NGEN_BROWSER_SESSIONS) return json({ error: "browser_session_runtime_not_configured" }, 503);
+      let body;
+      if (["start", "handoff", "resume"].includes(action)) {
+        try { body = await readBoundedJson(request, 8 * 1024); }
+        catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+      } else if (action === "close" && Number(request.headers.get("content-length") || 0) > 0) {
+        return json({ error: "unexpected_close_body" }, 400);
+      }
+      const stub = env.NGEN_BROWSER_SESSIONS.get(env.NGEN_BROWSER_SESSIONS.idFromName(workId));
+      return stub.fetch(new Request("https://ngen.internal/" + action, {
+        method: expectedMethod,
+        headers: {
+          authorization: "Bearer " + env.NGEN_OPERATOR_TOKEN,
+          "x-ngen-work-id": workId,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }));
+    }
+
     const worldAgentMatch = /^\/api\/work\/([^/]+)\/(observe|world|agents|agents\/register|agents\/tasks|agents\/lease|agents\/settle|agents\/message)$/.exec(url.pathname);
     if (worldAgentMatch && (((worldAgentMatch[2] === "agents" || worldAgentMatch[2] === "world") && request.method === "GET") ||
         (["observe", "agents/register", "agents/tasks", "agents/lease", "agents/settle", "agents/message"].includes(worldAgentMatch[2]) && request.method === "POST"))) {

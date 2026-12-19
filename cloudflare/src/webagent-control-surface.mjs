@@ -35,13 +35,33 @@ export function projectWorkStatus(snapshot) {
   return {state:"unknown",label:"Unrecognized state"};
 }
 export function projectWorkEvents(events) {
-  const labels={"work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
+  const labels={"browser.session.started":"Browser session started","browser.handoff.requested":"Human browser takeover requested","browser.handoff.returned":"Browser control returned","browser.handoff.blocked":"Human step needs review","browser.session.closed":"Browser session closed","browser.session.failed":"Browser session failed","work.created":"Work created","work.approval_requested":"Approval requested","work.approved":"Approval accepted","work.started":"Execution started","work.completed":"Work completed","work.inconclusive":"Work ended inconclusively","work.waiting_owner":"Waiting for owner","work.failed":"Work failed","work.cancelled":"Work cancelled","source.inspection.started":"Source inspection started","source.inspection.completed":"Source inspection completed","source.inspection.failed":"Source inspection failed","execution.approval_requested":"Execution approval requested","execution.approved":"Execution approval accepted","agent.registered":"Operator or agent registered","agent.task.created":"Delegated task created","agent.task.leased":"Task lease acquired","agent.task.settled":"Task report submitted","agent.message.sent":"Handoff message sent"};
   const seen=new Set();
   return (Array.isArray(events)?events:[]).filter(e=>e&&Number.isSafeInteger(e.sequence)&&typeof e.type==="string"&&labels[e.type]&&!seen.has(e.sequence)&&seen.add(e.sequence)).slice(-8).map(e=>({sequence:e.sequence,label:labels[e.type],at:typeof e.at==="string"?e.at:null}));
 }
 export const WEBAGENT_CONTROL_HTML = `<section class="handoff-module" id="handoff-module" aria-labelledby="handoff-title">
   <div class="handoff-heading"><div><div class="handoff-eyebrow">HUMAN + AGENT CONTROL</div><h3 id="handoff-title">Takeover &amp; handoff</h3></div><button class="handoff-refresh" id="handoff-refresh" type="button" aria-label="Refresh delegated tasks">↻</button></div>
-  <div class="handoff-summary" id="handoff-summary" role="status">Waiting for an active Work session.</div><div class="handoff-work-state" id="handoff-work-state"><div class="handoff-work-state-top"><span>WORK STATUS</span><b id="handoff-work-label">No active work</b></div><p id="handoff-work-detail">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class="handoff-work-events" id="handoff-work-events"></div></div>
+  <div class="handoff-summary" id="handoff-summary" role="status">Waiting for an active Work session.</div>
+  <section class="browser-session" id="browser-session" aria-labelledby="browser-session-title">
+    <div class="browser-session-heading"><div><div class="handoff-eyebrow">CLOUDFLARE BROWSER RUN</div><h4 id="browser-session-title">Live browser handoff</h4></div><span class="browser-session-provider">SAME SESSION</span></div>
+    <label class="browser-session-label" for="browser-url">Website URL</label>
+    <input id="browser-url" type="url" inputmode="url" autocomplete="url" placeholder="https://example.com" maxlength="2048">
+    <label class="browser-session-label" for="browser-allowed-domains">Additional allowed hostnames (optional)</label>
+    <input id="browser-allowed-domains" type="text" maxlength="2048" placeholder="login.example.com, *.example.net">
+    <label class="browser-session-label" for="browser-instructions">What needs your attention?</label>
+    <input id="browser-instructions" type="text" maxlength="500" placeholder="Sign in, complete MFA, or inspect a page…">
+    <div class="browser-session-actions">
+      <button id="browser-start" type="button" class="browser-primary">Start browser</button>
+      <button id="browser-takeover" type="button" class="browser-secondary" hidden>Take over live browser</button>
+      <a id="browser-live-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open live browser ↗</a>
+      <button id="browser-return" type="button" class="browser-primary" hidden>I’m done — return to NGEN</button>
+      <button id="browser-blocked" type="button" class="browser-secondary" hidden>Couldn’t complete</button>
+      <button id="browser-close" type="button" class="browser-secondary" hidden>Close browser</button>
+    </div>
+    <div class="browser-session-status" id="browser-session-status" role="status">Start a Work session to attach a real browser.</div>
+    <p class="browser-session-note">This starts an isolated browser for this Work; it does not run agent steps by itself. Only explicitly allowed HTTPS hostnames are reachable. Your return is an operator confirmation, not proof.</p>
+  </section>
+  <div class="handoff-work-state" id="handoff-work-state"><div class="handoff-work-state-top"><span>WORK STATUS</span><b id="handoff-work-label">No active work</b></div><p id="handoff-work-detail">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class="handoff-work-events" id="handoff-work-events"></div></div>
   <div class="handoff-task-list" id="handoff-task-list"><div class="handoff-empty">Delegated tasks appear here when the runtime creates them.</div></div>
   <div class="handoff-active" id="handoff-active" hidden>
     <div class="handoff-active-top"><span class="handoff-live-dot"></span><b id="handoff-active-title">Human takeover active</b><span id="handoff-lease-clock"></span></div>
@@ -58,6 +78,18 @@ export const WEBAGENT_CONTROL_CSS = `
 .handoff-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.handoff-eyebrow{font-size:8px;letter-spacing:.16em;color:#a6b69b;font-weight:700}
 .handoff-heading h3{margin:5px 0 0;font-size:15px;font-weight:570;letter-spacing:-.025em}.handoff-refresh{width:29px;height:29px;border:1px solid #46513f;border-radius:8px;background:#ffffff06;color:#dce5d4;font-size:17px}
 .handoff-summary{margin:12px 0 10px;color:#a9b5a1;font-size:10px;line-height:1.55}.handoff-task-list{display:grid;gap:7px}
+.browser-session{margin:12px 0;padding:12px;border:1px solid #39483a;border-radius:10px;background:linear-gradient(145deg,#131a13,#101510)}
+.browser-session-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.browser-session-heading h4{margin:4px 0 0;font-size:12px;font-weight:600;letter-spacing:-.02em}
+.browser-session-provider{padding:4px 6px;border:1px solid #40513d;border-radius:5px;color:#aab99f;font-size:7px;letter-spacing:.1em}
+.browser-session-label{display:block;margin:9px 0 5px;color:#c5d0bd;font-size:9px;font-weight:600}
+#browser-url,#browser-instructions,#browser-allowed-domains{display:block;width:100%;min-height:34px;padding:8px 9px;border:1px solid #3c4938;border-radius:7px;background:#0d120d;color:#e8eee2;font:10px/1.5 system-ui,sans-serif;outline:none}
+#browser-url:focus,#browser-instructions:focus,#browser-allowed-domains:focus{border-color:#9bb28b;box-shadow:0 0 0 2px #9bb28b22}
+.browser-session-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.browser-session-actions button{min-height:31px;padding:0 10px;border:1px solid #63775a;border-radius:7px;background:#d7e2ce;color:#172016;font-size:9px;font-weight:650}
+.browser-session-actions .browser-secondary{background:transparent;color:#d2ddca}.browser-session-actions button:disabled{opacity:.45}
+.browser-session-actions a{align-self:center;color:#c7d9bb;font-size:9px;text-decoration:underline}
+.browser-session-status{margin-top:9px;color:#b1bea8;font-size:9px;line-height:1.5}.browser-session-status[data-state="error"]{color:#e2a39b}.browser-session-status[data-state="verified"]{color:#b7d4a6}
+.browser-session-note{margin:8px 0 0;color:#84917f;font-size:8px;line-height:1.55}
+
 .handoff-work-state{margin:10px 0;padding:10px;border:1px solid #394333;border-radius:9px;background:#11160f}.handoff-work-state-top{display:flex;align-items:center;justify-content:space-between;gap:8px}.handoff-work-state-top span{font-size:8px;letter-spacing:.1em;color:#9eae94}.handoff-work-state-top b{font-size:9px;color:#dce7d4}.handoff-work-state p{margin:7px 0 0;color:#9ca995;font-size:9px;line-height:1.55}.handoff-work-events{display:grid;gap:4px;margin-top:8px}.handoff-work-event{display:flex;justify-content:space-between;gap:8px;color:#9ba795;font-size:8px;line-height:1.45}.handoff-work-event span:last-child{flex:none;color:#71806a;font-variant-numeric:tabular-nums}.handoff-work-state[data-state="verified"]{border-color:#647a55}.handoff-work-state[data-state="failed"]{border-color:#79534c}.handoff-task{padding:10px;border:1px solid #394333;border-radius:9px;background:#11160f}.handoff-task-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .handoff-task-title{font-size:11px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}.handoff-task-state{flex:none;color:#a8b79c;font-size:8px;letter-spacing:.08em;text-transform:uppercase}
 .handoff-task-meta{margin-top:5px;color:#899684;font-size:9px;line-height:1.5}.handoff-task-actions{display:flex;gap:6px;margin-top:8px}
@@ -80,7 +112,7 @@ export const WEBAGENT_CONTROL_JS = `
   if (!panel) return;
   let moduleNode = document.getElementById('handoff-module');
   if (!moduleNode) {
-    const holder = document.createElement('div'); holder.innerHTML = "<section class=\"handoff-module\" id=\"handoff-module\" aria-labelledby=\"handoff-title\"><div class=\"handoff-heading\"><div><div class=\"handoff-eyebrow\">HUMAN + AGENT CONTROL</div><h3 id=\"handoff-title\">Takeover &amp; handoff</h3></div><button class=\"handoff-refresh\" id=\"handoff-refresh\" type=\"button\" aria-label=\"Refresh delegated tasks\">↻</button></div><div class=\"handoff-summary\" id=\"handoff-summary\" role=\"status\">Waiting for an active Work session.</div><div class=\"handoff-work-state\" id=\"handoff-work-state\"><div class=\"handoff-work-state-top\"><span>WORK STATUS</span><b id=\"handoff-work-label\">No active work</b></div><p id=\"handoff-work-detail\">A task is not marked complete until runtime status and evidence support that conclusion.</p><div class=\"handoff-work-events\" id=\"handoff-work-events\"></div></div><div class=\"handoff-task-list\" id=\"handoff-task-list\"><div class=\"handoff-empty\">Delegated tasks appear here when the runtime creates them.</div></div><div class=\"handoff-active\" id=\"handoff-active\" hidden><div class=\"handoff-active-top\"><span class=\"handoff-live-dot\"></span><b id=\"handoff-active-title\">Human takeover active</b><span id=\"handoff-lease-clock\"></span></div><p id=\"handoff-active-copy\">You hold the current task lease. Add a concise report before handing the result back.</p><label class=\"handoff-report-label\" for=\"handoff-report\">What did you do / discover?</label><textarea id=\"handoff-report\" maxlength=\"8000\" rows=\"4\" placeholder=\"Summarize changes, findings, files touched, blockers and next steps…\"></textarea><div class=\"handoff-active-actions\"><button id=\"handoff-copy\" type=\"button\" class=\"handoff-secondary\">Copy handoff brief</button><button id=\"handoff-complete\" type=\"button\" class=\"handoff-primary\">Submit as complete</button><button id=\"handoff-inconclusive\" type=\"button\" class=\"handoff-secondary\">Needs more work</button></div><div class=\"handoff-trust-note\">Submission is journaled as an operator report — not independent verification or proof of completion.</div></div><div class=\"handoff-footnote\">Takeovers use fenced runtime leases. Active leases are never silently stolen; expired leases can be reclaimed.</div></section>";
+    const holder = document.createElement('div'); holder.innerHTML = ${JSON.stringify(WEBAGENT_CONTROL_HTML)};
     moduleNode = holder.firstElementChild;
     const proof = panel.querySelector('.proof-card');
     if (proof) panel.insertBefore(moduleNode, proof); else panel.append(moduleNode);
@@ -94,7 +126,7 @@ export const WEBAGENT_CONTROL_JS = `
   const leaseKey = (taskId) => 'ngen.operatorLease.' + workId + '.' + taskId;
   function switchWorkId(next) {
     if (typeof next !== 'string' || !next) return;
-    if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); }
+    if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); browserLiveViewUrl = ''; browserLiveViewExpiresAt = 0; }
     workId = next; sessionStorage.setItem('ngen.activeWorkId', workId);
   }
   function message(value, error) { summary.textContent = value; summary.style.color = error ? '#e2a39b' : ''; }
@@ -104,6 +136,111 @@ export const WEBAGENT_CONTROL_JS = `
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || data.reason || 'runtime_request_failed_' + response.status);
     return data;
+  }
+  const browserEndpoint = (action) => '/api/work/' + encodeURIComponent(workId) + '/browser/' + action;
+  let browserLiveViewUrl = '', browserLiveViewExpiresAt = 0;
+  function browserMessage(value, state) {
+    const node = $('browser-session-status');
+    node.textContent = value;
+    node.dataset.state = state || 'normal';
+  }
+  function renderBrowserState(data) {
+    const state = data.state || 'UNKNOWN';
+    const activeSession = !['IDLE', 'CLOSED', 'EXPIRED', 'FAILED'].includes(state);
+    $('browser-start').hidden = activeSession;
+    $('browser-url').disabled = activeSession;
+    $('browser-instructions').disabled = activeSession;
+    $('browser-takeover').hidden = !['RUNNING', 'OPERATOR_RETURNED'].includes(state);
+    $('browser-return').hidden = state !== 'WAITING_FOR_HUMAN';
+    $('browser-blocked').hidden = state !== 'WAITING_FOR_HUMAN';
+    $('browser-close').hidden = !activeSession;
+    $('browser-live-link').hidden = !browserLiveViewUrl || !['RUNNING', 'WAITING_FOR_HUMAN'].includes(state);
+    $('browser-live-link').href = browserLiveViewUrl || '#';
+    const labels = {
+      IDLE: 'No browser session is attached to this Work.',
+      RUNNING: 'Browser ready · ' + (data.hostname || 'allowlisted host') + ' · take over when you need to intervene.',
+      WAITING_FOR_HUMAN: 'Waiting for you · the live browser is ready for manual control.',
+      OPERATOR_RETURNED: 'You returned control · same browser session preserved · independent verification pending.',
+      NEEDS_REVIEW: 'Human step was not completed · browser session preserved for review.',
+      CLOSING: 'Closing browser session · waiting for Cloudflare to confirm shutdown.',
+      CLOSED: 'Browser session closed and closure verified.',
+      EXPIRED: 'Browser session expired. Start a new session if needed.',
+      FAILED: 'Browser session failed to start. No active session is claimed.'
+    };
+    browserMessage(labels[state] || 'Browser state unavailable. No success is assumed.', state === 'OPERATOR_RETURNED' ? 'verified' : (state === 'FAILED' ? 'error' : 'normal'));
+    if (data.targetTitle) $('browser-session-status').textContent += ' Page: ' + data.targetTitle;
+  }
+  async function refreshBrowser() {
+    if (!workId) { browserMessage('Start a Work session to attach a real browser.'); return; }
+    try {
+      const data = await api(browserEndpoint('status'));
+      if (['IDLE', 'CLOSED', 'EXPIRED', 'FAILED'].includes(data.state)) {
+        browserLiveViewUrl = ''; browserLiveViewExpiresAt = 0;
+      } else if (!browserLiveViewUrl || Date.now() >= browserLiveViewExpiresAt) {
+        const view = await api(browserEndpoint('view'));
+        browserLiveViewUrl = view.liveViewUrl || '';
+        browserLiveViewExpiresAt = Date.now() + 240000;
+      }
+      renderBrowserState(data);
+    } catch (error) {
+      browserMessage('Browser status unavailable: ' + error.message, 'error');
+    }
+  }
+  async function startBrowser() {
+    if (!workId) { browserMessage('Start a Work session before opening Browser Run.', 'error'); return; }
+    let url;
+    try {
+      url = new URL($('browser-url').value.trim());
+      if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) throw new Error('Use a public HTTPS URL without credentials or a port.');
+    } catch (error) { browserMessage(error.message || 'Enter a valid HTTPS URL.', 'error'); return; }
+    const instructions = $('browser-instructions').value.trim();
+    if (!instructions) { browserMessage('Describe what needs your attention before starting.', 'error'); $('browser-instructions').focus(); return; }
+    $('browser-start').disabled = true;
+    try {
+      const data = await api(browserEndpoint('start'), { method: 'POST', body: JSON.stringify({
+        url: url.toString(), allowedDomains: [...new Set([url.hostname.toLowerCase(), ...$('browser-allowed-domains').value.split(',').map(value => value.trim().toLowerCase()).filter(Boolean)])], instructions
+      }) });
+      browserLiveViewUrl = data.liveViewUrl || ''; browserLiveViewExpiresAt = Date.now() + 240000;
+      renderBrowserState(data);
+      browserMessage('Browser started · ' + url.hostname + ' is the only permitted host. Choose Take over when you need to interact.', 'normal');
+    } catch (error) { browserMessage('Could not start browser: ' + error.message, 'error'); }
+    finally { $('browser-start').disabled = false; }
+  }
+  async function takeOverBrowser() {
+    const popup = window.open('about:blank', '_blank');
+    if (popup) popup.opener = null;
+    $('browser-takeover').disabled = true;
+    try {
+      const instructions = $('browser-instructions').value.trim() || 'Complete the requested human step, then return to NGEN.';
+      const data = await api(browserEndpoint('handoff'), { method: 'POST', body: JSON.stringify({ instructions }) });
+      browserLiveViewUrl = data.liveViewUrl || ''; browserLiveViewExpiresAt = Date.now() + 240000;
+      renderBrowserState(data);
+      if (popup && browserLiveViewUrl) popup.location.href = browserLiveViewUrl;
+      else browserMessage('Live View is ready. Use Open live browser to continue.', 'normal');
+    } catch (error) {
+      if (popup) popup.close();
+      browserMessage('Could not create a handoff: ' + error.message, 'error');
+    } finally { $('browser-takeover').disabled = false; }
+  }
+  async function returnFromBrowser(outcome) {
+    $('browser-return').disabled = true; $('browser-blocked').disabled = true;
+    try {
+      const data = await api(browserEndpoint('resume'), { method: 'POST', body: JSON.stringify({ outcome }) });
+      renderBrowserState(data);
+      browserMessage(data.message || 'Operator return recorded. Independent verification is still required.', outcome === 'done' ? 'verified' : 'normal');
+      await refresh();
+    } catch (error) { browserMessage('Could not return browser control: ' + error.message, 'error'); }
+    finally { $('browser-return').disabled = false; $('browser-blocked').disabled = false; }
+  }
+  async function closeBrowser() {
+    $('browser-close').disabled = true;
+    try {
+      const data = await api(browserEndpoint('close'), { method: 'POST' });
+      browserLiveViewUrl = ''; browserLiveViewExpiresAt = 0;
+      renderBrowserState(data);
+      if (!data.closureVerified) browserMessage('Close requested, but remote closure is not yet verified. The session remains reserved.', 'error');
+    } catch (error) { browserMessage('Browser closure could not be verified: ' + error.message, 'error'); }
+    finally { $('browser-close').disabled = false; }
   }
   function button(label, fn) { const b=document.createElement('button'); b.type='button'; b.textContent=label; b.addEventListener('click',fn); return b; }
   function render() {
@@ -191,6 +328,11 @@ export const WEBAGENT_CONTROL_JS = `
     finally { buttons.forEach(b=>b.disabled=false); }
   }
   $('handoff-refresh').addEventListener('click',refresh);
+  $('browser-start').addEventListener('click',startBrowser);
+  $('browser-takeover').addEventListener('click',takeOverBrowser);
+  $('browser-return').addEventListener('click',()=>returnFromBrowser('done'));
+  $('browser-blocked').addEventListener('click',()=>returnFromBrowser('blocked'));
+  $('browser-close').addEventListener('click',closeBrowser);
   $('handoff-complete').addEventListener('click',()=>settle('completed'));
   $('handoff-inconclusive').addEventListener('click',()=>settle('inconclusive'));
   $('handoff-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(packet());message('Handoff packet copied · explicitly marked unverified.');}catch{message('Clipboard unavailable in this browser session.',true);}});
@@ -201,7 +343,7 @@ export const WEBAGENT_CONTROL_JS = `
       const url=typeof args[0]==='string'?args[0]:args[0]?.url;
       if(typeof url==='string') {
         if(url.includes('/api/work/prepare')) {
-          response.clone().json().then(data=>{if(data.workId){switchWorkId(data.workId);refresh();}}).catch(()=>{});
+          response.clone().json().then(data=>{if(data.workId){switchWorkId(data.workId);refresh();refreshBrowser();}}).catch(()=>{});
         } else {
           const rest=url.split('/api/work/')[1];
           const parts=rest?rest.split('/'): [];
@@ -214,6 +356,6 @@ export const WEBAGENT_CONTROL_JS = `
     } catch {}
     return response;
   };
-  if(workId) refresh();
-  window.setInterval(()=>{if(workId&&!document.hidden)refresh();if(activeLease){const left=Math.max(0,activeLease.expiresAt-Date.now());$('handoff-lease-clock').textContent=left?'LEASE · '+Math.ceil(left/60000)+'m left':'LEASE EXPIRED';}},8000);
+  if(workId) { refresh(); refreshBrowser(); }
+  window.setInterval(()=>{if(workId&&!document.hidden){refresh();refreshBrowser();}if(activeLease){const left=Math.max(0,activeLease.expiresAt-Date.now());$('handoff-lease-clock').textContent=left?'LEASE · '+Math.ceil(left/60000)+'m left':'LEASE EXPIRED';}},8000);
 })();`;

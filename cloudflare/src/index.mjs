@@ -34,5 +34,6 @@ export {
   NgenWorkJournal,
 } from "./worker-core.mjs";
 export { NgenWorkRuntime } from "./work-runtime-do.mjs";
+export { NgenBrowserSession } from "./browser-session-do.mjs";
 
 export default worker;
