@@ -122,7 +122,7 @@ export function createWorkRuntime({
   maxAttempts = 3,
   maxDecisions = 6,
   model,
-  fetchAdapters,
+  fetchImpl = globalThis.fetch,
   fencingAdapter = null,
   requireFencing = false,
   factories = {},
@@ -161,9 +161,10 @@ export function createWorkRuntime({
       !trustedExecutionCommandIds.every((id) => typeof id === "string" && Object.hasOwn(trustedCommands, id))) {
     throw new Error("Runtime command grants must reference trusted command definitions");
   }
-  if (!fetchAdapters || Object.keys(INTERNAL_HOSTS).some((key) => typeof fetchAdapters[key] !== "function")) {
-    throw new TypeError("All five Worker-intercepted fetch adapters are required; direct egress is not supported");
-  }
+  if (typeof fetchImpl !== "function") throw new TypeError("A fetch implementation for fixed internal gateways is required");
+  const fetchAdapters = Object.freeze(Object.fromEntries(
+    Object.entries(INTERNAL_HOSTS).map(([key, host]) => [key, createInternalFetch(host, { fetchImpl })]),
+  ));
   if (!Array.isArray(protectedPaths) || !Array.isArray(snapshotReadOnlyPaths) ||
       !snapshotLimits || typeof snapshotLimits !== "object" || Array.isArray(snapshotLimits)) {
     throw new TypeError("Protected paths, read-only paths and snapshot limits must be valid trusted configuration");
