@@ -113,7 +113,8 @@ async function completeConnection({ env, workRuntimeStub, forwardWorkRuntime }, 
       repositorySelection: installation.repositorySelection,
     },
   );
-  return response.ok;
+  if (!response.ok) return null;
+  try { return await response.json(); } catch { return { status: "COMPLETED" }; }
 }
 
 export async function handleGitHubConnectionRequest(request, env, {
@@ -335,10 +336,15 @@ export async function handleGitHubConnectionRequest(request, env, {
       registration,
     );
     const detail = `Connected to ${installation.accountLogin}. Repository access: ${installation.repositorySelection}.`;
+    const resumedTask = completed?.status === "AWAITING_APPROVAL" && completed.approvalRequired === true;
     return htmlPage(
       "GitHub connected",
       detail,
-      completed ? "The connection checkpoint is complete. Return to NGEN; repository work can now resume." : "The GitHub connection is stored securely. Return to NGEN; the connection checkpoint will be reconciled.",
+      resumedTask
+        ? "Your original repository task has resumed and is waiting for your approval in NGEN. Return to the same NGEN chat."
+        : completed
+          ? "The connection checkpoint is complete. Return to NGEN; repository work can now start."
+          : "The GitHub connection is stored securely. Return to NGEN; the connection checkpoint will be reconciled.",
     );
   }
 
