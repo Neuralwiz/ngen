@@ -64,7 +64,7 @@ export const CHAT_HTML = `<!doctype html>
 
   <aside class="activity-panel" id="activity-panel">
     <div class="activity-header"><div><div class="panel-eyebrow">OBSERVABILITY</div><h2>Request trace</h2></div><span class="live-badge">REQUEST TRACE</span></div>
-    <div class="work-card"><div class="work-card-top"><span class="work-symbol">◈</span><span class="work-state" id="work-state">IDLE</span></div><b id="work-title">No active work</b><p id="work-description">Chat requests are not Work objects. Runtime integration is still pending.</p></div>
+    <div class="work-card"><div class="work-card-top"><span class="work-symbol">◈</span><span class="work-state" id="work-state">IDLE</span></div><b id="work-title">No active work</b><p id="work-description">Chat and Work are separate. Use the isolated benchmark control for an explicitly approved synthetic run; external repositories are not connected yet.</p></div>
     <div class="timeline-heading"><span>CHAT TRACE</span><span id="event-total">0 events</span></div>
     <div class="timeline" id="timeline"><div class="timeline-empty">Waiting for your first message.</div></div>
     <div class="proof-card"><div class="proof-card-head"><span>PROOF STATUS</span><span class="proof-neutral" id="proof-state">NOT STARTED</span></div><div class="proof-row"><span>Model response</span><b id="proof-model">—</b></div><div class="proof-row"><span>Runtime execution</span><b class="muted" id="proof-runtime">Not connected</b></div><div class="proof-row"><span>Independent verifier</span><b class="muted">Not started</b></div><div class="proof-row"><span>Evidence receipt</span><b class="muted">None</b></div></div>
