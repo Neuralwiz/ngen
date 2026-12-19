@@ -49,9 +49,11 @@ function approvalView(state) {
     scope: {
       writablePaths: state.workSpec.allowedPaths,
       observedPaths: state.workSpec.observePaths,
-      executionCommands: ["ngen.bola-readonly-probe"],
-      verificationCommands: ["ngen.verify-node-tests"],
+      executionCommands: state.approvalSpec.executionCommandIds,
+      verificationCommands: state.approvalSpec.verificationCommandIds,
       budget: state.workSpec.budget,
+      sourceProvenance: state.approvalSpec.sourceProvenance,
+      limits: state.approvalSpec.limits,
       internetAccess: false,
       externalTargets: false,
     },
@@ -153,7 +155,19 @@ export class NgenWorkRuntime {
       ],
       budget: { maxOperations: 8, maxDurationMs: 120_000 },
     };
-    const specHash = await sha256Hex(canonicalJson(workSpec));
+    const approvalSpec = {
+      fixtureId: input.fixtureId,
+      workSpec,
+      executionCommandIds: ["ngen.bola-readonly-probe"],
+      verificationCommandIds: ["ngen.verify-node-tests"],
+      sourceProvenance: {
+        kind: "synthetic-security-fixture",
+        fixtureId: "bola-api",
+        target: "in-memory-bola-api",
+      },
+      limits: { maxOperations: 8, maxDurationMs: 120_000, maxAttempts: 3, maxDecisions: 6 },
+    };
+    const specHash = await sha256Hex(canonicalJson(approvalSpec));
     const state = await this.ctx.blockConcurrencyWhile(async () => {
       const existing = await this.ctx.storage.get("work-state");
       if (existing) {
@@ -164,6 +178,7 @@ export class NgenWorkRuntime {
         workId: input.workId,
         fixtureId: input.fixtureId,
         workSpec,
+        approvalSpec,
         specHash,
         approvalId: crypto.randomUUID(),
         bridgeToken: randomHex(32),
