@@ -65,6 +65,18 @@ function validateIdentity(value, name) {
   return value;
 }
 
+function requiredApprovalScopes(candidate) {
+  const scopes = new Set();
+  for (const change of candidate.changes) {
+    const path = change.path.toLowerCase();
+    if (path.startsWith(".github/workflows/") || path.startsWith(".github/actions/")) scopes.add("github-workflows");
+    if (path === "wrangler.toml" || path === "wrangler.jsonc" || path === "cloudflare/wrangler.toml" || path === "cloudflare/wrangler.jsonc") scopes.add("cloudflare-infrastructure");
+    if (path.startsWith("container/") || path.startsWith("dockerfile")) scopes.add("container-infrastructure");
+    if (["package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"].includes(path)) scopes.add("dependency-manifest");
+  }
+  return [...scopes].sort();
+}
+
 async function validateCandidate(candidate, { owner, repo, baseCommitSha }) {
   if (!isRecord(candidate) || candidate.schemaVersion !== "ngen.github-candidate.v1" ||
       !isRecord(candidate.source) || candidate.source.kind !== "github" ||
@@ -194,9 +206,13 @@ export function createGitHubPublisher({
       throw new TypeError("Atomic approval consumption and journal recording are required");
     }
     await validateCandidate(candidate, { owner, repo, baseCommitSha });
+    const requiredScopes = requiredApprovalScopes(candidate);
+    if (requiredScopes.some((scope) => !Array.isArray(approval.scopes) || !approval.scopes.includes(scope))) {
+      throw new Error("Candidate requires additional explicit user approval scopes: " + requiredScopes.join(", "));
+    }
     const approved = await verifyAndConsumeApproval({
       approvalId: approval.approvalId, workId, owner, repo, baseBranch, baseCommitSha,
-      candidateDigest: candidate.candidateDigest,
+      candidateDigest: candidate.candidateDigest, requiredScopes,
     });
     if (approved !== true) throw new Error("User approval is invalid, expired, mismatched or already consumed");
     await appendEvent({
@@ -215,8 +231,8 @@ export function createGitHubPublisher({
       const current = base.entries.get(change.path);
       if (change.action === "add") {
         if (current) throw new Error("Candidate add path already exists in the base tree: " + change.path);
-      } else if (!current || current.sha !== change.baseBlobSha) {
-        throw new Error("Candidate base blob changed since workspace import: " + change.path);
+      } else if (!current || current.sha !== change.baseBlobSha || !["100644", "100755"].includes(current.mode)) {
+        throw new Error("Candidate base blob changed or uses an unsupported Git mode: " + change.path);
       }
       if (change.action === "delete") {
         treeEntries.push({ path: change.path, mode: current.mode, type: "blob", sha: null });
@@ -275,6 +291,14 @@ export function createGitHubPublisher({
       });
       if (!Number.isSafeInteger(pull?.number) || typeof pull?.html_url !== "string") {
         throw new Error("GitHub pull request response is incomplete");
+      }
+      const finalBase = await readBase(owner, repo, baseBranch);
+      const exactPull = pull.draft === true && pull.base?.sha === baseCommitSha &&
+        pull.head?.sha === commit.sha && finalBase.commitSha === baseCommitSha;
+      if (!exactPull) {
+        await request("repos/" + owner + "/" + repo + "/pulls/" + pull.number, { method: "PATCH", body: { state: "closed" } }).catch(() => {});
+        await deleteBranch(owner, repo, branchName).catch(() => {});
+        throw new Error("GitHub pull request did not preserve the approved base, head and draft state");
       }
       try {
         await appendEvent({
