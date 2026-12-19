@@ -368,3 +368,19 @@ This is composition-level integration only. The NGEN Cloudflare Worker still doe
 
 
 Research trust boundary: every provider-extracted claim now carries `verificationStatus: "unverified"`. Provider status labels are assessments, not proof. The bundle validator rejects provider self-attestation as independently verified. A separate source adjudicator and its journaled artifact remain future work.
+
+
+## Unified Work-loop integration (2026-12-19)
+
+A focused integration branch now connects the existing adversarial finding controller to the canonical Bootstrap Work loop:
+
+- Branch: `integration/unified-work-loop-2026-12-19`
+- Draft PR: [#45 — wire adversarial proof into canonical Work loop](https://github.com/Neuralwiz/ngen/pull/45)
+- The loop constructs the finding controller from the same Event/Artifact Store and Execution Gate when both trusted verifier adapters are configured.
+- ExploitReceipts are bound to one accepted Work, one journal-locked Experiment Contract, and one matching current `red.probe_started` event.
+- Verified but unresolved Red findings block the normal Work completion path; rollback is attempted only with a digest-guarded compare-and-swap.
+- Focused integration tests were added in `test/unified-adversarial-loop.test.mjs`.
+
+**Validation status:** Source changes and test cases are committed to the draft PR. No CI run or local test execution has been confirmed yet. G2/G3 remain unaccepted. This work does not establish production sandbox isolation, provider-level cancellation guarantees, full Red probe execution, regression closure, or production readiness.
+
+Next: obtain passing full CI, exercise real provider teardown and fencing, complete the independent regression lane, and replay the entire lifecycle through PHANTOM before promoting this integration to main.
