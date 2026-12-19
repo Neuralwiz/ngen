@@ -21,6 +21,8 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   },
 });
 
+function validWorkId(value) { return typeof value === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(value); }
+
 function validHost(value) {
   return typeof value === "string" && /^[a-z0-9.-]{1,253}$/.test(value) && !value.startsWith(".") && !value.endsWith(".");
 }
@@ -135,14 +137,36 @@ export async function handleGitHubConnectionRequest(request, env, {
         !validHost(host)) {
       return json({ error: "github_connection_setup_not_configured" }, 503);
     }
-    const workId = "connection-github-" + crypto.randomUUID();
+    let input;
+    try { input = await request.json(); } catch { return json({ error: "invalid_json" }, 400); }
+    if (!input || typeof input !== "object" || Array.isArray(input) ||
+        Object.keys(input).some((key) => key !== "workId") ||
+        (input.workId !== undefined && !validWorkId(input.workId))) {
+      return json({ error: "invalid_connection_request" }, 400);
+    }
+    const resumeWorkId = input.workId ?? null;
+    const workId = resumeWorkId || "connection-github-" + crypto.randomUUID();
     const stub = workRuntimeStub?.(env, workId);
     if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
-    const prepared = await forwardWorkRuntime(
-      stub, "/prepare-connection", "POST", workId, env.NGEN_OPERATOR_TOKEN,
-      { workId, provider: "github", goal: "Connect GitHub" },
-    );
-    if (!prepared.ok) return prepared;
+    if (resumeWorkId) {
+      const statusResponse = await forwardWorkRuntime(
+        stub, "/status", "GET", workId, env.NGEN_OPERATOR_TOKEN,
+      );
+      if (!statusResponse.ok) return statusResponse;
+      let status;
+      try { status = await statusResponse.json(); } catch { return json({ error: "pending_work_status_invalid" }, 502); }
+      if (status.status !== "AWAITING_CONNECTION" ||
+          status.source?.kind !== "connection" || status.source?.provider !== "github" ||
+          status.source?.pending !== true) {
+        return json({ error: "work_not_waiting_for_github_connection" }, 409);
+      }
+    } else {
+      const prepared = await forwardWorkRuntime(
+        stub, "/prepare-connection", "POST", workId, env.NGEN_OPERATOR_TOKEN,
+        { workId, provider: "github", goal: "Connect GitHub" },
+      );
+      if (!prepared.ok) return prepared;
+    }
 
     const installState = await createGitHubConnectionStateToken(env.NGEN_OPERATOR_TOKEN, {
       workId, stage: "install", ttlMs: 15 * 60_000,
