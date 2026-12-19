@@ -88,7 +88,9 @@ export function verifyGitHubSourceInspection({ report, expectedManifest, expecte
       JSON.stringify(summary.extensionCounts) !== JSON.stringify(sorted(extensions)) ||
       JSON.stringify(summary.languageCounts) !== JSON.stringify(sorted(languages)) ||
       JSON.stringify(summary.categoryCounts) !== JSON.stringify(sorted(categories)) ||
-      JSON.stringify(summary.topLevelEntries) !== JSON.stringify([...topLevel].sort())) {
+      JSON.stringify(summary.topLevelEntries) !== JSON.stringify([...topLevel].sort()) ||
+      JSON.stringify(summary.testFiles) !== JSON.stringify(report.files.filter((file) => file.category === "test").map((file) => file.path)) ||
+      JSON.stringify(summary.configurationFiles) !== JSON.stringify(report.files.filter((file) => file.category === "configuration").map((file) => file.path))) {
     return fail("inspection_summary_mismatch");
   }
   const analysis = report.analysis;
@@ -101,12 +103,15 @@ export function verifyGitHubSourceInspection({ report, expectedManifest, expecte
   for (const edge of analysis.importEdges) {
     if (!edge || !knownPaths.has(edge.from) || typeof edge.specifier !== "string" ||
         !["static-import", "re-export", "dynamic-import-literal", "commonjs-require", "python-import", "go-import"].includes(edge.kind) ||
+        edge.specifier.length < 1 || edge.specifier.length > 512 ||
+        edge.resolution !== (edge.specifier.startsWith(".") ? "relative-candidate" : "external-or-builtin") ||
         !Array.isArray(edge.resolvedPaths) || edge.resolvedPaths.some((target) => !knownPaths.has(target))) {
       return fail("inspection_analysis_reference_invalid");
     }
   }
   for (const candidate of analysis.entrypointCandidates) {
-    if (!candidate || !knownPaths.has(candidate.path) || !Array.isArray(candidate.reasons)) {
+    if (!candidate || !knownPaths.has(candidate.path) || !Array.isArray(candidate.reasons) ||
+        candidate.reasons.some((reason) => typeof reason !== "string" || reason.length > 120)) {
       return fail("inspection_entrypoint_reference_invalid");
     }
   }
