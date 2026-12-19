@@ -7,6 +7,7 @@ import {
 import { INTERNAL_GATEWAY_HOSTS } from "./internal-gateways.mjs";
 import { XAI_DECISION_DEFAULT_MODEL } from "../../kernel/xai-decision-adapter.mjs";
 import { verifyGitHubSourceInspection } from "./github-source-inspection-verifier.mjs";
+import { readGitHubAppConnection } from "./github-connection-vault.mjs";
 import { REMOTE_EXECUTION_COMMANDS } from "./remote-command-registry.mjs";
 import { REMOTE_VERIFICATION_COMMANDS } from "./verification-command-registry.mjs";
 
@@ -95,11 +96,13 @@ function missingRuntimeConfiguration(env, ctx) {
   return missing;
 }
 
-function missingGitHubSourceConfiguration(env, ctx) {
+async function missingGitHubSourceConfiguration(env, ctx) {
   const missing = [];
-  if (typeof env.NGEN_GITHUB_APP_ID !== "string" || !env.NGEN_GITHUB_APP_ID) missing.push("NGEN_GITHUB_APP_ID");
-  if (typeof env.NGEN_GITHUB_INSTALLATION_ID !== "string" || !env.NGEN_GITHUB_INSTALLATION_ID) missing.push("NGEN_GITHUB_INSTALLATION_ID");
-  if (typeof env.NGEN_GITHUB_APP_PRIVATE_KEY !== "string" || env.NGEN_GITHUB_APP_PRIVATE_KEY.length < 100) missing.push("NGEN_GITHUB_APP_PRIVATE_KEY");
+  try {
+    if (!await readGitHubAppConnection(env)) missing.push("github_app_installation");
+  } catch {
+    missing.push("github_app_installation");
+  }
   if (!env.NGEN_WORK_JOURNAL) missing.push("NGEN_WORK_JOURNAL");
   if (!env.NGEN_SNAPSHOTS) missing.push("NGEN_SNAPSHOTS");
   if (!ctx.container?.images?.workRuntime || !/@sha256:[a-f0-9]{64}$/i.test(String(ctx.container.images.workRuntime))) missing.push("pinned_work_runtime_image");
@@ -306,11 +309,11 @@ export class NgenWorkRuntime {
     const keys = ["workId","goal","owner","repo","branch","commitSha","allowedPaths","readOnlyPaths","observePaths","budget"];
     const keysWithoutCommit = keys.filter((key) => key !== "commitSha");
     if (!(exactKeys(input, keys) || exactKeys(input, keysWithoutCommit)) || !validWorkId(input.workId) || request.headers.get("x-ngen-work-id") !== input.workId || typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2000 || !validRepoIdentity(input.owner) || !validRepoIdentity(input.repo) || typeof input.branch !== "string" || !input.branch.trim() || input.branch.length > 256 || /[\r\n\0]/.test(input.branch) || (input.commitSha !== undefined && !validGitSha(input.commitSha)) || !Array.isArray(input.allowedPaths) || input.allowedPaths.length < 1 || input.allowedPaths.length > 64 || !Array.isArray(input.readOnlyPaths) || input.readOnlyPaths.length > 64 || !Array.isArray(input.observePaths) || input.observePaths.length < 1 || input.observePaths.length > 64 || !input.budget || typeof input.budget !== "object" || Array.isArray(input.budget) || !exactKeys(input.budget, ["maxOperations","maxDurationMs"]) || !Number.isSafeInteger(input.budget.maxOperations) || input.budget.maxOperations < 1 || input.budget.maxOperations > 32 || !Number.isSafeInteger(input.budget.maxDurationMs) || input.budget.maxDurationMs < 1000 || input.budget.maxDurationMs > 120000) return json({ error: "invalid_github_work_request" }, 400);
-    const missing = [];
-    if (!this.env.NGEN_GITHUB_APP_ID) missing.push("NGEN_GITHUB_APP_ID");
-    if (!this.env.NGEN_GITHUB_INSTALLATION_ID) missing.push("NGEN_GITHUB_INSTALLATION_ID");
-    if (typeof this.env.NGEN_GITHUB_APP_PRIVATE_KEY !== "string" || this.env.NGEN_GITHUB_APP_PRIVATE_KEY.length < 100) missing.push("NGEN_GITHUB_APP_PRIVATE_KEY");
-    if (missing.length) return json({ error: "github_app_not_configured", missing }, 503);
+    let githubConnection;
+    try { githubConnection = await readGitHubAppConnection(this.env); } catch {
+      return json({ error: "github_app_connection_unavailable" }, 503);
+    }
+    if (!githubConnection) return json({ error: "github_app_not_configured", missing: ["github_app_installation"] }, 503);
     let allowedPaths, readOnlyPaths, observePaths;
     try {
       allowedPaths = [...new Set(input.allowedPaths.map(normalizeRepoScope))].sort();
@@ -542,7 +545,7 @@ export class NgenWorkRuntime {
         return { error: "approval_not_found", status: 404 };
       }
       if (state.status !== "AWAITING_APPROVAL") return { state, duplicate: true };
-      const missing = state.sourceKind === "github" ? missingGitHubSourceConfiguration(this.env, this.ctx) : missingRuntimeConfiguration(this.env, this.ctx);
+      const missing = state.sourceKind === "github" ? await missingGitHubSourceConfiguration(this.env, this.ctx) : missingRuntimeConfiguration(this.env, this.ctx);
       if (missing.length) return { error: "runtime_not_configured", status: 503, missing };
       state.status = "APPROVED_STARTING";
       state.approvedAt = new Date().toISOString();
