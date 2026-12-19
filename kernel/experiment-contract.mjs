@@ -169,6 +169,11 @@ export function assertWorkWithinExperimentContract(work, contract) {
     !allowedPaths.some((scope) => value === scope || value.startsWith(`${scope}/`)))) {
     throw new Error("Work paths exceed the Experiment Contract scope");
   }
+  if (!Array.isArray(work.observePaths) || work.observePaths.some((value) =>
+    !allowedPaths.some((scope) => value === scope || value.startsWith(`${scope}/`)) ||
+    !work.allowedPaths.some((scope) => value === scope || value.startsWith(`${scope}/`)))) {
+    throw new Error("Work observation paths exceed the Experiment Contract or Work scope");
+  }
   const execution = work.executionCommandIds ?? [];
   if (!Array.isArray(execution) || execution.some((value) => !contract.scope.executionCommandIds.includes(value))) {
     throw new Error("Work execution commands exceed the Experiment Contract scope");
