@@ -4,6 +4,8 @@ import { verifyWork } from "./verify.mjs";
 import { reconcileWork } from "./reconcile.mjs";
 import { createExecutionProvenance } from "./provenance.mjs";
 import { createPhantomObserver } from "./phantom.mjs";
+import { createAdversarialFindingController } from "./adversarial-loop.mjs";
+import { assertExploitReceipt } from "./exploit-receipt.mjs";
 import { assertResearchPlan, runResearchMesh } from "./research-mesh.mjs";
 import { assertResearchBundle } from "./research-bundle.mjs";
 import {
@@ -72,14 +74,21 @@ function assertWork(work) {
 export function createBootstrapLoop({
   store, gate, maxAttempts = 3, maxDecisions = 6, maxObservedBytes = 1_048_576,
   hostReportedProvenance = {}, researchProvider = null, authorizeResearch = null,
+  verifyFinding = null, verifyAdjudicationReceipt = null,
 }) {
   if (!store || !gate) throw new TypeError("A durable store and trusted execution gate are required");
   for (const [name, value] of Object.entries({ maxAttempts, maxDecisions, maxObservedBytes })) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive safe integer`);
   }
 
+  if ((verifyFinding === null) !== (verifyAdjudicationReceipt === null)) {
+    throw new TypeError("Adversarial integration requires both independent finding and adjudication verifiers");
+  }
   const executionProvenance = createExecutionProvenance({ hostReported: hostReportedProvenance });
   const phantomObserver = createPhantomObserver({ store });
+  const adversarialController = verifyFinding === null ? null : createAdversarialFindingController({
+    store, gate, verifyFinding, verifyAdjudicationReceipt,
+  });
 
   function assertGateProviderIdentity(contract) {
     if (typeof gate.getProviderIdentities !== "function") {
@@ -177,6 +186,102 @@ export function createBootstrapLoop({
       signal,
     });
     return Object.freeze({ ...result, contractArtifact });
+  }
+
+  async function handleExploitReceipt(receipt, decisionContext) {
+    if (!adversarialController) {
+      return Object.freeze({ status: "unavailable", verdict: "INCONCLUSIVE", stage: "configuration", reason: "Independent adversarial verifier adapters are not configured." });
+    }
+    assertExploitReceipt(receipt);
+    if (!decisionContext || typeof decisionContext !== "object" || Array.isArray(decisionContext)) {
+      throw new TypeError("A bounded adversarial decision context is required");
+    }
+    const events = await store.readEvents(receipt.workId);
+    const acceptedEvents = events.filter((event) => event.type === "work.accepted");
+    if (acceptedEvents.length !== 1 || events.some((event) =>
+      ["work.completed", "work.stopped", "work.inconclusive", "work.escalated"].includes(event.type))) {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "work_binding", reason: "ExploitReceipt is not attached to one active, non-terminal Work." });
+    }
+    const latestControlEvent = [...events].reverse().find((event) =>
+      ["adversarial.stop_enforced", "adversarial.resume_authorized"].includes(event.type));
+    if (latestControlEvent?.type === "adversarial.stop_enforced") {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "terminal_stop", reason: "The prior adversarial attempt has not been durably authorized to resume." });
+    }
+    const accepted = acceptedEvents[0].payload ?? {};
+    const contractRef = accepted.experimentContractArtifact;
+    const lockedEvents = events.filter((event) => event.type === "experiment.contract_locked" &&
+      event.payload?.contractDigest === accepted.experimentContractDigest &&
+      event.payload?.artifactDigest === contractRef?.digest);
+    if (lockedEvents.length !== 1) {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "contract_lock", reason: "The Experiment Contract has no unique matching journal lock." });
+    }
+    const lastControlIndex = events.reduce((latest, event, index) =>
+      ["adversarial.stop_enforced", "adversarial.resume_authorized"].includes(event.type) ? index : latest, -1);
+    const probeEvents = events.map((event, index) => ({ event, index })).filter(({ event, index }) =>
+      event.type === "red.probe_started" && index > lastControlIndex &&
+      index > events.indexOf(lockedEvents[0]) &&
+      event.payload?.attemptId === receipt.attemptId &&
+      event.payload?.redRunId === receipt.redRunId);
+    if (probeEvents.length !== 1) {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "probe_provenance", reason: "ExploitReceipt has no unique, current, journaled Red probe start." });
+    }
+    const probe = probeEvents[0].event.payload ?? {};
+    if (probe.redProducerId !== receipt.redProducerId ||
+        probe.redTrustDomain !== receipt.redTrustDomain ||
+        probe.targetDigest !== receipt.targetDigest ||
+        probe.scopeDigest !== receipt.scopeDigest ||
+        probe.harnessDigest !== receipt.harnessDigest ||
+        probe.commandDefinitionDigest !== receipt.commandDefinitionDigest) {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "probe_provenance", reason: "ExploitReceipt differs from its journaled Red probe provenance." });
+    }
+    if (!contractRef) {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "contract_binding", reason: "Work has no matching journal-accepted Experiment Contract artifact." });
+    }
+    let contract;
+    try {
+      const bytes = await store.getArtifact(contractRef);
+      contract = JSON.parse(Buffer.from(bytes).toString("utf8"));
+      assertExperimentContract(contract);
+    } catch (error) {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "contract_readback", reason: `Experiment Contract read-back failed: ${String(error.message ?? error)}` });
+    }
+    const scopeDigest = sha256(canonicalJson(contract.scope));
+    if (contract.workId !== receipt.workId || contract.experimentId !== receipt.experimentId ||
+        contract.targetDigest !== receipt.targetDigest || scopeDigest !== receipt.scopeDigest ||
+        accepted.experimentContractDigest !== contract.digest ||
+        accepted.experimentContractArtifact?.digest !== contractRef.digest) {
+      return Object.freeze({ status: "inconclusive", verdict: "INCONCLUSIVE", stage: "contract_binding", reason: "ExploitReceipt identity, target or scope differs from the immutable Work contract." });
+    }
+    const requiredCounters = ["round", "maxRounds", "probesUsed", "maxProbes", "budgetRemaining", "repeatedFailureCount"];
+    for (const key of requiredCounters) {
+      if (!Number.isSafeInteger(decisionContext[key]) || decisionContext[key] < 0) {
+        throw new TypeError(`Adversarial decision context requires a non-negative integer ${key}`);
+      }
+    }
+    if (decisionContext.maxRounds < 1 || decisionContext.maxRounds > 20 ||
+        decisionContext.maxProbes < 1 || decisionContext.maxProbes > 100 ||
+        decisionContext.round > decisionContext.maxRounds ||
+        decisionContext.probesUsed > decisionContext.maxProbes ||
+        decisionContext.budgetRemaining > contract.budgets.maxDurationMs) {
+      throw new Error("Adversarial decision context exceeds the locked Work budget");
+    }
+    return adversarialController.handleExploitReceipt(receipt, {
+      ...decisionContext,
+      workId: contract.workId,
+      experimentId: contract.experimentId,
+      targetDigest: contract.targetDigest,
+      scopeDigest,
+      maxRepeatedFailures: contract.stopConditions.maxRepeatedFailures,
+    });
+  }
+
+  async function hasUnresolvedVerifiedFinding(workId) {
+    const events = await store.readEvents(workId);
+    const verified = new Set(events.filter((event) => event.type === "red.finding_adjudicated" &&
+      event.payload?.status === "verified_finding").map((event) => event.payload?.claimId).filter(Boolean));
+    const resolved = new Set(events.filter((event) => event.type === "red.finding_resolved")
+      .map((event) => event.payload?.claimId).filter(Boolean));
+    return [...verified].some((claimId) => !resolved.has(claimId));
   }
 
   async function transition(workId, state, payload = {}) {
@@ -661,6 +766,25 @@ export function createBootstrapLoop({
             await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason, idempotencyKey } });
             return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, targetDigest: applied.sha256, observedDigest: committedObservation.sha256, evidenceRefs: lastResult.evidenceRefs };
           }
+          if (await hasUnresolvedVerifiedFinding(work.id)) {
+            const current = await gate.read(operation.path);
+            if (current.sha256 !== applied.sha256) {
+              const reason = "An unresolved independently verified Red finding blocks completion; newer workspace content was preserved for owner reconciliation.";
+              await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason, idempotencyKey } });
+              return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, evidenceRefs: lastResult.evidenceRefs };
+            }
+            const original = await store.getArtifact(beforeRef);
+            const blockedRollback = await gate.patchCas({ path: operation.path, expectedSha256: applied.sha256, content: original });
+            if (!blockedRollback.applied) {
+              const reason = "An unresolved verified Red finding blocks completion and the candidate could not be safely rolled back.";
+              await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason, idempotencyKey } });
+              return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, evidenceRefs: lastResult.evidenceRefs };
+            }
+            await store.appendEvent({ workId: work.id, type: "operation.rolled_back", payload: { idempotencyKey, restoredSha256: blockedRollback.sha256, verificationVerdict: "INCONCLUSIVE", reason: "unresolved_verified_red_finding" } });
+            const reason = "An unresolved independently verified Red finding blocks Work completion; the candidate patch was rolled back pending repair and independent regression.";
+            await store.appendEvent({ workId: work.id, type: "work.inconclusive", payload: { reason, idempotencyKey } });
+            return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason, evidenceRefs: lastResult.evidenceRefs };
+          }
           await store.appendEvent({
             workId: work.id,
             type: "work.completed",
@@ -754,6 +878,7 @@ export function createBootstrapLoop({
     run,
     research,
     reality,
+    adversarial: Object.freeze({ handleExploitReceipt }),
     reconcile: (work) => reconcileWork({ store, gate, work }),
     inspect: ({ workId, observedTargetDigest } = {}) =>
       phantomObserver.inspectWork({ workId, observedTargetDigest }),
