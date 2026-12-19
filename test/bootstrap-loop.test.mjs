@@ -1037,12 +1037,13 @@ test("canonical planner receives live World Observer evidence and Agent Collecti
     maxDecisions: 2,
   });
   const result = await loop.run(work("world-planner-1"), async ({ stateSummary, recentEvidence }) => {
-    assert.equal(stateSummary.worldContext.observations.length, 1);
-    assert.equal(stateSummary.worldContext.observations[0].subject, "app-home");
-    assert.equal(stateSummary.worldContext.observations[0].trust, "untrusted");
+    const browserObservation = stateSummary.worldContext.observations.find((item) => item.subject === "app-home");
+    assert.ok(browserObservation);
+    assert.equal(browserObservation.trust, "untrusted");
+    assert.ok(stateSummary.worldContext.observations.some((item) => item.kind === "filesystem.file"));
     assert.equal(stateSummary.agentContext.agents.length, 1);
     assert.equal(stateSummary.agentContext.tasks[0].taskId, "inspect-home");
-    assert.equal(recentEvidence.length, 1);
+    assert.equal(recentEvidence.length, 2);
     return { type: "ASK_OWNER", reason: "Synthetic observation captured; waiting for next step." };
   });
   assert.equal(result.status, "WAITING_OWNER");
@@ -1120,4 +1121,30 @@ test("a resolved Red finding no longer blocks the canonical completion path", as
   assert.equal(result.status, "COMPLETED");
   assert.equal(result.verdict, "PASS");
   assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 2;\n");
+});
+
+
+test("filesystem reads and allowlisted terminal results become World Observations", async (t) => {
+  const env = await fixture(t);
+  const worldObserver = createWorldObserver({
+    workId: "terminal-world-1",
+    appendEvent: env.store.appendEvent,
+    putArtifact: env.store.putArtifact,
+  });
+  const loop = createBootstrapLoop({
+    store: env.store,
+    gate: env.gate,
+    worldObserver,
+    maxAttempts: 1,
+    maxDecisions: 1,
+  });
+  const result = await loop.run(work("terminal-world-1", { executionCommandIds: ["fixture.inspect"] }), async ({ stateSummary }) => {
+    assert.ok(stateSummary.worldContext.observations.some((item) => item.kind === "filesystem.file"));
+    return { type: "PROPOSE_OP", operation: { capability: "exec.run_allowlisted", commandId: "fixture.inspect" } };
+  });
+  assert.equal(result.status, "WAITING_OWNER");
+  const events = await env.store.readEvents("terminal-world-1");
+  const observations = events.filter((event) => event.type === "world.observation.recorded").map((event) => event.payload);
+  assert.ok(observations.some((item) => item.kind === "filesystem.file"));
+  assert.ok(observations.some((item) => item.kind === "terminal.command"));
 });
