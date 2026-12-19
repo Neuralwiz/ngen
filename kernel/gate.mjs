@@ -167,8 +167,10 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
       const root = await realpath(rootInput);
       const requestedOperations = budget.maxOperations ?? maximumOperations;
       const requestedDuration = budget.maxDurationMs ?? maximumDurationMs;
+      const requestedOutputBytes = budget.maxOutputBytes ?? 64 * 1024;
       if (!Number.isSafeInteger(requestedOperations) || requestedOperations <= 0 ||
-          !Number.isSafeInteger(requestedDuration) || requestedDuration <= 0) {
+          !Number.isSafeInteger(requestedDuration) || requestedDuration <= 0 ||
+          !Number.isSafeInteger(requestedOutputBytes) || requestedOutputBytes <= 0 || requestedOutputBytes > 64 * 1024) {
         throw new TypeError("Work budgets must be positive safe integers");
       }
       const fencingLease = fencingAdapter ? await fencingAdapter.acquire({ workspaceRoot: root, allowedPaths: [...scopes] }) : null;
@@ -186,6 +188,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
         startedAt: Date.now(),
         deadlineAt: Date.now() + Math.min(requestedDuration, maximumDurationMs),
         maxOperations: Math.min(requestedOperations, maximumOperations),
+        maxOutputBytes: requestedOutputBytes,
         operations: 0,
         stopped: false,
         stopReason: null,
@@ -335,7 +338,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     const remaining = Math.max(1, grant.deadlineAt - Date.now());
     const compensationReserveMs = Math.min(1_000, Math.floor(remaining / 4));
     const timeoutMs = Math.min(definition.timeoutMs ?? 30_000, Math.max(1, remaining - compensationReserveMs));
-    const maxOutputBytes = definition.maxOutputBytes ?? 64 * 1024;
+    const maxOutputBytes = Math.min(definition.maxOutputBytes ?? 64 * 1024, grant.maxOutputBytes ?? 64 * 1024);
 
     if (selectedProvider) {
       // The selected provider is the only permitted route for untrusted repository code.
