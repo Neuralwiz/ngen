@@ -1159,13 +1159,13 @@ test("filesystem reads and allowlisted terminal results become World Observation
 test("WebAgent can adaptively list a granted directory and read a discovered file", async (t) => {
   const env = await fixture(t, { maxAttempts: 3, readOnlyPaths: ["docs"] });
   await mkdir(path.join(env.workspace, "docs"), { recursive: true });
-  await writeFile(path.join(env.workspace, "docs", "guide.md"), "# Runtime guide\\nThe workspace is read-only.");
+  await writeFile(path.join(env.workspace, "docs", "guide.md"), "# Runtime guide\nThe workspace is read-only.");
   const contexts = [];
   const result = await env.loop.run({ ...work("adaptive-discovery-1"), readOnlyPaths: ["docs"] }, async (context) => {
     contexts.push(context);
     if (contexts.length === 1) return { type: "PROPOSE_OP", operation: { capability: "fs.list", path: "docs", maxEntries: 20 } };
     if (contexts.length === 2) {
-      assert.match(context.stateSummary.lastExecutionResult.preview, /guide\\.md/);
+      assert.match(context.stateSummary.lastExecutionResult.preview, /guide\.md/);
       return { type: "PROPOSE_OP", operation: { capability: "fs.read", path: "docs/guide.md" } };
     }
     assert.match(context.stateSummary.lastExecutionResult.preview, /workspace is read-only/);
