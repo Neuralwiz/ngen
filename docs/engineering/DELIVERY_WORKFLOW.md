@@ -44,6 +44,7 @@ Cloudflare Workers Builds is the **only automatic production deploy authority**:
 - build command: `npm run test:ci`
 - deploy command: `npm run cloudflare:deploy`
 - preview builds: disabled until a separate preview environment proves safe isolation for Durable Objects, Containers and R2.
+- build watch paths: include `*`; exclude `*.md`, `docs/*` and `.github/*` so documentation/workflow-only commits do not start a production build.
 
 Cloudflare runs the test command before its deploy command. A failed test prevents the deploy step. Wrangler's production deploy builds/publishes the configured Container images as part of the deployment. Do not add a second automatic GitHub deploy workflow.
 
