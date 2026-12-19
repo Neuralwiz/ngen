@@ -62,7 +62,8 @@
       "scheduling_policy": "durable_object",
       "images": {
         "workRuntime": {
-          "dockerfile": "../container/Dockerfile.work-runtime"
+          "dockerfile": "../container/Dockerfile.work-runtime",
+          "build_context": ".."
         }
       }
     }
