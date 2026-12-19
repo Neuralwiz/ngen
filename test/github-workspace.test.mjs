@@ -318,5 +318,5 @@ test("rejects non-canonical API origins before sending the repository token", ()
     token: TOKEN,
     apiBaseUrl: "https://attacker.example/",
     fetchImpl: async () => { throw new Error("must not send credentials"); },
-  }), /canonical api\\.github\\.com HTTPS origin/i);
+  }), /canonical api.github.com HTTPS origin/i);
 });
