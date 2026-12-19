@@ -124,6 +124,16 @@ test("Work runtime composes the kernel, independent providers, R2 artifacts, jou
   assert.equal(capture.artifactOptions.workId, workId);
   assert.equal(capture.artifactOptions.attemptId, "123e4567-e89b-42d3-a456-426614174000");
   assert.equal(result.providerIdentities.verification.id, "cloudflare.verification-container");
+  await assert.rejects(() => runtime.recordObservation({
+    kind: "browser.dom", source: "browser-session", subject: "late-page",
+    confidence: 1, trust: "untrusted", payload: { title: "late" },
+  }), /work_runtime_not_active/);
+  await assert.rejects(() => runtime.registerAgent({
+    agentId: "late-scout", role: "scout", capabilities: ["web.read"],
+  }), /work_runtime_not_active/);
+  await assert.rejects(() => runtime.run({
+    id: workId, goal: "rerun", allowedPaths: ["src"], observePaths: ["src"],
+  }), /already_started/);
 });
 
 test("Work runtime rejects path, command, budget and request-shape escalation before running", async (t) => {
