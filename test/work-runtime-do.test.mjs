@@ -173,6 +173,7 @@ function makeHarness({ configured = true, journalEvents = [], githubConnected = 
     storage: {
       async get(key) { return values.get(key); },
       async put(key, value) { values.set(key, structuredClone(value)); },
+      async delete(key) { return values.delete(key); },
       async setAlarm(timestamp) { alarms.push(timestamp); },
     },
     async blockConcurrencyWhile(callback) { return callback(); },
