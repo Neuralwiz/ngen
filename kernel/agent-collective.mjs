@@ -73,7 +73,7 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     task.lease = lease;
     task.state = "leased";
     for (const key of task.resourceKeys) locks.set(key, { taskId, leaseId: lease.leaseId, expiresAt: lease.expiresAt });
-    await emit("agent.task.leased", { taskId, agentId, leaseId: lease.leaseId, fence: lease.fence, expiresAt: lease.expiresAt, resourceKeys: task.resourceKeys });
+    await emit("agent.task.leased", { taskId, agentId, leaseId: lease.leaseId, fence: lease.fence, issuedAt: lease.issuedAt, expiresAt: lease.expiresAt, resourceKeys: task.resourceKeys });
     return lease;
   }
 
@@ -107,6 +107,60 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     return Object.freeze({ messageId, from, to, taskId, kind, body, trust: "untrusted-data" });
   }
 
+  function restore(events = []) {
+    if (!Array.isArray(events)) throw new TypeError("AgentCollective restore requires journal events");
+    for (const event of events) {
+      if (event?.workId !== workId) continue;
+      const p = event.payload ?? {};
+      if (event.type === "agent.registered") {
+        assertId(p.agentId, "journal agentId");
+        if (!ROLES.has(p.role) || !Array.isArray(p.capabilities) || p.capabilities.some((x) => typeof x !== "string" || !ID.test(x))) {
+          throw new Error("Invalid agent registration event in journal");
+        }
+        agents.set(p.agentId, Object.freeze({
+          agentId: p.agentId, role: p.role, capabilities: [...new Set(p.capabilities)].sort(),
+          trustDomain: p.trustDomain, registeredAt: Date.parse(event.at) || now(),
+        }));
+      } else if (event.type === "agent.task.created") {
+        assertId(p.taskId, "journal taskId");
+        assertArray(p.requiredCapabilities ?? [], "journal requiredCapabilities");
+        assertArray(p.dependencies ?? [], "journal dependencies");
+        assertArray(p.resourceKeys ?? [], "journal resourceKeys");
+        assertArray(p.delegatedScope ?? [], "journal delegatedScope");
+        tasks.set(p.taskId, {
+          taskId: p.taskId, title: p.title, requiredCapabilities: p.requiredCapabilities ?? [],
+          dependencies: p.dependencies ?? [], resourceKeys: p.resourceKeys ?? [],
+          delegatedScope: p.delegatedScope ?? [], state: "queued", lease: null, result: null,
+        });
+      } else if (event.type === "agent.task.leased") {
+        const task = tasks.get(p.taskId);
+        if (!task || !agents.has(p.agentId) || typeof p.leaseId !== "string" ||
+            !Number.isSafeInteger(p.fence) || !Number.isFinite(p.expiresAt)) throw new Error("Invalid task lease event in journal");
+        task.state = "leased";
+        task.lease = Object.freeze({
+          leaseId: p.leaseId, agentId: p.agentId, fence: p.fence,
+          issuedAt: p.issuedAt ?? Date.parse(event.at) ?? now(), expiresAt: p.expiresAt,
+        });
+        for (const key of p.resourceKeys ?? task.resourceKeys) locks.set(key, {
+          taskId: p.taskId, leaseId: p.leaseId, expiresAt: p.expiresAt,
+        });
+      } else if (event.type === "agent.task.settled") {
+        const task = tasks.get(p.taskId);
+        if (!task || !new Set(["completed", "failed", "inconclusive"]).has(p.status)) {
+          throw new Error("Invalid task settlement event in journal");
+        }
+        task.state = p.status;
+        task.result = Object.freeze({ report: p.report, artifactRefs: [...(p.artifactRefs ?? [])], settledAt: Date.parse(event.at) || now() });
+        for (const key of task.resourceKeys) if (locks.get(key)?.leaseId === p.leaseId) locks.delete(key);
+        task.lease = null;
+      } else if (event.type === "agent.message.sent") {
+        assertId(p.messageId, "journal messageId");
+        messages.add(p.messageId);
+      }
+    }
+    return this;
+  }
+
   function snapshot() {
     return Object.freeze({
       agents: [...agents.values()].map((a) => ({ ...a })),
@@ -114,5 +168,5 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
     });
   }
 
-  return Object.freeze({ registerAgent, createTask, leaseTask, settleTask, sendMessage, snapshot });
+  return Object.freeze({ registerAgent, createTask, leaseTask, settleTask, sendMessage, snapshot, restore });
 }
