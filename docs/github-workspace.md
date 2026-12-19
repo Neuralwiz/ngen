@@ -70,3 +70,12 @@ The example intentionally leaves `workspaceSnapshotStore`, `store`, `work`, and 
 - Candidate generation is local and read-only with respect to GitHub. It does not publish or submit anything.
 
 A successful NGEN verification result is necessary but not sufficient to publish a change. The candidate bundle is a review artifact; a separate, explicitly authorized GitHub write action must be designed and approved before any branch or pull request is created.
+
+
+## GitHub App least-privilege tokens
+
+Use `getReadOnlyInstallationToken({ owner, repo })` for repository intake. It requests a token scoped to the resolved repository ID with `contents: read` only. The workspace adapter performs GET-only API requests and verifies the returned Git blob identities before materializing files.
+
+Use `getPublisherInstallationToken({ owner, repo, approvalScopes })` only inside trusted server-side publishing code. It refuses to mint a write-capable token unless the trusted caller supplies the `github-publish` scope; it grants `contents: write` and `pull_requests: write`, and grants `workflows: write` only when `github-workflows` is separately included. The publisher must still validate and atomically consume the Work approval before creating a branch or draft PR.
+
+Never expose either token or the token broker directly to model output, repository content, browser code or an execution/verification Container. The broker and all credential-bearing adapters accept only the canonical `https://api.github.com/` origin by default; custom API hosts are rejected to prevent credentials or signed app JWTs being forwarded to an attacker-controlled HTTPS endpoint. GitHub Enterprise support requires a separately reviewed explicit host allowlist.
