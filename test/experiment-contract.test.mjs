@@ -47,6 +47,7 @@ const work = (contract) => ({
   experimentContractDigest: contract.digest,
   targetDigest: contract.targetDigest,
   allowedPaths: ["src"],
+  observePaths: ["src/index.mjs"],
   executionCommandIds: ["ngen.node-tests"],
   verificationCommandIds: ["ngen.verify-node-tests"],
 });
@@ -107,6 +108,9 @@ test("Work and ResearchPlan cannot widen the immutable Experiment Contract", () 
   assert.throws(() => assertWorkWithinExperimentContract({
     ...work(contract), allowedPaths: ["src", "secrets"],
   }, contract), /exceed the Experiment Contract scope/i);
+  assert.throws(() => assertWorkWithinExperimentContract({
+    ...work(contract), observePaths: ["secrets/token.txt"],
+  }, contract), /observation paths exceed/i);
   assert.throws(() => assertResearchPlanWithinExperimentContract({
     ...plan(contract), allowedDomains: ["attacker.example.com"],
   }, contract), /domains exceed/i);
