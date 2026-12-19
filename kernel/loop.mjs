@@ -133,6 +133,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           payload: {
             goal: work.goal,
             allowedPaths: grant.allowedPaths,
+            readOnlyPaths: grant.readOnlyPaths ?? [],
             executionCommandIds,
             verificationCommandIds,
             executionProvider: grant.execution,
@@ -186,6 +187,7 @@ export function createBootstrapLoop({ store, gate, maxAttempts = 3, maxDecisions
           allowedExecutionCommandIds: executionCommandIds,
           allowedVerificationCommandIds: verificationCommandIds,
           allowedPaths: grant.allowedPaths,
+          readOnlyPaths: grant.readOnlyPaths ?? [],
           snapshotReadOnlyPaths: grant.snapshotReadOnlyPaths ?? [],
           protectedPaths: grant.protectedPaths ?? [],
           snapshotLimits: grant.snapshotLimits ?? {},
