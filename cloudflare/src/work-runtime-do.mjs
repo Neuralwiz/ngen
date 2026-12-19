@@ -74,6 +74,9 @@ function missingRuntimeConfiguration(env, ctx) {
   if (!ctx.container?.images?.workRuntime || !/@sha256:[a-f0-9]{64}$/i.test(String(ctx.container.images.workRuntime))) {
     missing.push("pinned_work_runtime_image");
   }
+  for (const method of ["start", "getTcpPort", "setInactivityTimeout", "interceptOutboundHttp"]) {
+    if (typeof ctx.container?.[method] !== "function") missing.push(`container_api:${method}`);
+  }
   for (const name of ["XaiGateway", "JournalGateway", "SnapshotGateway", "ExecutionGateway", "VerificationGateway"]) {
     if (typeof ctx.exports?.[name] !== "function") missing.push(`entrypoint:${name}`);
   }
