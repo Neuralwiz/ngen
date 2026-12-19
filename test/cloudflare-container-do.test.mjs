@@ -197,7 +197,7 @@ test("cancellation preserves an unknown execution outcome even after container t
     container,
   });
   const instance = new NgenExecutionContainer(ctx, env);
-  const response = await instance.fetch(cancelRequest());
+  const response = await instance.fetch(await cancelRequest());
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, "stopped_outcome_unknown");
   assert.equal(ctx.values.get("execution-attempt").state, "inconclusive");
@@ -211,7 +211,7 @@ test("failed container teardown is inconclusive and never reported as cancelled"
     container,
   });
   const instance = new NgenExecutionContainer(ctx, env);
-  const response = await instance.fetch(cancelRequest());
+  const response = await instance.fetch(await cancelRequest());
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error, "cancellation_unconfirmed");
   assert.equal(ctx.values.get("execution-attempt").state, "inconclusive");
@@ -225,7 +225,7 @@ test("completed attempts cannot be retroactively cancelled", async () => {
     container,
   });
   const instance = new NgenExecutionContainer(ctx, env);
-  const response = await instance.fetch(cancelRequest());
+  const response = await instance.fetch(await cancelRequest());
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error, "attempt_already_completed");
   assert.equal(container.destroyCalls, 0);
