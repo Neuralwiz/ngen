@@ -42,24 +42,34 @@ function withinGrantedScope(requested, granted) {
 
 function normalizeWorkInput(input, config) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("A Work request object is required");
-  const allowedKeys = ["id", "goal", "allowedPaths", "observePaths", "budget"];
+  const allowedKeys = ["id", "goal", "allowedPaths", "readOnlyPaths", "observePaths", "budget"];
   if (Object.keys(input).some((key) => !allowedKeys.includes(key))) throw new TypeError("Work request contains unsupported fields");
   if (input.id !== undefined && input.id !== config.workId) throw new Error("Work ID does not match the runtime instance");
   if (typeof input.goal !== "string" || !input.goal.trim() || input.goal.length > 2_000) {
     throw new TypeError("Work goal must be non-empty text no longer than 2,000 characters");
   }
   const requestedAllowedPaths = input.allowedPaths ?? config.allowedPaths;
+  const requestedReadOnlyPaths = input.readOnlyPaths ?? config.readOnlyPaths;
   const requestedObservePaths = input.observePaths ?? config.observePaths;
-  if (!Array.isArray(requestedAllowedPaths) || !Array.isArray(requestedObservePaths)) {
-    throw new TypeError("Work allowedPaths and observePaths must be arrays");
+  if (!Array.isArray(requestedAllowedPaths) || !Array.isArray(requestedReadOnlyPaths) || !Array.isArray(requestedObservePaths)) {
+    throw new TypeError("Work allowedPaths, readOnlyPaths and observePaths must be arrays");
   }
   const allowedPaths = requestedAllowedPaths.map(normalizeScopePath);
   if (!allowedPaths.length || allowedPaths.some((scope) => !withinGrantedScope(scope, config.allowedPaths))) {
     throw new Error("Requested Work paths exceed the trusted runtime grant");
   }
+  const readOnlyPaths = requestedReadOnlyPaths.map(normalizeScopePath);
+  if (readOnlyPaths.some((scope) => !withinGrantedScope(scope, config.readOnlyPaths))) {
+    throw new Error("Requested Work read-only paths exceed the trusted runtime grant");
+  }
+  if (readOnlyPaths.some((readScope) => allowedPaths.some((writeScope) =>
+    readScope === writeScope || readScope.startsWith(writeScope + "/") || writeScope.startsWith(readScope + "/")))) {
+    throw new Error("Work read-only paths must not overlap writable paths");
+  }
   const observePaths = requestedObservePaths.map(normalizeScopePath);
-  if (!observePaths.length || observePaths.some((relativePath) => !withinGrantedScope(relativePath, allowedPaths))) {
-    throw new Error("Observed paths must remain inside the Work's allowed path scope");
+  const readablePaths = [...allowedPaths, ...readOnlyPaths];
+  if (!observePaths.length || observePaths.some((relativePath) => !withinGrantedScope(relativePath, readablePaths))) {
+    throw new Error("Observed paths must remain inside the Work's read/write observation grants");
   }
   const requestedBudget = input.budget ?? {};
   if (!requestedBudget || typeof requestedBudget !== "object" || Array.isArray(requestedBudget) ||
@@ -76,6 +86,7 @@ function normalizeWorkInput(input, config) {
     id: config.workId,
     goal: input.goal.trim(),
     allowedPaths,
+    readOnlyPaths,
     observePaths,
     executionCommandIds: [...config.executionCommandIds],
     verificationCommandIds: [...config.verificationCommandIds],
@@ -109,6 +120,7 @@ export function createWorkRuntime({
   workId,
   workspaceRoot,
   allowedPaths,
+  readOnlyPaths = [],
   observePaths,
   protectedPaths = [],
   snapshotReadOnlyPaths = [],
@@ -129,8 +141,9 @@ export function createWorkRuntime({
 } = {}) {
   if (typeof workId !== "string" || !ID.test(workId)) throw new TypeError("A stable Work ID is required");
   if (typeof workspaceRoot !== "string" || !workspaceRoot) throw new TypeError("A workspace root is required");
-  if (!Array.isArray(allowedPaths) || allowedPaths.length === 0 || !Array.isArray(observePaths) || observePaths.length === 0) {
-    throw new TypeError("Trusted allowedPaths and observePaths are required");
+  if (!Array.isArray(allowedPaths) || allowedPaths.length === 0 ||
+      !Array.isArray(readOnlyPaths) || !Array.isArray(observePaths) || observePaths.length === 0) {
+    throw new TypeError("Trusted allowedPaths, readOnlyPaths and observePaths are required");
   }
   if (!commands || typeof commands !== "object" || Array.isArray(commands)) throw new TypeError("Trusted command definitions are required");
   if (!limits || typeof limits !== "object" || Array.isArray(limits) ||
@@ -170,13 +183,19 @@ export function createWorkRuntime({
     throw new TypeError("Protected paths, read-only paths and snapshot limits must be valid trusted configuration");
   }
   const normalizedAllowedPaths = Object.freeze(allowedPaths.map(normalizeScopePath));
+  const normalizedReadOnlyPaths = Object.freeze(readOnlyPaths.map(normalizeScopePath));
   const normalizedObservePaths = Object.freeze(observePaths.map(normalizeScopePath));
   const normalizedProtectedPaths = Object.freeze(protectedPaths.map(normalizeScopePath));
   const normalizedSnapshotReadOnlyPaths = Object.freeze(snapshotReadOnlyPaths.map(normalizeScopePath));
   const trustedSnapshotLimits = Object.freeze({ ...snapshotLimits });
   assertPositiveInteger(maxArtifactBytes, "maxArtifactBytes", 4_194_304);
-  if (normalizedObservePaths.some((item) => !withinGrantedScope(item, normalizedAllowedPaths))) {
-    throw new Error("Runtime observation paths exceed the trusted path grant");
+  if (normalizedReadOnlyPaths.some((readScope) => normalizedAllowedPaths.some((writeScope) =>
+    readScope === writeScope || readScope.startsWith(writeScope + "/") || writeScope.startsWith(readScope + "/")))) {
+    throw new Error("Runtime read-only path grants must not overlap writable grants");
+  }
+  const readableRootPaths = [...normalizedAllowedPaths, ...normalizedReadOnlyPaths];
+  if (normalizedObservePaths.some((item) => !withinGrantedScope(item, readableRootPaths))) {
+    throw new Error("Runtime observation paths exceed the trusted read/write path grants");
   }
   const runtimeLimits = {
     maxOperations: assertPositiveInteger(limits.maxOperations ?? 12, "maxOperations", 256),
@@ -242,6 +261,7 @@ export function createWorkRuntime({
       gatePromise = providersPromise.then(([executionProvider, verificationProvider]) => createGate({
         workspaceRoot,
         allowedPaths: normalizedAllowedPaths,
+        readOnlyPaths: normalizedReadOnlyPaths,
         protectedPaths: normalizedProtectedPaths,
         commands: trustedCommands,
         limits: runtimeLimits,
@@ -262,6 +282,7 @@ export function createWorkRuntime({
       const work = normalizeWorkInput(input, {
         workId,
         allowedPaths: normalizedAllowedPaths,
+        readOnlyPaths: normalizedReadOnlyPaths,
         observePaths: normalizedObservePaths,
         executionCommandIds: trustedExecutionCommandIds,
         verificationCommandIds: trustedVerificationCommandIds,
