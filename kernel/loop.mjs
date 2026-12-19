@@ -209,6 +209,25 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
             previewTruncated: file.byteLength > previewBytes,
           });
         }
+        if (worldObserver?.record) {
+          for (const file of observed) {
+            await worldObserver.record({
+              kind: "filesystem.file",
+              source: "work-gate",
+              subject: "file-" + sha256(file.path).slice(0, 32),
+              confidence: 1,
+              trust: "observed",
+              payload: {
+                path: file.path,
+                sha256: file.sha256,
+                byteLength: file.byteLength,
+                artifactRef: file.artifactRef,
+                preview: file.preview.slice(0, 512),
+                previewTruncated: file.previewTruncated || file.preview.length > 512,
+              },
+            });
+          }
+        }
         if (observeWorld) {
           const worldInputs = await observeWorld({
             workId: work.id,
@@ -327,6 +346,14 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
               payload: { idempotencyKey, capability: operation.capability, commandId: operation.commandId, outcome: "inconclusive", error: reason },
             });
             lastExecutionResult = { commandId: operation.commandId, outcome: "inconclusive", error: reason };
+            if (worldObserver?.record) {
+              await worldObserver.record({
+                kind: "terminal.command", source: "execution-gate",
+                subject: "command-" + sha256(operation.commandId).slice(0, 32),
+                confidence: 0.5, trust: "observed",
+                payload: { commandId: operation.commandId, outcome: "inconclusive", error: reason },
+              });
+            }
             attempts += 1;
             continue;
           }
@@ -395,6 +422,22 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
             workspaceSnapshotSha256: result.workspaceSnapshotSha256 ?? null,
             snapshotReadBackVerified: result.snapshotReadBackVerified ?? false,
           };
+          if (worldObserver?.record) {
+            await worldObserver.record({
+              kind: "terminal.command", source: "execution-gate",
+              subject: "command-" + sha256(operation.commandId).slice(0, 32),
+              confidence: outcome === "completed" ? 1 : 0.5,
+              trust: "observed",
+              payload: {
+                commandId: operation.commandId, outcome, exitCode: result.exitCode,
+                timedOut: result.timedOut, spawnError: result.spawnError,
+                outputTruncated: result.outputTruncated,
+                evidenceRef, evidenceError,
+                stdoutPreview: lastExecutionResult.stdoutPreview,
+                stderrPreview: lastExecutionResult.stderrPreview,
+              },
+            });
+          }
           attempts += 1;
           continue;
         }
@@ -475,6 +518,21 @@ export function createBootstrapLoop({ store, gate, worldObserver = null, agentCo
           type: "verification.completed",
           payload: { idempotencyKey, verdict: lastResult.verdict, targetDigest: applied.sha256, evidenceRefs: lastResult.evidenceRefs },
         });
+        if (worldObserver?.record) {
+          await worldObserver.record({
+            kind: "verification.result",
+            source: "independent-verifier",
+            subject: "verification-" + sha256(idempotencyKey).slice(0, 32),
+            confidence: lastResult.verdict === "INCONCLUSIVE" ? 0.5 : 1,
+            trust: "observed",
+            payload: {
+              verdict: lastResult.verdict,
+              targetDigest: applied.sha256,
+              evidenceRefs: lastResult.evidenceRefs ?? [],
+              observationCount: lastResult.observations?.length ?? 0,
+            },
+          });
+        }
 
         await transition(work.id, "COMMIT_OR_ROLLBACK", { verdict: lastResult.verdict });
         if (lastResult.verdict === "PASS") {
