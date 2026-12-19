@@ -29,7 +29,9 @@ The first Work must be read-only and must not run repository code.
 5. Map entrypoints, package boundaries, imports, tests, cashier/authentication boundaries, storage boundaries and responsible-play controls. Mark heuristic edges as heuristic; cite every finding to pinned file paths and digests.
 6. Identify tests and build commands without invoking them. In particular, do not infer that the root build is safe: it performs dependency installation.
 
-If the repository tree or selected scope exceeds a provider/workspace budget, stop with an explicit incomplete result and propose smaller scopes. Never silently truncate and then describe the map as complete.
+The current GitHub intake implementation on `main` enforces these hard bounds: at most 20,000 tree entries, 3,000 selected files, 16 MiB aggregate selected source, and 1 MiB per file. A Work accepts at most 64 path entries per path-scope list, 32 operations and 120 seconds. These are intake ceilings, not a promise that a broad repository snapshot will fit comfortably.
+
+Frankstudio's repository size is approximately 180 MB, so a whole-repository snapshot is not the first mission. Select narrow, explicit path scopes and split the archaeology into separately pinned Works when needed. Start with `README.md`, `OPERATOR.md`, root `package.json`, `_floor/package.json`, `_floor/.env.example`, then the source and tests under `_floor/` and `_chrome/` in bounded slices. If the repository tree or selected scope exceeds a provider/workspace budget, stop with an explicit incomplete result and propose smaller scopes. Never silently truncate and then describe the map as complete.
 
 ## Safety and authorization boundaries
 
