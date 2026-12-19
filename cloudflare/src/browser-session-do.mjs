@@ -229,6 +229,31 @@ export class NgenBrowserSession {
     return this.env.NGEN_BROWSER.devtools.getTarget(state.sessionId, state.targetId);
   }
 
+  async runPageCdp(state, command, params = {}) {
+    const code = command === "Cloudflare.handoff"
+      ? `async ({ page }) => {
+          const cdp = await page.context().newCDPSession(page);
+          try { return await cdp.send("Cloudflare.handoff", { instructions: ${JSON.stringify(params.instructions)}, timeout: 600000 }); }
+          finally { await cdp.detach(); }
+        }`
+      : `async ({ page }) => {
+          const cdp = await page.context().newCDPSession(page);
+          try { return await cdp.send("Cloudflare.getHandoffState"); }
+          finally { await cdp.detach(); }
+        }`;
+    const response = await this.env.NGEN_BROWSER.script(code, {
+      sessionId: state.sessionId,
+      targetId: state.targetId,
+      library: "playwright",
+      timeout: 15_000,
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.success || !payload.result || typeof payload.result !== "object") {
+      throw new Error("browser_handoff_protocol_failed");
+    }
+    return payload.result;
+  }
+
   async status(workId) {
     const state = await this.ctx.storage.get("browser-session");
     if (state && state.workId !== workId) return json({ error: "browser_work_scope_mismatch" }, 403);
@@ -268,31 +293,37 @@ export class NgenBrowserSession {
     }
     const state = await this.ctx.storage.get("browser-session");
     if (state && state.workId !== workId) return json({ error: "browser_work_scope_mismatch" }, 403);
-    if (!state || !state.sessionId || !["RUNNING", "OPERATOR_RETURNED", "WAITING_FOR_HUMAN"].includes(state.state)) {
+    if (!state || !state.sessionId || !["RUNNING", "OPERATOR_RETURNED"].includes(state.state)) {
       return json({ error: "browser_session_not_available_for_handoff" }, 409);
     }
     try {
       const target = await this.readTarget(state);
       if (!target) return json({ error: "browser_session_expired" }, 410);
       const liveViewUrl = await this.liveView(state.sessionId, state.targetId);
-      const alreadyWaiting = state.state === "WAITING_FOR_HUMAN";
-      const next = alreadyWaiting ? state : {
+      const currentHandoff = await this.runPageCdp(state, "Cloudflare.getHandoffState");
+      let handoffId = currentHandoff.active ? currentHandoff.handoffId : null;
+      if (!handoffId) {
+        const created = await this.runPageCdp(state, "Cloudflare.handoff", { instructions: input.instructions.trim() });
+        handoffId = created.handoffId;
+      }
+      if (typeof handoffId !== "string" || !handoffId) throw new Error("browser_handoff_id_missing");
+      const next = {
         ...state,
         state: "WAITING_FOR_HUMAN",
+        handoffId,
         handoffRequestedAt: nowIso(),
         operatorReturnedAt: null,
         operatorOutcome: null,
         verification: "pending_operator_return",
       };
-      if (!alreadyWaiting) {
-        await this.appendJournal(workId, "browser.handoff.requested", {
-          provider: "cloudflare.browser-run",
-          hostname: state.hostname,
-          mode: "live-view",
-          instructionProvided: true,
-        });
-        await this.ctx.storage.put("browser-session", next);
-      }
+      await this.appendJournal(workId, "browser.handoff.requested", {
+        provider: "cloudflare.browser-run",
+        hostname: state.hostname,
+        mode: "structured-live-view",
+        handoffId,
+        instructionProvided: true,
+      });
+      await this.ctx.storage.put("browser-session", next);
       return json({ ...publicState(next, target), liveViewUrl });
     } catch (error) {
       return json({ error: String(error?.message ?? "browser_handoff_failed").slice(0, 96) }, 503);
@@ -309,6 +340,14 @@ export class NgenBrowserSession {
       return json({ error: "browser_handoff_not_waiting" }, 409);
     }
     try {
+      const handoffState = await this.runPageCdp(state, "Cloudflare.getHandoffState");
+      if (handoffState.active) {
+        return json({
+          error: "browser_handoff_still_active",
+          message: "Finish the handoff in Live View by choosing Done or Failed, then return here.",
+          handoffId: handoffState.handoffId ?? state.handoffId,
+        }, 409);
+      }
       const target = await this.readTarget(state);
       if (!target) {
         await this.ctx.storage.put("browser-session", { ...state, state: "EXPIRED", sessionId: null });
@@ -331,6 +370,8 @@ export class NgenBrowserSession {
         currentHostname: targetUrl.hostname.toLowerCase(),
         operatorConfirmed: input.outcome === "done",
         verification: "pending_agent_verification",
+        handoffId: state.handoffId,
+        cloudflareHandoffActive: false,
       });
       await this.ctx.storage.put("browser-session", next);
       return json({
