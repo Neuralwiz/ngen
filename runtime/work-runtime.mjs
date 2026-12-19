@@ -285,6 +285,7 @@ export function createWorkRuntime({
   let worldObserver = null;
   let agentCollective = null;
   let activeRun = false;
+  let runStarted = false;
 
   function requireActiveRun() {
     if (!activeRun || !activeStore || !worldObserver || !agentCollective) throw new Error("work_runtime_not_active");
@@ -292,6 +293,7 @@ export function createWorkRuntime({
 
   return Object.freeze({
     async run(input) {
+      if (runStarted) throw new Error("work_runtime_already_started");
       const work = normalizeWorkInput(input, {
         workId,
         allowedPaths: normalizedAllowedPaths,
@@ -302,7 +304,8 @@ export function createWorkRuntime({
         limits: runtimeLimits,
         sourceProvenance,
       });
-      activeRun = true;
+      runStarted = true;
+      try {
       const gate = await getGate();
       const deadlineAt = Date.now() + work.budget.maxDurationMs;
       const artifactStore = createArtifactStore({
@@ -321,6 +324,7 @@ export function createWorkRuntime({
       worldObserver.restore(priorEvents);
       agentCollective.restore(priorEvents);
       const loop = createLoop({ store, gate, worldObserver, agentCollective, observeWorld, maxAttempts, maxDecisions });
+      activeRun = true;
       const result = await loop.run(work, decide);
       const events = await store.readEvents(workId);
       return Object.freeze({
@@ -332,6 +336,9 @@ export function createWorkRuntime({
           verification: (await verificationProviderPromise).identity,
         },
       });
+      } finally {
+        activeRun = false;
+      }
     },
     async recordObservation(input) { requireActiveRun(); return worldObserver.record(input); },
     async registerAgent(input) { requireActiveRun(); return agentCollective.registerAgent(input); },
