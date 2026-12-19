@@ -124,7 +124,7 @@ export const WEBAGENT_CONTROL_JS = `
   const leaseKey = (taskId) => 'ngen.operatorLease.' + workId + '.' + taskId;
   function switchWorkId(next) {
     if (typeof next !== 'string' || !next) return;
-    if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); browserLiveViewUrl = ''; }
+    if (workId && workId !== next) { activeLease = null; active.hidden = true; tasks = []; taskList.replaceChildren(); browserLiveViewUrl = ''; browserLiveViewExpiresAt = 0; }
     workId = next; sessionStorage.setItem('ngen.activeWorkId', workId);
   }
   function message(value, error) { summary.textContent = value; summary.style.color = error ? '#e2a39b' : ''; }
@@ -136,7 +136,7 @@ export const WEBAGENT_CONTROL_JS = `
     return data;
   }
   const browserEndpoint = (action) => '/api/work/' + encodeURIComponent(workId) + '/browser/' + action;
-  let browserLiveViewUrl = '';
+  let browserLiveViewUrl = '', browserLiveViewExpiresAt = 0;
   function browserMessage(value, state) {
     const node = $('browser-session-status');
     node.textContent = value;
@@ -173,10 +173,11 @@ export const WEBAGENT_CONTROL_JS = `
     try {
       const data = await api(browserEndpoint('status'));
       if (['IDLE', 'CLOSED', 'EXPIRED', 'FAILED'].includes(data.state)) {
-        browserLiveViewUrl = '';
-      } else {
+        browserLiveViewUrl = ''; browserLiveViewExpiresAt = 0;
+      } else if (!browserLiveViewUrl || Date.now() >= browserLiveViewExpiresAt) {
         const view = await api(browserEndpoint('view'));
         browserLiveViewUrl = view.liveViewUrl || '';
+        browserLiveViewExpiresAt = Date.now() + 240000;
       }
       renderBrowserState(data);
     } catch (error) {
@@ -197,7 +198,7 @@ export const WEBAGENT_CONTROL_JS = `
       const data = await api(browserEndpoint('start'), { method: 'POST', body: JSON.stringify({
         url: url.toString(), allowedDomains: [url.hostname.toLowerCase()], instructions
       }) });
-      browserLiveViewUrl = data.liveViewUrl || '';
+      browserLiveViewUrl = data.liveViewUrl || ''; browserLiveViewExpiresAt = Date.now() + 240000;
       renderBrowserState(data);
       browserMessage('Browser started · ' + url.hostname + ' is the only permitted host. Choose Take over when you need to interact.', 'normal');
     } catch (error) { browserMessage('Could not start browser: ' + error.message, 'error'); }
@@ -210,7 +211,7 @@ export const WEBAGENT_CONTROL_JS = `
     try {
       const instructions = $('browser-instructions').value.trim() || 'Complete the requested human step, then return to NGEN.';
       const data = await api(browserEndpoint('handoff'), { method: 'POST', body: JSON.stringify({ instructions }) });
-      browserLiveViewUrl = data.liveViewUrl || '';
+      browserLiveViewUrl = data.liveViewUrl || ''; browserLiveViewExpiresAt = Date.now() + 240000;
       renderBrowserState(data);
       if (popup && browserLiveViewUrl) popup.location.href = browserLiveViewUrl;
       else browserMessage('Live View is ready. Use Open live browser to continue.', 'normal');
@@ -233,7 +234,7 @@ export const WEBAGENT_CONTROL_JS = `
     $('browser-close').disabled = true;
     try {
       const data = await api(browserEndpoint('close'), { method: 'POST' });
-      browserLiveViewUrl = '';
+      browserLiveViewUrl = ''; browserLiveViewExpiresAt = 0;
       renderBrowserState(data);
       if (!data.closureVerified) browserMessage('Close requested, but remote closure is not yet verified. The session remains reserved.', 'error');
     } catch (error) { browserMessage('Browser closure could not be verified: ' + error.message, 'error'); }
