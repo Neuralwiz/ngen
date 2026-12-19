@@ -32,9 +32,9 @@ test("homepage renders a clear bootstrap state and security headers", async () =
   assert.match(html, /NGEN/);
   assert.match(html, /Make something/);
   assert.match(html, /Activity/);
-  assert.doesNotMatch(html, /<i><\\/i> LIVE/);
+  assert.doesNotMatch(html, /class="live-badge"/);
   assert.match(html, /VERIFICATION/);
-  assert.doesNotMatch(html, /<i><\\/i> LIVE/);
+  assert.doesNotMatch(html, /class="live-badge"/);
   assert.match(html, /A thought, a question, a messy system/);
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"), true);
