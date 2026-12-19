@@ -58,9 +58,13 @@ export function createExperimentContract(input) {
   assertIsoDate(input.createdAt, "createdAt");
 
   exactKeys(input.scope, ["allowedPaths", "allowedDomains", "executionCommandIds", "verificationCommandIds"], "scope");
+  if (!Array.isArray(input.scope.allowedPaths)) throw new TypeError("Experiment scope paths must be an array");
   const allowedPaths = input.scope.allowedPaths.map(normalizePath);
   if (allowedPaths.length < 1 || allowedPaths.length > 32) throw new TypeError("Experiment scope requires 1–32 allowed paths");
   unique(allowedPaths, "allowedPaths");
+  if (!Array.isArray(input.scope.allowedDomains) || input.scope.allowedDomains.length < 1) {
+    throw new TypeError("Experiment Contract must explicitly authorize at least one research domain");
+  }
   const allowedDomains = input.scope.allowedDomains.map(normalizeDomain);
   if (allowedDomains.length > 5) throw new TypeError("Experiment scope allows at most five research domains");
   unique(allowedDomains, "allowedDomains");
@@ -160,8 +164,9 @@ export function assertWorkWithinExperimentContract(work, contract) {
       work?.experimentContractDigest !== contract.digest || work?.targetDigest !== contract.targetDigest) {
     throw new Error("Work identity or target does not match the immutable Experiment Contract");
   }
-  const allowedPaths = new Set(contract.scope.allowedPaths);
-  if (!Array.isArray(work.allowedPaths) || work.allowedPaths.some((value) => !allowedPaths.has(value))) {
+  const allowedPaths = contract.scope.allowedPaths;
+  if (!Array.isArray(work.allowedPaths) || work.allowedPaths.some((value) =>
+    !allowedPaths.some((scope) => value === scope || value.startsWith(`${scope}/`)))) {
     throw new Error("Work paths exceed the Experiment Contract scope");
   }
   const execution = work.executionCommandIds ?? [];
@@ -186,10 +191,8 @@ export function assertResearchPlanWithinExperimentContract(plan, contract) {
       plan.maxParallelTasks > contract.budgets.maxParallelResearchTasks) {
     throw new Error("ResearchPlan exceeds the Experiment Contract research budget");
   }
-  if (plan.allowedDomains.length === 0 && contract.scope.allowedDomains.length > 0) {
-    throw new Error("ResearchPlan requests unrestricted domains beyond the Experiment Contract scope");
-  }
-  if (plan.allowedDomains.some((domain) => !contract.scope.allowedDomains.includes(domain))) {
+  if (!Array.isArray(plan.allowedDomains) || plan.allowedDomains.length === 0 ||
+      plan.allowedDomains.some((domain) => !contract.scope.allowedDomains.includes(domain))) {
     throw new Error("ResearchPlan domains exceed the Experiment Contract scope");
   }
   return true;
