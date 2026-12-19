@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { Script } from "node:vm";
 import { CHAT_HTML, CHAT_JS } from "../cloudflare/src/chat-ui.mjs";
 import { CHAT_POLISH_CSS } from "../cloudflare/src/chat-polish.mjs";
 
@@ -27,4 +28,8 @@ test("console exposes only the bounded synthetic Work approval path", () => {
   assert.match(CHAT_JS, /\/api\/work\//);
   assert.match(CHAT_JS, /status\.integrity\?\.valid===true&&status\.status==='COMPLETED'&&status\.verdict==='PASS'/);
   assert.match(CHAT_JS, /No external target or repository is accessed/);
+});
+
+test("served browser JavaScript remains syntactically valid after template rendering", () => {
+  assert.doesNotThrow(() => new Script(CHAT_JS));
 });
