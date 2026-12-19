@@ -2,13 +2,15 @@ import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snaps
 import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
 import { NgenWorkJournal } from "./work-journal-do.mjs";
 import { isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
+import { handleChatRequest } from "./chat-api.mjs";
+import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 
 export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal };
 
-const VERSION = "0.1.0-edge-bootstrap";
+const VERSION = "0.2.0-chat-console";
 
 const securityHeaders = Object.freeze({
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -129,6 +131,14 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const version = env.CF_VERSION_METADATA?.id || VERSION;
+    const chatResponse = await handleChatRequest(request, env);
+    if (chatResponse) return chatResponse;
+    if (request.method === "GET" && url.pathname === "/assets/app.css") {
+      return new Response(CHAT_CSS, { headers: { "content-type": "text/css; charset=utf-8", ...securityHeaders } });
+    }
+    if (request.method === "GET" && url.pathname === "/assets/app.js") {
+      return new Response(CHAT_JS, { headers: { "content-type": "text/javascript; charset=utf-8", ...securityHeaders } });
+    }
     const journalMatch = /^\/internal\/v1\/work-journal\/([^/]+)\/events$/.exec(url.pathname);
     if (journalMatch) {
       let workId;
@@ -225,6 +235,12 @@ export default {
         service: "NGEN",
         version,
         architecture: "verified-autonomous-execution",
+        model: {
+          provider: "xai",
+          configured: typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length > 0,
+          operatorAuthConfigured: typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32,
+          executionToolsConnected: false,
+        },
         planes: {
           control: "edge-bootstrap-online",
           execution: env.NGEN_EXECUTION ? "container-provider-configured" : "not-configured",
@@ -244,7 +260,7 @@ export default {
     if (url.pathname === "/" || url.pathname === "/index.html") {
       return request.method === "HEAD"
         ? new Response(null, { headers: { "content-type": "text/html; charset=utf-8", ...securityHeaders } })
-        : page(version);
+        : new Response(CHAT_HTML, { headers: { "content-type": "text/html; charset=utf-8", ...securityHeaders } });
     }
 
     return json({ error: "not_found" }, 404);

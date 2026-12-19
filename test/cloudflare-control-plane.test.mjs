@@ -30,8 +30,10 @@ test("homepage renders a clear bootstrap state and security headers", async () =
   const response = await worker.fetch(new Request("https://ngen.cryptchat.chat/"), env);
   const html = await response.text();
   assert.match(html, /NGEN/);
-  assert.match(html, /Execution/);
-  assert.match(html, /Disabled — not yet isolated/);
+  assert.match(html, /What are we/);
+  assert.match(html, /Live activity/);
+  assert.match(html, /PROOF STATUS/);
+  assert.doesNotMatch(html, /Disabled — not yet isolated/);
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"), true);
 });
@@ -159,4 +161,17 @@ test("edge gateway rejects unauthenticated journal access before Durable Object 
   });
   assert.equal(response.status, 401);
   assert.equal(lookups, 0);
+});
+
+test("chat assets are served locally with the expected content types", async () => {
+  const css = await worker.fetch(new Request("https://ngen.cryptchat.chat/assets/app.css"), env);
+  assert.equal(css.status, 200);
+  assert.ok(css.headers.get("content-type")?.includes("text/css"));
+  const cssText = await css.text();
+  assert.match(cssText, /--bg:/);
+  assert.doesNotMatch(cssText, /fonts.googleapis.com/);
+  const js = await worker.fetch(new Request("https://ngen.cryptchat.chat/assets/app.js"), env);
+  assert.equal(js.status, 200);
+  assert.ok(js.headers.get("content-type")?.includes("javascript"));
+  assert.ok((await js.text()).includes("/api/chat"));
 });
