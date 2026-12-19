@@ -296,10 +296,10 @@ export default {
       return forwardWorkRuntime(stub, "/" + workReadMatch[2], "GET", workId, env.NGEN_OPERATOR_TOKEN);
     }
 
-    const browserSessionMatch = /^\/api\/work\/([^/]+)\/browser\/(start|status|handoff|resume|close)$/.exec(url.pathname);
+    const browserSessionMatch = /^\/api\/work\/([^/]+)\/browser\/(start|status|view|handoff|resume|close)$/.exec(url.pathname);
     if (browserSessionMatch) {
       const action = browserSessionMatch[2];
-      const expectedMethod = action === "status" ? "GET" : "POST";
+      const expectedMethod = ["status", "view"].includes(action) ? "GET" : "POST";
       if (request.method !== expectedMethod) return json({ error: "method_not_allowed" }, 405);
       const authError = await authorizeOperator(request, env, ctx);
       if (authError) return authError;
