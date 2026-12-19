@@ -10,6 +10,8 @@ The one-time connection starts from **API & connections → GitHub**. NGEN opens
 
 The App private key and installation metadata are encrypted with AES-256-GCM in the existing `NGEN_SNAPSHOTS` R2 bucket at `connections/github-app/v1.enc`. The encryption key is derived from `NGEN_OPERATOR_TOKEN` using HKDF-SHA-256. The public `workers.dev` host rejects every path except the three GitHub manifest/callback/setup endpoints. The custom NGEN domain remains protected by Cloudflare Access.
 
+If a repository task is started before GitHub is connected, Work Runtime persists the original request and work ID with an `AWAITING_CONNECTION` checkpoint. The browser authorization attaches to that same work ID. After GitHub verifies the installation, Work Runtime resumes source inspection and returns the original approval preview; the user does not have to submit the task again.
+
 ## Token boundary
 
 `createGitHubAppTokenBroker` mints an installation token for one repository ID at a time. The requested permissions are:
@@ -38,7 +40,6 @@ The private key is decrypted only inside trusted Worker code. Neither the model 
 
 ## Remaining integration work
 
-- Resume the same pending repository Work checkpoint automatically after the GitHub installation callback; do not make the user resubmit the task.
 - Connect the publisher to the Work Durable Object's atomic approval-consumption operation.
 - Pass only the short-lived, repository-scoped token to the trusted publisher; never to the model or Container.
 - Persist the candidate bundle and approval identity in the canonical Work Journal before publication.
