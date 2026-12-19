@@ -215,6 +215,7 @@ export function createXaiResponsesResearchProvider({
             claimId: `clm-${sha256(`${task.taskId}:${index}:${claim.text}`).slice(0, 32)}`,
             text: claim.text,
             status: claim.status,
+            verificationStatus: "unverified",
             supportingSourceIds: resolveUrls(claim.supportingUrls),
             contradictingSourceIds: resolveUrls(claim.contradictingUrls),
           };
