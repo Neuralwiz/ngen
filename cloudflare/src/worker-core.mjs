@@ -1,4 +1,4 @@
-import { handleSnapshotStoreRequest } from "./snapshot-store.mjs";
+import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
 import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
 import { NgenWorkJournal } from "./work-journal-do.mjs";
 import { NgenWorkRuntime } from "./work-runtime-do.mjs";
@@ -7,7 +7,7 @@ import { isAuthorizedAccessRequest } from "./access-auth.mjs";
 import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 import { CHAT_POLISH_CSS } from "./chat-polish.mjs";
 import { WEBAGENT_CONTROL_HTML, WEBAGENT_CONTROL_CSS, WEBAGENT_CONTROL_JS } from "./webagent-control-surface.mjs";
-import { createInternalCapability, isAuthorizedGatewayRequest, isAuthorizedInternalCapability } from "../work-journal-protocol.mjs";
+import { createInternalCapability, isAuthorizedInternalCapability } from "../work-journal-protocol.mjs";
 
 export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, NgenWorkRuntime };
 
