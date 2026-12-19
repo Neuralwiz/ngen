@@ -43,4 +43,5 @@ test("staging smoke check retries startup but rejects non-HTTPS targets", async 
   });
   assert.equal(result.ok, true);
   await assert.rejects(smokePreview({ baseUrl: "http://ngen-preview.example.workers.dev", attempts: 1 }), /preview_smoke_url_invalid/);
+  await assert.rejects(smokePreview({ attempts: 0 }), /preview_smoke_configuration_invalid/);
 });
