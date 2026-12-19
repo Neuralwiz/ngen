@@ -17,6 +17,8 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
   const exportProps = [];
   let startOptions;
   let inactivityTimeout;
+  let runtimeState = "READY";
+  const alarms = [];
   const container = {
     images: { workRuntime: image },
     running: false,
@@ -29,7 +31,7 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
         async fetch(url, init = {}) {
           const pathname = new URL(url).pathname;
           if (pathname === "/health") return Response.json({ ready: true, workId });
-          if (pathname === "/status") return Response.json({ workId, runState: "READY" });
+          if (pathname === "/status") return Response.json({ workId, runState: runtimeState });
           if (pathname === "/run") return new Response(JSON.stringify({ accepted: true }), { status: 202 });
           return Response.json({ error: "not_found" }, { status: 404 });
         },
@@ -45,6 +47,7 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
     storage: {
       async get(key) { return values.get(key); },
       async put(key, value) { values.set(key, structuredClone(value)); },
+      async setAlarm(timestamp) { alarms.push(timestamp); },
     },
     async blockConcurrencyWhile(callback) { return callback(); },
     waitUntil(promise) { background.push(promise); },
@@ -80,6 +83,8 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
     ctx, env, values, background, intercepts, exportProps,
     get startOptions() { return startOptions; },
     get inactivityTimeout() { return inactivityTimeout; },
+    get alarms() { return alarms; },
+    set runtimeState(value) { runtimeState = value; },
   };
 }
 
@@ -189,4 +194,58 @@ test("Work stream emits only journaled events and closes on an independently rec
   assert.match(text, /work\.completed/);
   assert.match(text, /event: status/);
   assert.match(text, /"verdict":"PASS"/);
+});
+
+
+test("Work Durable Object rearms container timeout and durable alarm after reconstruction", async () => {
+  const h = makeHarness();
+  h.values.set("work-state", { workId, status: "RUNNING", bridgeToken: "a".repeat(64), workSpec: { goal: "test" } });
+  h.ctx.container.running = true;
+  const restarted = new NgenWorkRuntime(h.ctx, h.env);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(h.inactivityTimeout, 5 * 60 * 1000);
+  assert.equal(h.alarms.length, 1);
+  assert.ok(h.alarms[0] > Date.now());
+  assert.equal(typeof restarted.alarm, "function");
+});
+
+test("Work alarm keeps a running process alive and schedules the next durable check", async () => {
+  const h = makeHarness();
+  h.values.set("work-state", { workId, status: "RUNNING", bridgeToken: "a".repeat(64), workSpec: { goal: "test" } });
+  h.ctx.container.running = true;
+  h.runtimeState = "RUNNING";
+  const runtime = new NgenWorkRuntime(h.ctx, h.env);
+  await runtime.alarm();
+  assert.equal(h.inactivityTimeout, 5 * 60 * 1000);
+  assert.equal(h.alarms.length, 1);
+  assert.equal(h.values.get("work-state").status, "RUNNING");
+});
+
+test("Work alarm settles only from the journal and never trusts a container PASS claim alone", async () => {
+  const event = {
+    sequence: 1, eventId: "event-completed", workId, type: "work.completed",
+    at: "2026-12-19T00:00:00.000Z", payload: { status: "verified", verdict: "PASS" },
+    previousHash: "GENESIS", hash: "c".repeat(64),
+  };
+  const h = makeHarness({ journalEvents: [event] });
+  h.values.set("work-state", { workId, status: "RUNNING", bridgeToken: "a".repeat(64), workSpec: { goal: "test" } });
+  h.ctx.container.running = true;
+  h.runtimeState = "COMPLETED";
+  const runtime = new NgenWorkRuntime(h.ctx, h.env);
+  await runtime.alarm();
+  assert.equal(h.values.get("work-state").status, "COMPLETED");
+  assert.equal(h.values.get("work-state").verdict, "PASS");
+  assert.equal(h.alarms.length, 0);
+});
+
+test("Work alarm reports INCONCLUSIVE when container exits without a terminal journal receipt", async () => {
+  const h = makeHarness();
+  h.values.set("work-state", { workId, status: "RUNNING", bridgeToken: "a".repeat(64), workSpec: { goal: "test" } });
+  h.ctx.container.running = false;
+  const runtime = new NgenWorkRuntime(h.ctx, h.env);
+  await runtime.alarm();
+  assert.equal(h.values.get("work-state").status, "OUTCOME_UNKNOWN");
+  assert.equal(h.values.get("work-state").verdict, "INCONCLUSIVE");
+  assert.equal(h.values.get("work-state").errorCode, "container_stopped_without_terminal_receipt");
 });
