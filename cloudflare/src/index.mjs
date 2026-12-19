@@ -1,14 +1,16 @@
 import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
+import { handleChatRequest } from "./chat-api.mjs";
+import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
 import { NgenWorkJournal } from "./work-journal-do.mjs";
 import { isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
 
 export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal };
 
-const VERSION = "0.1.0-edge-bootstrap";
+const VERSION = "0.2.0-chat-console";
 
 const securityHeaders = Object.freeze({
-  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -25,54 +27,6 @@ function json(data, status = 200) {
     },
   });
 }
-
-function page(version) {
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">
-<title>NGEN — Verified Autonomous Execution</title>
-<style>
-:root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#080b12;color:#edf2fa}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:28px;background:radial-gradient(ellipse at 50% 0%,#17243a 0,transparent 58%),#080b12}
-main{width:min(720px,100%);border:1px solid #263449;border-radius:22px;padding:clamp(26px,6vw,48px);background:linear-gradient(145deg,rgba(18,27,42,.96),rgba(10,15,24,.98));box-shadow:0 28px 90px #0008}
-.mark{display:inline-flex;align-items:center;gap:10px;color:#a8c8ff;font-size:12px;letter-spacing:.18em;font-weight:700}
-.dot{width:8px;height:8px;border-radius:50%;background:#76d6a5;box-shadow:0 0 16px #76d6a588}
-h1{font-size:clamp(42px,8vw,64px);letter-spacing:-.065em;margin:28px 0 8px;line-height:1}
-h1 span{color:#8bb7ff}p{color:#9eacc0;line-height:1.7;max-width:560px}
-.rule{height:1px;background:#263449;margin:32px 0}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.item{border:1px solid #27364b;border-radius:13px;padding:15px;background:#0b111c}
-.label{font-size:11px;color:#8192a9;text-transform:uppercase;letter-spacing:.12em}
-.value{font-size:14px;margin-top:8px;color:#e3ebf7;font-weight:600}
-.note{font-size:12px;color:#7f8ea3;margin-top:26px}
-a{color:#9fc2ff;text-decoration:none}a:hover{text-decoration:underline}
-@media(max-width:520px){.grid{grid-template-columns:1fr}}
-</style>
-</head>
-<body><main>
-<div class="mark"><span class="dot"></span> NGEN / CONTROL PLANE</div>
-<h1>Work with<br><span>proof.</span></h1>
-<p>NGEN is an evidence-first system for verified autonomous execution. Models may propose. Trusted runtime code must authorize, execute and independently verify.</p>
-<div class="rule"></div>
-<div class="grid">
-<div class="item"><div class="label">Edge gateway</div><div class="value">Online</div></div>
-<div class="item"><div class="label">Execution</div><div class="value">Disabled — not yet isolated</div></div>
-<div class="item"><div class="label">Verification</div><div class="value">Local prototype only</div></div>
-<div class="item"><div class="label">Evidence</div><div class="value">Remote store not configured</div></div>
-</div>
-<p class="note">Bootstrap endpoint · ${version} · <a href="/health">health</a> · <a href="/api/status">runtime status</a></p>
-</main></body></html>`;
-  return new Response(html, {
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      ...securityHeaders,
-    },
-  });
-}
-
 
 async function forwardWorkJournalRequest(request, env, workId) {
   if (!await isAuthorizedJournalRequest(request, env.NGEN_WORK_JOURNAL_TOKEN)) {
@@ -136,6 +90,14 @@ export default {
       catch { return json({ error: "invalid_work_id" }, 400); }
       if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(workId)) return json({ error: "invalid_work_id" }, 400);
       return forwardWorkJournalRequest(request, env, workId);
+    }
+    const chatResponse = await handleChatRequest(request, env);
+    if (chatResponse) return chatResponse;
+    if (request.method === "GET" && url.pathname === "/assets/app.css") {
+      return new Response(CHAT_CSS, { headers: { "content-type": "text/css; charset=utf-8", ...securityHeaders } });
+    }
+    if (request.method === "GET" && url.pathname === "/assets/app.js") {
+      return new Response(CHAT_JS, { headers: { "content-type": "text/javascript; charset=utf-8", ...securityHeaders } });
     }
     if (url.pathname === "/internal/v1/executions/cancel" && request.method === "POST") {
       return forwardCancellation(request, env, "execution");
@@ -225,6 +187,12 @@ export default {
         service: "NGEN",
         version,
         architecture: "verified-autonomous-execution",
+        model: {
+          provider: "xai",
+          configured: typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length > 0,
+          operatorAuthConfigured: typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32,
+          executionToolsConnected: false,
+        },
         planes: {
           control: "edge-bootstrap-online",
           execution: env.NGEN_EXECUTION ? "container-provider-configured" : "not-configured",
@@ -244,7 +212,7 @@ export default {
     if (url.pathname === "/" || url.pathname === "/index.html") {
       return request.method === "HEAD"
         ? new Response(null, { headers: { "content-type": "text/html; charset=utf-8", ...securityHeaders } })
-        : page(version);
+        : new Response(CHAT_HTML, { headers: { "content-type": "text/html; charset=utf-8", ...securityHeaders } });
     }
 
     return json({ error: "not_found" }, 404);
