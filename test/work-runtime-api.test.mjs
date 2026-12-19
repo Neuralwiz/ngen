@@ -37,6 +37,8 @@ function makeEnv() {
   return { env, calls };
 }
 
+function authorizedFetch(request, env) { return worker.fetch(request, env, { accessAuth: async () => true }); }
+
 function request(path, method = "GET", body, token = operatorToken) {
   return new Request("https://ngen.cryptchat.chat" + path, {
     method,
@@ -50,7 +52,7 @@ function request(path, method = "GET", body, token = operatorToken) {
 
 test("Work prepare is operator-authenticated and creates a server-generated Work ID", async () => {
   const { env, calls } = makeEnv();
-  const response = await worker.fetch(request("/api/work/prepare", "POST", {
+  const response = await authorizedFetch(request("/api/work/prepare", "POST", {
     goal: "Prove and repair the synthetic BOLA issue.",
     fixtureId: "bola-api",
   }), env);
@@ -66,7 +68,7 @@ test("Work prepare is operator-authenticated and creates a server-generated Work
 
 test("GitHub source intake accepts a branch and lets the Durable Object pin the exact commit", async () => {
   const { env, calls } = makeEnv();
-  const response = await worker.fetch(request("/api/work/prepare-github", "POST", {
+  const response = await authorizedFetch(request("/api/work/prepare-github", "POST", {
     goal: "Inspect this repository.",
     owner: "acme", repo: "demo", branch: "main",
     allowedPaths: ["src"], readOnlyPaths: ["docs", "test", "package.json"],
@@ -89,7 +91,7 @@ test("Work routes reject missing or invalid operator credentials before reaching
   assert.equal(missing.status, 401);
   assert.equal(calls.length, 0);
 
-  const noSecret = await worker.fetch(request("/api/work/prepare", "POST", {
+  const noSecret = await authorizedFetch(request("/api/work/prepare", "POST", {
     goal: "test", fixtureId: "bola-api",
   }), { ...env, NGEN_OPERATOR_TOKEN: undefined });
   assert.equal(noSecret.status, 503);
@@ -99,7 +101,7 @@ test("Work routes reject missing or invalid operator credentials before reaching
 test("Work approval and status/stream routes preserve Work ID and operator scope", async () => {
   const { env, calls } = makeEnv();
   const workId = "work-123";
-  const approve = await worker.fetch(request(`/api/work/${workId}/approve`, "POST", {
+  const approve = await authorizedFetch(request(`/api/work/${workId}/approve`, "POST", {
     approvalId: "123e4567-e89b-42d3-a456-426614174000",
     specHash: "a".repeat(64),
   }), env);
@@ -108,12 +110,12 @@ test("Work approval and status/stream routes preserve Work ID and operator scope
   assert.equal(calls[1].path, "/approve");
   assert.equal(calls[1].body.workId, workId);
 
-  const status = await worker.fetch(request(`/api/work/${workId}/status`), env);
+  const status = await authorizedFetch(request(`/api/work/${workId}/status`), env);
   assert.equal(status.status, 200);
   assert.equal(calls[3].path, "/status");
   assert.equal(calls[3].workId, workId);
 
-  const stream = await worker.fetch(request(`/api/work/${workId}/stream`), env);
+  const stream = await authorizedFetch(request(`/api/work/${workId}/stream`), env);
   assert.equal(stream.status, 200);
   assert.equal(stream.headers.get("content-type"), "text/event-stream");
   assert.match(await stream.text(), /COMPLETED/);
@@ -122,17 +124,17 @@ test("Work approval and status/stream routes preserve Work ID and operator scope
 
 test("Work API rejects arbitrary fixture IDs, malformed Work IDs and unknown runtime bindings", async () => {
   const { env, calls } = makeEnv();
-  const badFixture = await worker.fetch(request("/api/work/prepare", "POST", {
+  const badFixture = await authorizedFetch(request("/api/work/prepare", "POST", {
     goal: "test", fixtureId: "live-target",
   }), env);
   assert.equal(badFixture.status, 400);
   assert.equal(calls.length, 0);
 
-  const badWorkId = await worker.fetch(request("/api/work/not%2Fvalid/status"), env);
+  const badWorkId = await authorizedFetch(request("/api/work/not%2Fvalid/status"), env);
   assert.equal(badWorkId.status, 400);
   assert.equal(calls.length, 0);
 
-  const noBinding = await worker.fetch(request("/api/work/prepare", "POST", {
+  const noBinding = await authorizedFetch(request("/api/work/prepare", "POST", {
     goal: "test", fixtureId: "bola-api",
   }), { ...env, NGEN_WORK_RUNTIME: undefined });
   assert.equal(noBinding.status, 503);
@@ -140,7 +142,7 @@ test("Work API rejects arbitrary fixture IDs, malformed Work IDs and unknown run
 
 test("health does not advertise Work execution when configured secrets are undersized", async () => {
   const { env } = makeEnv();
-  const response = await worker.fetch(request("/health"), {
+  const response = await authorizedFetch(request("/health"), {
     ...env,
     XAI_API_KEY: "short",
     NGEN_WORK_JOURNAL_TOKEN: "short",
@@ -165,7 +167,7 @@ test("GitHub execution requires a second, explicitly scoped approval before the 
     executionCommandIds: ["ngen.github.node-tests"],
     verificationCommandIds: ["ngen.github.node-tests"],
   };
-  const prepared = await worker.fetch(request(`/api/work/${workId}/prepare-execution`, "POST", planBody), env);
+  const prepared = await authorizedFetch(request(`/api/work/${workId}/prepare-execution`, "POST", planBody), env);
   assert.equal(prepared.status, 200);
   assert.equal(calls[0].name, workId);
   assert.equal(calls[1].path, "/prepare-execution");
@@ -176,7 +178,7 @@ test("GitHub execution requires a second, explicitly scoped approval before the 
     approvalId: "123e4567-e89b-42d3-a456-426614174000",
     specHash: "a".repeat(64),
   };
-  const approved = await worker.fetch(request(`/api/work/${workId}/approve-execution`, "POST", approvalBody), env);
+  const approved = await authorizedFetch(request(`/api/work/${workId}/approve-execution`, "POST", approvalBody), env);
   assert.equal(approved.status, 200);
   assert.equal(calls[3].path, "/approve-execution");
   assert.deepEqual(calls[3].body, { ...approvalBody, workId });
