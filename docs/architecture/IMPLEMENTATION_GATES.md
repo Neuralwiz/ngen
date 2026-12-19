@@ -45,6 +45,8 @@ exercised.
 
 ## World-aware computer capabilities
 
+- [ ] Browser Run session manager is owned by the Work Durable Object, with a durable session ID and reconnect protocol.
+- [ ] Browser navigation is restricted to Work-approved domains and read-only mode is the default.
 - [ ] Browser DOM and accessibility-tree adapter emits World Observations.
 - [ ] Screenshot adapter emits bounded image artifacts with viewport/session provenance.
 - [ ] Browser network and console adapter records errors and request/response evidence.
