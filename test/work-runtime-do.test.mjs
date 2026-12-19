@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { NgenWorkRuntime } from "../cloudflare/src/work-runtime-do.mjs";
 
 const workId = "work-runtime-do-test";
@@ -10,8 +11,50 @@ const xaiKey = "test-xai-api-key-0123456789abcdef";
 const bridgeHeader = `Bearer ${operatorToken}`;
 const image = `registry.example/ngen/work-runtime@sha256:${"a".repeat(64)}`;
 
+function makeInspectionPayload(state) {
+  const files = state.sourceManifest.files.map((entry) => {
+    const extension = entry.path.endsWith(".mjs") ? ".mjs" : ".md";
+    const language = extension === ".mjs" ? "javascript" : "markdown";
+    const category = extension === ".mjs" ? "source" : "documentation";
+    return { ...entry, sha256: "f".repeat(64), extension, language, category };
+  });
+  const report = {
+    schemaVersion: "ngen.github-source-inspection.v1",
+    workId,
+    generatedAt: "2026-12-19T00:00:00.000Z",
+    source: {
+      kind: "github", owner: state.sourceProvenance.owner, repo: state.sourceProvenance.repo,
+      ref: state.sourceProvenance.ref, commitSha: state.sourceProvenance.commitSha,
+      treeSha: state.sourceProvenance.treeSha,
+      sourceManifestDigest: state.sourceProvenance.sourceDigest,
+    },
+    policy: {
+      readOnly: true, repositoryCodeExecuted: false, dependencyInstallAttempted: false,
+      networkAccessFromContainer: false, findingsAreStaticInventoryOnly: true,
+    },
+    summary: {
+      fileCount: files.length,
+      totalBytes: files.reduce((sum, file) => sum + file.byteLength, 0),
+      topLevelEntries: ["docs", "src"],
+      extensionCounts: { ".md": 1, ".mjs": 1 },
+      languageCounts: { javascript: 1, markdown: 1 },
+      categoryCounts: { documentation: 1, source: 1 },
+      packageManifests: [],
+    },
+    files,
+  };
+  const reportBytes = Buffer.from(JSON.stringify(report));
+  return {
+    workId, sourceManifestDigest: state.sourceProvenance.sourceDigest,
+    reportDigest: createHash("sha256").update(reportBytes).digest("hex"),
+    report, reportBytes: reportBytes.byteLength, readOnly: true, repositoryCodeExecuted: false,
+  };
+}
+
 function makeHarness({ configured = true, journalEvents = [] } = {}) {
   const values = new Map();
+  const evidence = new Map();
+  const journalReceipts = [];
   const background = [];
   const intercepts = [];
   const exportProps = [];
@@ -37,6 +80,10 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
           if (pathname === "/source/status") {
             const state = values.get("work-state");
             return Response.json({ workId, ready: true, readOnly: true, executionEnabled: false, sourceProvenance: state.sourceProvenance, sourceManifestDigest: state.sourceProvenance.sourceDigest, fileCount: state.sourceManifest.files.length, totalBytes: state.sourceManifest.totalBytes });
+          }
+          if (pathname === "/source/inspect") {
+            const state = values.get("work-state");
+            return Response.json(makeInspectionPayload(state));
           }
           if (pathname === "/run") return new Response(JSON.stringify({ accepted: true }), { status: 202 });
           return Response.json({ error: "not_found" }, { status: 404 });
@@ -88,12 +135,24 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
       get(id) {
         return {
           async fetch(request) {
+            if (request.method === "POST") {
+              const input = await request.json();
+              const event = {
+                ...input, at: input.at ?? "2026-12-19T00:00:00.000Z",
+                sequence: journalReceipts.length + 1,
+                previousHash: journalReceipts.at(-1)?.hash ?? "GENESIS",
+                hash: "9".repeat(64),
+              };
+              journalReceipts.push(event);
+              return Response.json({ event, duplicate: false });
+            }
             const after = Number(new URL(request.url).searchParams.get("after") ?? "0");
+            const events = [...journalEvents, ...journalReceipts].filter((event) => event.sequence > after);
             return Response.json({
               workId: id,
-              events: journalEvents.filter((event) => event.sequence > after),
-              eventCount: journalEvents.length,
-              lastSequence: journalEvents.at(-1)?.sequence ?? 0,
+              events,
+              eventCount: events.length,
+              lastSequence: events.at(-1)?.sequence ?? 0,
               integrity: { valid: true },
             });
           },
@@ -103,13 +162,19 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
     NGEN_GITHUB_APP_ID: configured ? "app-id" : undefined,
     NGEN_GITHUB_INSTALLATION_ID: configured ? "installation-id" : undefined,
     NGEN_GITHUB_APP_PRIVATE_KEY: configured ? "x".repeat(120) : undefined,
-    NGEN_SNAPSHOTS: configured ? {} : undefined,
+    NGEN_SNAPSHOTS: configured ? {
+      async put(key, bytes) { evidence.set(key, Buffer.from(bytes)); return { key }; },
+      async get(key) {
+        const bytes = evidence.get(key);
+        return bytes ? { async arrayBuffer() { return Uint8Array.from(bytes).buffer; } } : null;
+      },
+    } : undefined,
     NGEN_EXECUTION: configured ? {} : undefined,
     NGEN_VERIFICATION: configured ? {} : undefined,
   };
   return {
     runtime: new NgenWorkRuntime(ctx, env),
-    ctx, env, values, background, intercepts, exportProps, proxiedPaths,
+    ctx, env, values, evidence, journalReceipts, background, intercepts, exportProps, proxiedPaths,
     get startOptions() { return startOptions; },
     get inactivityTimeout() { return inactivityTimeout; },
     get alarms() { return alarms; },
@@ -158,7 +223,13 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(approved.status, 202);
   assert.equal((await approved.json()).status, "APPROVED_STARTING");
   await Promise.all(h.background);
-  assert.equal(h.values.get("work-state").status, "SOURCE_MATERIALIZED");
+  assert.equal(h.values.get("work-state").status, "SOURCE_INSPECTED");
+  assert.equal(h.journalReceipts.length, 1);
+  assert.equal(h.journalReceipts[0].type, "source.inspection.completed");
+  assert.equal(h.journalReceipts[0].payload.verification.status, "PASS");
+  assert.equal(h.evidence.size, 1);
+  assert.ok(h.proxiedPaths.includes("/source/inspect"));
+  assert.equal(h.proxiedPaths.includes("/run"), false);
   assert.equal(h.startOptions.enableInternet, false);
   assert.equal(h.startOptions.env.NGEN_WORK_MODE, "github-source");
   assert.equal(h.startOptions.env.NGEN_SOURCE_COMMIT_SHA, "a".repeat(40));
@@ -168,9 +239,17 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.ok(h.exportProps.some((entry) => entry.name === "GitHubReadGateway"));
   const status = await h.runtime.fetch(apiRequest("/status", "GET"));
   const statusPayload = await status.json();
-  assert.equal(statusPayload.status, "SOURCE_MATERIALIZED");
+  assert.equal(statusPayload.status, "SOURCE_INSPECTED");
   assert.equal(statusPayload.source.materialized, true);
+  assert.equal(statusPayload.source.inspected, true);
+  assert.equal(statusPayload.source.inspection.verificationStatus, "PASS");
   assert.equal(statusPayload.source.commitSha, "a".repeat(40));
+  const evidenceResponse = await h.runtime.fetch(apiRequest("/evidence", "GET"));
+  assert.equal(evidenceResponse.status, 200);
+  const evidencePayload = await evidenceResponse.json();
+  assert.equal(evidencePayload.verification.status, "PASS");
+  assert.equal(evidencePayload.report.schemaVersion, "ngen.github-source-inspection.v1");
+  assert.equal(evidencePayload.reportDigest, statusPayload.source.inspection.reportDigest);
 });
 
 test("GitHub source preparation rejects branch movement and overlapping scopes", async () => {
