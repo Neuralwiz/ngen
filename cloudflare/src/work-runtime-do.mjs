@@ -31,6 +31,7 @@ function normalizeRepoScope(v) {
 }
 const withinRepoScope = (file, scope) => file === scope || file.startsWith(scope + "/");
 const sensitiveRepoPath = (file) => file.toLowerCase().split("/").some((p) => p === ".git" || p === ".ssh" || p === ".aws" || p === ".azure" || p === ".env" || p.startsWith(".env.") || p === "secrets" || p === "credentials" || /(^|[-_.])(credential|credentials|secret|token)([-_.]|$)/i.test(p) || /\.(pem|key|p12|pfx)$/i.test(p));
+const isTestFile = (file) => /(^|\/)(test|tests|spec|specs|__tests__)(\/|$)|\.(test|spec)\.[^.]+$/i.test(file);
 const exactKeys = (value, expected) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).sort().join(",") === [...expected].sort().join(",");
 
@@ -417,6 +418,15 @@ export class NgenWorkRuntime {
         const granted = [...allowedPaths, ...readOnlyPaths];
         if (observePaths.some((filePath) => !state.sourceManifest.files.some((entry) => entry.path === filePath) ||
             !granted.some((scope) => withinRepoScope(filePath, scope)))) throw new Error("execution_observation_scope_exceeded");
+        const testFiles = state.sourceManifest.files.filter((entry) => isTestFile(entry.path));
+        if (!testFiles.length) throw new Error("github_node_tests_require_pinned_test_files");
+        if (testFiles.some((entry) => !readOnlyPaths.some((scope) => withinRepoScope(entry.path, scope)))) {
+          throw new Error("github_test_files_must_be_read_only");
+        }
+        if (state.sourceManifest.files.some((entry) => entry.path === "package.json") &&
+            !readOnlyPaths.some((scope) => withinRepoScope("package.json", scope))) {
+          throw new Error("github_package_manifest_must_be_read_only");
+        }
       } catch (error) { return { error: error.message || "invalid_execution_scope", status: 400 }; }
       const executionSpec = {
         workId: state.workId,
