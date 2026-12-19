@@ -79,14 +79,18 @@ function missingRuntimeConfiguration(env, ctx) {
 
 function terminalFromEvents(events) {
   const event = [...events].reverse().find((item) =>
-    ["work.completed", "work.inconclusive", "work.waiting_owner", "work.failed", "work.cancelled"].includes(item.type));
+    ["work.completed", "work.inconclusive", "work.waiting_owner", "work.failed", "work.cancelled", "work.stopped"].includes(item.type));
   if (!event) return null;
   if (event.type === "work.completed") {
-    return { status: "COMPLETED", verdict: event.payload?.verdict ?? event.payload?.result?.verdict ?? "UNKNOWN", event };
+    return { status: "COMPLETED", verdict: event.payload?.verdict ?? event.payload?.result?.verdict ?? (event.payload?.status === "verified" ? "PASS" : "UNKNOWN"), event };
   }
   if (event.type === "work.waiting_owner") return { status: "WAITING_OWNER", verdict: "INCONCLUSIVE", event };
   if (event.type === "work.cancelled") return { status: "CANCELLED", verdict: "INCONCLUSIVE", event };
   if (event.type === "work.failed") return { status: "FAILED", verdict: "FAIL", event };
+  if (event.type === "work.stopped") {
+    const status = event.payload?.status === "FAILED" ? "FAILED" : "WAITING_OWNER";
+    return { status, verdict: event.payload?.status === "FAILED" ? "FAIL" : "INCONCLUSIVE", event };
+  }
   return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", event };
 }
 
