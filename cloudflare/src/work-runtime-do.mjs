@@ -15,6 +15,8 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   },
 });
 const validWorkId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
+const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
+const WORK_HEARTBEAT_MS = 60 * 1000;
 const validApprovalId = (value) => typeof value === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const exactKeys = (value, expected) => value && typeof value === "object" && !Array.isArray(value) &&
@@ -88,7 +90,10 @@ function terminalFromEvents(events) {
     ["work.completed", "work.inconclusive", "work.waiting_owner", "work.failed", "work.cancelled", "work.stopped"].includes(item.type));
   if (!event) return null;
   if (event.type === "work.completed") {
-    return { status: "COMPLETED", verdict: event.payload?.verdict ?? event.payload?.result?.verdict ?? (event.payload?.status === "verified" ? "PASS" : "UNKNOWN"), event };
+    const verdict = event.payload?.verdict ?? event.payload?.result?.verdict ?? (event.payload?.status === "verified" ? "PASS" : "UNKNOWN");
+    return verdict === "PASS"
+      ? { status: "COMPLETED", verdict, event }
+      : { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", event };
   }
   if (event.type === "work.waiting_owner") return { status: "WAITING_OWNER", verdict: "INCONCLUSIVE", event };
   if (event.type === "work.cancelled") return { status: "CANCELLED", verdict: "INCONCLUSIVE", event };
@@ -104,11 +109,76 @@ export class NgenWorkRuntime {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
+    // Container inactivity timeouts are instance-local and reset when a DO
+    // is evicted/reconstructed. Re-arm both timeout and durable heartbeat.
+    if (ctx.container?.running) {
+      void ctx.blockConcurrencyWhile(async () => {
+        const state = await ctx.storage.get("work-state");
+        if (state?.status !== "RUNNING") return;
+        await ctx.container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+        await ctx.storage.setAlarm(Date.now() + WORK_HEARTBEAT_MS);
+      });
+    }
+  }
+
+  async alarm() {
+    const state = await this.ctx.storage.get("work-state");
+    if (!state || state.status !== "RUNNING") return;
+    const container = this.ctx.container;
+    if (!container?.running) {
+      await this.updateState({
+        status: "OUTCOME_UNKNOWN",
+        verdict: "INCONCLUSIVE",
+        errorCode: "container_stopped_without_terminal_receipt",
+      });
+      return;
+    }
+    try {
+      await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+      const response = await container.getTcpPort(8080).fetch("http://container/status", {
+        headers: { authorization: `Bearer ${state.bridgeToken}` },
+        signal: AbortSignal.timeout(2_000),
+      });
+      if (!response.ok) throw new Error("runtime_status_unavailable");
+      const runtimeStatus = await response.json();
+      if (runtimeStatus.workId !== state.workId) throw new Error("runtime_scope_mismatch");
+      const terminalRuntimeStates = new Set(["COMPLETED", "WAITING_OWNER", "INCONCLUSIVE", "FAILED", "CANCELLED"]);
+      if (terminalRuntimeStates.has(runtimeStatus.runState)) {
+        // Only the canonical journal may settle the Work. A terminal process
+        // state without a matching journal receipt is never promoted to PASS.
+        await this.status();
+        const refreshed = await this.ctx.storage.get("work-state");
+        if (refreshed?.status === "RUNNING") {
+          await this.updateState({
+            status: "OUTCOME_UNKNOWN",
+            verdict: "INCONCLUSIVE",
+            errorCode: "runtime_terminal_without_journal_receipt",
+          });
+        }
+        return;
+      }
+    } catch (error) {
+      if (!container.running) {
+        await this.updateState({
+          status: "OUTCOME_UNKNOWN",
+          verdict: "INCONCLUSIVE",
+          errorCode: "container_stopped_during_heartbeat",
+        });
+        return;
+      }
+      await this.updateState({
+        lastHeartbeatError: String(error?.message ?? "runtime_heartbeat_failed").slice(0, 80),
+      });
+    }
+    const refreshed = await this.ctx.storage.get("work-state");
+    if (refreshed?.status === "RUNNING") {
+      await this.ctx.storage.setAlarm(Date.now() + WORK_HEARTBEAT_MS);
+    }
   }
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (!["/prepare", "/approve", "/status", "/events", "/stream"].includes(url.pathname)) {
+    if (!["/prepare", "/approve", "/status", "/events", "/stream", "/observe", "/world", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
       return json({ error: "not_found" }, 404);
     }
     if (url.search) return json({ error: "unexpected_query" }, 400);
@@ -129,6 +199,8 @@ export class NgenWorkRuntime {
     if (url.pathname === "/status" && request.method === "GET") return this.status();
     if (url.pathname === "/events" && request.method === "GET") return this.events();
     if (url.pathname === "/stream" && request.method === "GET") return this.stream();
+    if ((url.pathname === "/agents" || url.pathname === "/world") && request.method === "GET") return this.proxyRuntime(request);
+    if (["/observe", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname) && request.method === "POST") return this.proxyRuntime(request);
     return json({ error: "method_not_allowed" }, 405);
   }
 
@@ -273,7 +345,7 @@ export class NgenWorkRuntime {
           },
         });
       }
-      await container.setInactivityTimeout(5 * 60 * 1000);
+      await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
       const port = container.getTcpPort(8080);
       let ready = false;
       for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -313,12 +385,45 @@ export class NgenWorkRuntime {
       });
       if (runResponse.status !== 202) throw new Error("work_runtime_rejected_run");
       await this.updateState({ status: "RUNNING", startedAt: new Date().toISOString() });
+      await this.ctx.storage.setAlarm(Date.now() + WORK_HEARTBEAT_MS);
     } catch (error) {
       await this.updateState({
         status: "START_FAILED",
         errorCode: typeof error?.message === "string" ? error.message.slice(0, 80) : "work_runtime_start_failed",
       });
     }
+  }
+
+  async proxyRuntime(request) {
+    const state = await this.ctx.storage.get("work-state");
+    if (!state || state.status !== "RUNNING" || !this.ctx.container?.running) {
+      return json({ error: "work_runtime_not_running" }, 409);
+    }
+    const declared = Number(request.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > 256 * 1024) return json({ error: "request_too_large" }, 413);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (bytes.byteLength > 256 * 1024) return json({ error: "request_too_large" }, 413);
+    const port = this.ctx.container.getTcpPort(8080);
+    const headers = new Headers({
+      authorization: `Bearer ${state.bridgeToken}`,
+      "x-ngen-work-id": state.workId,
+    });
+    const contentType = request.headers.get("content-type");
+    if (contentType) headers.set("content-type", contentType);
+    const response = await port.fetch(`http://container${new URL(request.url).pathname}`, {
+      method: request.method,
+      headers,
+      ...(request.method === "GET" ? {} : { body: bytes }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return new Response(response.body, {
+      status: response.status,
+      headers: {
+        "content-type": response.headers.get("content-type") ?? "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
   }
 
   async readJournalEvents(after = 0) {

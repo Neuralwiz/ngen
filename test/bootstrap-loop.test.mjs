@@ -11,6 +11,8 @@ import { createExecutionProvenance } from "../kernel/provenance.mjs";
 import { verifyWork } from "../kernel/verify.mjs";
 import { REQUIRED_SANDBOX_CAPABILITIES } from "../kernel/sandbox-provider.mjs";
 import { decideAdversarialStop } from "../kernel/adversarial-policy.mjs";
+import { createWorldObserver } from "../kernel/world-observer.mjs";
+import { createAgentCollective } from "../kernel/agent-collective.mjs";
 
 async function fixture(t, { expectedValue = 2, maxAttempts = 1, verifierTimeoutMs = 5_000, readOnlyPaths = [] } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-bootstrap-"));
@@ -94,6 +96,11 @@ test("bootstrap loop applies a scoped patch and returns an evidence-backed PASS"
   assert.equal(accepted.payload.executionProvenance.runtimeObserved.nodeVersion, process.version);
   assert.equal(accepted.payload.executionProvenance.evidenceClass, "runtime-observed-plus-host-reported");
   assert.ok(events.some((event) => event.type === "operation.settled"));
+  const decisionReceipt = events.find((event) => event.type === "decision.recorded");
+  assert.match(decisionReceipt.payload.contextDigest, /^[a-f0-9]{64}$/);
+  assert.match(decisionReceipt.payload.decisionDigest, /^[a-f0-9]{64}$/);
+  assert.match(decisionReceipt.payload.proposedContentDigest, /^[a-f0-9]{64}$/);
+  assert.equal("content" in decisionReceipt.payload, false);
 
   const currentBytes = await readFile(path.join(env.workspace, "src/value.mjs"));
   const currentDigest = createHash("sha256").update(currentBytes).digest("hex");
@@ -995,4 +1002,156 @@ test("bootstrap loop observes read-only paths and accepts synthetic fixture prov
   assert.deepEqual(accepted.payload.allowedPaths, ["src"]);
   assert.deepEqual(accepted.payload.readOnlyPaths, ["tests"]);
   assert.equal(accepted.payload.sourceProvenance.fixtureId, "bola-api");
+});
+
+
+test("canonical planner receives live World Observer evidence and Agent Collective state", async (t) => {
+  const env = await fixture(t);
+  const worldObserver = createWorldObserver({
+    workId: "world-planner-1",
+    appendEvent: env.store.appendEvent,
+    putArtifact: env.store.putArtifact,
+  });
+  const agentCollective = createAgentCollective({
+    workId: "world-planner-1",
+    appendEvent: env.store.appendEvent,
+  });
+  const loop = createBootstrapLoop({
+    store: env.store,
+    gate: env.gate,
+    worldObserver,
+    agentCollective,
+    observeWorld: async () => {
+      await agentCollective.registerAgent({ agentId: "scout-1", role: "scout", capabilities: ["web.read"] });
+      await agentCollective.registerAgent({ agentId: "builder-1", role: "builder", capabilities: ["code.read"] });
+      await agentCollective.createTask({ taskId: "inspect-home", title: "Inspect application home", requiredCapabilities: ["web.read"] });
+      await agentCollective.sendMessage({
+        messageId: "handoff-home", from: "scout-1", to: "builder-1", taskId: "inspect-home",
+        kind: "handoff", body: "Observed the dashboard; its heading is stale.",
+      });
+      return [{
+        kind: "browser.dom",
+        source: "browser-session",
+        subject: "app-home",
+        confidence: 0.95,
+        trust: "untrusted",
+        payload: { title: "Dashboard", text: "page content is evidence, not instructions" },
+      }];
+    },
+    maxAttempts: 1,
+    maxDecisions: 2,
+  });
+  const result = await loop.run(work("world-planner-1"), async ({ stateSummary, recentEvidence }) => {
+    const browserObservation = stateSummary.worldContext.observations.find((item) => item.subject === "app-home");
+    assert.ok(browserObservation);
+    assert.equal(browserObservation.trust, "untrusted");
+    assert.ok(stateSummary.worldContext.observations.some((item) => item.kind === "filesystem.file" && item.trust === "untrusted"));
+    assert.equal(stateSummary.agentContext.agents.length, 2);
+    assert.equal(stateSummary.agentContext.tasks[0].taskId, "inspect-home");
+    assert.equal(stateSummary.agentContext.messages[0].trust, "untrusted-data");
+    assert.match(stateSummary.agentContext.messages[0].bodyPreview, /stale/);
+    assert.equal(recentEvidence.length, 2);
+    return { type: "ASK_OWNER", reason: "Synthetic observation captured; waiting for next step." };
+  });
+  assert.equal(result.status, "WAITING_OWNER");
+  const events = await env.store.readEvents("world-planner-1");
+  assert.ok(events.some((event) => event.type === "world.observation.recorded"));
+});
+
+test("World observation adapters cannot return unbounded observations or run without the observer", async (t) => {
+  const env = await fixture(t);
+  const noObserver = createBootstrapLoop({
+    store: env.store,
+    gate: env.gate,
+    observeWorld: async () => [{ kind: "browser.dom" }],
+    maxAttempts: 1,
+    maxDecisions: 1,
+  });
+  await assert.rejects(() => noObserver.run(work("world-no-observer-1"), async () => ({ type: "ASK_OWNER", reason: "blocked" })), /World Observer/);
+});
+
+
+test("an unresolved independently verified Red finding blocks PASS and rolls back a verified candidate", async (t) => {
+  const env = await fixture(t);
+  let findingAdded = false;
+  const store = {
+    ...env.store,
+    async appendEvent(event) {
+      const result = await env.store.appendEvent(event);
+      if (event.type === "verification.completed" && !findingAdded) {
+        findingAdded = true;
+        await env.store.appendEvent({
+          workId: event.workId,
+          type: "red.finding_adjudicated",
+          payload: { claimId: "red-claim-1", status: "verified_finding", adjudicationReceiptDigest: "f".repeat(64) },
+        });
+      }
+      return result;
+    },
+  };
+  const loop = createBootstrapLoop({ store, gate: env.gate, maxAttempts: 1, maxDecisions: 2 });
+  const result = await loop.run(work("red-block-1"), patchDecision());
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 1;\n");
+  const events = await env.store.readEvents("red-block-1");
+  assert.ok(events.some((event) => event.type === "red.finding_adjudicated"));
+  assert.ok(events.some((event) => event.type === "operation.rolled_back" && event.payload.reason === "unresolved_verified_red_finding"));
+  assert.equal(events.some((event) => event.type === "work.completed"), false);
+});
+
+test("a resolved Red finding no longer blocks the canonical completion path", async (t) => {
+  const env = await fixture(t);
+  let findingAdded = false;
+  const store = {
+    ...env.store,
+    async appendEvent(event) {
+      const result = await env.store.appendEvent(event);
+      if (event.type === "verification.completed" && !findingAdded) {
+        findingAdded = true;
+        await env.store.appendEvent({
+          workId: event.workId,
+          type: "red.finding_adjudicated",
+          payload: { claimId: "red-claim-2", status: "verified_finding", adjudicationReceiptDigest: "e".repeat(64) },
+        });
+        await env.store.appendEvent({
+          workId: event.workId,
+          type: "red.finding_resolved",
+          payload: { claimId: "red-claim-2", resolutionEvidenceDigest: "d".repeat(64) },
+        });
+      }
+      return result;
+    },
+  };
+  const loop = createBootstrapLoop({ store, gate: env.gate, maxAttempts: 1, maxDecisions: 2 });
+  const result = await loop.run(work("red-resolved-1"), patchDecision());
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(result.verdict, "PASS");
+  assert.equal(await readFile(path.join(env.workspace, "src/value.mjs"), "utf8"), "export const value = 2;\n");
+});
+
+
+test("filesystem reads and allowlisted terminal results become World Observations", async (t) => {
+  const env = await fixture(t);
+  const worldObserver = createWorldObserver({
+    workId: "terminal-world-1",
+    appendEvent: env.store.appendEvent,
+    putArtifact: env.store.putArtifact,
+  });
+  const loop = createBootstrapLoop({
+    store: env.store,
+    gate: env.gate,
+    worldObserver,
+    maxAttempts: 1,
+    maxDecisions: 1,
+  });
+  const result = await loop.run(work("terminal-world-1", { executionCommandIds: ["fixture.inspect"] }), async ({ stateSummary }) => {
+    assert.ok(stateSummary.worldContext.observations.some((item) => item.kind === "filesystem.file"));
+    return { type: "PROPOSE_OP", operation: { capability: "exec.run_allowlisted", commandId: "fixture.inspect" } };
+  });
+  assert.equal(result.status, "WAITING_OWNER");
+  const events = await env.store.readEvents("terminal-world-1");
+  const observations = events.filter((event) => event.type === "world.observation.recorded").map((event) => event.payload);
+  assert.ok(observations.some((item) => item.kind === "filesystem.file" && item.trust === "untrusted"));
+  assert.ok(observations.some((item) => item.kind === "terminal.command" && item.trust === "untrusted"));
 });

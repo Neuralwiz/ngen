@@ -11,7 +11,7 @@ const FIXTURE_ID = process.env.NGEN_WORK_FIXTURE_ID;
 const MODEL = process.env.NGEN_MODEL || "grok-4-1-fast-reasoning";
 const WORKSPACE_ROOT = process.env.NGEN_WORK_ROOT || "/workspace";
 const CONTROL_PLANE_ORIGIN = process.env.NGEN_CONTROL_PLANE_ORIGIN || "https://ngen.cryptchat.chat";
-const MAX_REQUEST_BYTES = 16 * 1024;
+const MAX_REQUEST_BYTES = 256 * 1024;
 
 const jsonHeaders = {
   "content-type": "application/json; charset=utf-8",
@@ -187,6 +187,33 @@ const server = createServer(async (request, response) => {
         };
       });
       return sendJson(response, 202, { accepted: true, workId: WORK_ID, runState });
+    }
+
+    if (request.method === "GET" && url.pathname === "/agents") {
+      return sendJson(response, 200, runtime.getAgentSnapshot());
+    }
+
+    if (request.method === "GET" && url.pathname === "/world") {
+      return sendJson(response, 200, runtime.getWorldSnapshot());
+    }
+
+    if (request.method === "POST" && ["/observe", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
+      let payload;
+      try { payload = JSON.parse(body.toString("utf8")); }
+      catch { return sendJson(response, 400, { error: "invalid_json" }); }
+      try {
+        let result;
+        if (url.pathname === "/observe") result = await runtime.recordObservation(payload);
+        else if (url.pathname === "/agents/register") result = await runtime.registerAgent(payload);
+        else if (url.pathname === "/agents/tasks") result = await runtime.createAgentTask(payload);
+        else if (url.pathname === "/agents/lease") result = await runtime.leaseAgentTask(payload);
+        else if (url.pathname === "/agents/settle") result = await runtime.settleAgentTask(payload);
+        else result = await runtime.sendAgentMessage(payload);
+        return sendJson(response, 200, result);
+      } catch (error) {
+        const message = String(error?.message ?? "runtime_action_rejected").slice(0, 500);
+        return sendJson(response, 409, { error: "runtime_action_rejected", reason: message });
+      }
     }
 
     return sendJson(response, 404, { error: "not_found" });
