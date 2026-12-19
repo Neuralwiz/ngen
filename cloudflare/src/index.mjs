@@ -6,8 +6,8 @@ import {
   SnapshotGateway as SnapshotGatewayCore,
   ExecutionGateway as ExecutionGatewayCore,
   VerificationGateway as VerificationGatewayCore,
-  GitHubReadGateway as GitHubReadGatewayCore,
 } from "./internal-gateways.mjs";
+import { GitHubReadGateway as GitHubReadGatewayCore } from "./github-read-gateway.mjs";
 
 export class XaiGateway extends WorkerEntrypoint {
   fetch(request) { return new XaiGatewayCore(this.ctx, this.env).fetch(request); }
