@@ -298,3 +298,10 @@ Added `kernel/reality-maps.mjs` with journal-backed spatial and performance proj
 Verification: GitHub Actions run [#50417660353](https://github.com/Neuralwiz/ngen/actions/runs/50417660353) passed **212 tests, 0 failures**, plus the end-to-end bootstrap demo.
 
 This is synthetic telemetry contract/projection coverage only. No live game engine is yet emitting player, collision, navigation, AI or rendering samples; no heatmap UI is deployed. The maps are diagnostic projections and are not an independent verification oracle.
+
+
+## Runtime composition update (2026-12-19)
+
+Added `kernel/runtime.mjs` as a server-side composition root. It constructs the xAI Research provider only from `env.XAI_API_KEY`, requires a trusted `authorizeResearch` policy, and injects it into the same Work loop that owns terminal and Reality Maps. The secret is not included in capability summaries or journal payloads. A key without an authorization policy is rejected.
+
+This is composition-level integration only. The NGEN Cloudflare Worker still does not expose a live Research route or instantiate this Node-oriented Work loop; the host must provide the real Event/Artifact Store, Execution Gate, policy and secret binding. No live xAI API request has been made.
