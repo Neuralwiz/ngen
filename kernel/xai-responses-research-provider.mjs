@@ -167,8 +167,8 @@ export function createXaiResponsesResearchProvider({
         });
         if (!response.ok) throw new Error(`xAI Responses API returned HTTP ${response.status}`);
         const responseBody = await response.json();
-        if (!responseBody || responseBody.status === "incomplete" || responseBody.error) {
-          throw new Error("xAI returned an incomplete or failed response");
+        if (!responseBody || responseBody.status !== "completed" || responseBody.error) {
+          throw new Error("xAI did not return a completed Responses API result");
         }
         const text = getOutputText(responseBody);
         if (!text) throw new Error("xAI response contained no structured research output");
@@ -237,9 +237,9 @@ export function createXaiResponsesResearchProvider({
             ...(claims.length === 0 ? ["No source-linked research claim was extracted for this task."] : []),
           ].slice(0, 12),
           providerResponseId: typeof responseBody.id === "string" ? responseBody.id : null,
-          serverSideToolCalls: Number.isSafeInteger(responseBody.usage?.num_server_side_tools_used)
+          serverSideToolCalls: Number.isSafeInteger(responseBody.usage?.num_server_side_tools_used) && responseBody.usage.num_server_side_tools_used >= 0
             ? responseBody.usage.num_server_side_tools_used : null,
-          costInUsdTicks: Number.isSafeInteger(responseBody.usage?.cost_in_usd_ticks)
+          costInUsdTicks: Number.isSafeInteger(responseBody.usage?.cost_in_usd_ticks) && responseBody.usage.cost_in_usd_ticks >= 0
             ? responseBody.usage.cost_in_usd_ticks : null,
         };
       } finally {
