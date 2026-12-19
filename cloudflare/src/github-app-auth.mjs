@@ -181,6 +181,27 @@ export function createGitHubAppTokenBroker({
     });
   }
 
+  async function getInstallationInfo() {
+    const jwt = await signedAppJwt();
+    const installation = await request("app/installations/" + installationId, { jwt });
+    if (!Number.isSafeInteger(installation?.id) || String(installation.id) !== installationId ||
+        !Number.isSafeInteger(installation?.app_id) || String(installation.app_id) !== appId ||
+        !installation.account || typeof installation.account.login !== "string" ||
+        !/^[A-Za-z0-9_.-]{1,100}$/.test(installation.account.login) ||
+        !["selected", "all"].includes(installation.repository_selection)) {
+      throw new Error("GitHub App installation identity could not be verified");
+    }
+    return Object.freeze({
+      id: installation.id,
+      appId: installation.app_id,
+      accountLogin: installation.account.login,
+      accountType: typeof installation.account.type === "string" ? installation.account.type : null,
+      repositorySelection: installation.repository_selection,
+      permissions: installation.permissions && typeof installation.permissions === "object"
+        ? Object.freeze({ ...installation.permissions }) : Object.freeze({}),
+    });
+  }
+
   async function getReadOnlyInstallationToken({ owner, repo } = {}) {
     return issueInstallationToken({
       owner,
@@ -215,5 +236,5 @@ export function createGitHubAppTokenBroker({
     });
   }
 
-  return Object.freeze({ getReadOnlyInstallationToken, getPublisherInstallationToken });
+  return Object.freeze({ getInstallationInfo, getReadOnlyInstallationToken, getPublisherInstallationToken });
 }
