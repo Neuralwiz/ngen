@@ -81,10 +81,11 @@ The default branch remains a preservation/design baseline. The implementation wo
 
 ### Active integration candidates
 
-- **Runtime/adversarial foundation:** draft PR [#32](https://github.com/Neuralwiz/ngen/pull/32), head `integration/adversarial-proof-runtime-2026-12-19`, targeting `main`. Its latest observed GitHub Actions run is currently in progress; the PR description records 167 passing tests from an earlier run. The current head is not yet verified by a completed CI run.
-- **Unified Work-loop adversarial wiring:** branch `integration/unified-work-loop-2026-12-19`. This is a development branch, not the default branch. Its own status document records synthetic/contract-level coverage and explicitly leaves G2/G3, live R2/Container acceptance and real repository repair open.
-- **Chat-first console:** branch `feat/chat-first-console-2026-12-19`; responsive polish is on `feat/premium-console-polish-2026-12-19`, draft PR [#48](https://github.com/Neuralwiz/ngen/pull/48). PR #48 is based on the chat-first branch, not on the runtime integration branch. Its latest observed commit status is pending with no completed status checks.
-- **Canonical console/runtime integration:** tracked in [#49](https://github.com/Neuralwiz/ngen/issues/49). A direct merge of the current UI branch into the unified runtime branch is not a safe fast-forward: GitHub compare reports the branches have diverged (38 commits ahead on the UI branch, 108 commits behind the runtime branch). Integrate by a reviewed, conflict-aware port of the console surface into the runtime integration line, not by blindly retargeting or merging the branches.
+- **Runtime/adversarial foundation:** draft PR [#32](https://github.com/Neuralwiz/ngen/pull/32), head `integration/adversarial-proof-runtime-2026-12-19`, targeting `main`. The latest observed head is `75110b7e75d266171d9620469d5f501b8f4c1acb`; its GitHub Actions run was still in progress at the last check. Earlier test counts do not validate this newer SHA.
+- **BOLA proof challenge:** draft PR [#40](https://github.com/Neuralwiz/ngen/pull/40) targets the PR #32 integration branch and is stacked on that runtime line; review it only against its declared parent and exact head SHA.
+- **Console/runtime integration:** tracked in [#49](https://github.com/Neuralwiz/ngen/issues/49). PR #48 was closed as superseded; its responsive polish and bounded synthetic Work approval/stream UI were ported into PR #32. The browser-to-canonical Work lifecycle integration remains incomplete beyond the bounded synthetic fixture.
+- **Other open draft candidates:** PRs [#31](https://github.com/Neuralwiz/ngen/pull/31), [#22](https://github.com/Neuralwiz/ngen/pull/22), [#16](https://github.com/Neuralwiz/ngen/pull/16), [#9](https://github.com/Neuralwiz/ngen/pull/9) and [#8](https://github.com/Neuralwiz/ngen/pull/8) remain on separate stacked development lines. Their dependency order and continued relevance must be confirmed before integration; do not merge them directly into `main` by default.
+- **Repository safeguards:** the available GitHub integration could not read branch-protection settings (permission denied). Treat protection status as unverified and check it in repository settings; a CI workflow alone does not establish a required status check.
 
 ### Canonical integration order
 
@@ -134,4 +135,4 @@ A browser-script compilation regression test was added because the console embed
 All of these changes remain on the development integration branch. No completed CI run has yet been observed for its latest head, and no deployment has been made.
 
 
-The stacked console-only PR #48 has since been closed as superseded. Its responsive polish was ported to the actual runtime Worker entrypoint in PR #32, and the same branch now contains the bounded synthetic Work approval + journal-stream console path. Latest observed development head: `282f86c7dde9902adedc3081d9cbef48e872828d`. No completed CI run exists for this head; no merge or deployment has occurred.
+The stacked console-only PR #48 is closed as superseded. Its responsive polish and bounded synthetic Work approval + journal-stream console path were ported to PR #32. The latest observed PR #32 head is `75110b7e75d266171d9620469d5f501b8f4c1acb`; its associated CI run was still in progress at the last check. No merge or deployment has occurred.
