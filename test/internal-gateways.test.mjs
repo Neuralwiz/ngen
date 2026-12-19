@@ -11,6 +11,13 @@ import {
   XAI_DECISION_DEFAULT_MODEL,
   XAI_DECISION_SYSTEM_PROMPT,
 } from "../kernel/xai-decision-adapter.mjs";
+import worker, {
+  XaiGateway as ExportedXaiGateway,
+  JournalGateway as ExportedJournalGateway,
+  SnapshotGateway as ExportedSnapshotGateway,
+  ExecutionGateway as ExportedExecutionGateway,
+  VerificationGateway as ExportedVerificationGateway,
+} from "../cloudflare/src/index.mjs";
 
 const workId = "work-gateway-test";
 const attemptId = "123e4567-e89b-42d3-a456-426614174000";
@@ -214,4 +221,15 @@ test("Execution and verification gateways route only their role and replace brid
   assert.equal(wrongRole.status, 404);
   const wrongWork = await execution.fetch(request("http://execution.internal/internal/v1/executions", "POST", { ...payload, workId: "another-work" }));
   assert.equal(wrongWork.status, 403);
+});
+
+test("main Worker exports all five internal fetch entrypoints for Container interception", () => {
+  assert.equal(typeof worker.fetch, "function");
+  for (const entrypoint of [
+    ExportedXaiGateway,
+    ExportedJournalGateway,
+    ExportedSnapshotGateway,
+    ExportedExecutionGateway,
+    ExportedVerificationGateway,
+  ]) assert.equal(typeof entrypoint, "function");
 });
