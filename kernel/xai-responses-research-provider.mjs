@@ -150,6 +150,7 @@ export function createXaiResponsesResearchProvider({
         const tools = [{ type: "web_search", ...(allowedDomains.length ? { filters: { allowed_domains: allowedDomains } } : {}) }];
         const response = await fetchImpl(DEFAULT_ENDPOINT, {
           method: "POST",
+          redirect: "error",
           headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
           body: JSON.stringify({
             model,
@@ -222,11 +223,15 @@ export function createXaiResponsesResearchProvider({
           requiredEvidence: experiment.requiredEvidence,
         }));
         return {
-          status: "completed",
+          status: sources.length > 0 && claims.length > 0 ? "completed" : "partial",
           sources,
           claims,
           proposedExperiments,
-          limitations: payload.limitations,
+          limitations: [
+            ...payload.limitations,
+            ...(sources.length === 0 ? ["No provider-cited source was available for this research task."] : []),
+            ...(claims.length === 0 ? ["No source-linked research claim was extracted for this task."] : []),
+          ].slice(0, 12),
           providerResponseId: typeof responseBody.id === "string" ? responseBody.id : null,
           serverSideToolCalls: Number.isSafeInteger(responseBody.usage?.num_server_side_tools_used)
             ? responseBody.usage.num_server_side_tools_used : null,
