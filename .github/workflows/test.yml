@@ -3,7 +3,10 @@ name: NGEN tests
 on:
   pull_request:
   push:
-    branches: [main]
+    branches:
+      - main
+      - integration/adversarial-proof-runtime-2026-12-19
+  workflow_dispatch:
 
 permissions:
   contents: read
