@@ -175,5 +175,5 @@ test("GitHub App broker rejects non-canonical API origins before sending signed 
     apiBaseUrl: "https://attacker.example/",
     fetchImpl: async () => { throw new Error("must not send signed JWT"); },
     now: () => now,
-  }), /canonical api\\.github\\.com HTTPS origin/i);
+  }), /canonical api.github.com HTTPS origin/i);
 });
