@@ -48,20 +48,22 @@ class MemoryR2 {
   }
 }
 
-async function makeSnapshot(t) {
+async function makeSnapshot(t, fileCount = 2) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngen-r2-readback-"));
   await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(path.join(root, "src", "hello.mjs"), "export const hello = 'NGEN';\n");
-  await writeFile(path.join(root, "src", "second.txt"), "snapshot reconstruction\n");
+  for (let index = 0; index < fileCount; index += 1) {
+    await writeFile(path.join(root, "src", `file-${index}.txt`), `unique snapshot payload ${index}\n`);
+  }
   t.after(() => rm(root, { recursive: true, force: true }));
   return createWorkspaceSnapshot({ workspaceRoot: root, allowedPaths: ["src"] });
 }
 
-function setup({ tamperBlobRead = false } = {}) {
+function setup({ tamperBlobRead = false, beforeHandle = null } = {}) {
   const bucket = new MemoryR2();
   const env = { NGEN_SNAPSHOTS: bucket, NGEN_SNAPSHOT_INGEST_TOKEN: TOKEN };
   const fetchImpl = async (input, init) => {
     const request = input instanceof Request ? input : new Request(input, init);
+    await beforeHandle?.(request);
     const response = await handleSnapshotStoreRequest(request, env) ?? new Response("not found", { status: 404 });
     if (!tamperBlobRead || request.method !== "GET" || !new URL(request.url).pathname.includes("/blobs/")) return response;
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -163,4 +165,36 @@ test("R2 client refuses a read-back whose blob bytes differ from the committed d
     }),
     /digest or length verification|failed manifest, blob or digest/i,
   );
+});
+
+test("R2 blob upload and read-back use bounded parallel transfers", async (t) => {
+  const snapshot = await makeSnapshot(t, 7);
+  const active = { PUT: 0, GET: 0 };
+  const maximum = { PUT: 0, GET: 0 };
+  const { fetchImpl } = setup({
+    beforeHandle: async (request) => {
+      const url = new URL(request.url);
+      const method = request.method;
+      if (!url.pathname.includes("/blobs/") || !Object.hasOwn(active, method)) return;
+      active[method] += 1;
+      maximum[method] = Math.max(maximum[method], active[method]);
+      await new Promise((resolve) => setTimeout(resolve, 8));
+      active[method] -= 1;
+    },
+  });
+  const store = createR2WorkspaceSnapshotStore({ endpoint: "https://ngen.test/", token: TOKEN, fetchImpl });
+  const staged = await store.put(snapshot, {
+    workId: WORK_ID, attemptId: randomUUID(), deadlineAt: Date.now() + 60_000, maxBytes: snapshot.totalBytes,
+  });
+  assert.equal(staged.readBackVerified, true);
+  assert.ok(maximum.PUT > 1, `expected concurrent uploads, observed ${maximum.PUT}`);
+  assert.ok(maximum.GET > 1, `expected concurrent read-back, observed ${maximum.GET}`);
+  assert.ok(maximum.PUT <= 4, `upload concurrency exceeded limit: ${maximum.PUT}`);
+  assert.ok(maximum.GET <= 4, `read concurrency exceeded limit: ${maximum.GET}`);
+});
+
+test("R2 transfer concurrency configuration is strictly bounded", () => {
+  const base = { endpoint: "https://ngen.test/", token: TOKEN, fetchImpl: async () => new Response("{}") };
+  assert.throws(() => createR2WorkspaceSnapshotStore({ ...base, maxConcurrentTransfers: 0 }), /bounded fetch settings/);
+  assert.throws(() => createR2WorkspaceSnapshotStore({ ...base, maxConcurrentTransfers: 9 }), /bounded fetch settings/);
 });

@@ -4,6 +4,28 @@ const MAX_ERROR_RESPONSE_BYTES = 16_384;
 const MAX_MANIFEST_RESPONSE_BYTES = 2_097_152;
 const MAX_BLOB_RESPONSE_BYTES = 1_048_576;
 const encoder = new TextEncoder();
+const DEFAULT_MAX_CONCURRENT_TRANSFERS = 4;
+const MAX_CONCURRENT_TRANSFERS = 8;
+
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  let failure = null;
+  async function worker() {
+    while (!failure) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await mapper(items[index], index);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+  if (failure) throw failure;
+  return results;
+}
 
 function assertWorkId(value) {
   if (typeof value !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value)) {
@@ -67,11 +89,14 @@ export function createR2WorkspaceSnapshotStore({
   fetchImpl = globalThis.fetch,
   timeoutMs = 30_000,
   snapshotLimits = {},
+  maxConcurrentTransfers = DEFAULT_MAX_CONCURRENT_TRANSFERS,
 }) {
   const base = new URL(endpoint);
   if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash ||
       base.pathname !== "/" || typeof token !== "string" || token.length < 32 ||
-      typeof fetchImpl !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
+      typeof fetchImpl !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 ||
+      !Number.isSafeInteger(maxConcurrentTransfers) || maxConcurrentTransfers < 1 ||
+      maxConcurrentTransfers > MAX_CONCURRENT_TRANSFERS) {
     throw new TypeError("Snapshot store requires an HTTPS origin, a high-entropy token and bounded fetch settings");
   }
 
@@ -132,19 +157,13 @@ export function createR2WorkspaceSnapshotStore({
       throw new Error("Snapshot manifest contains an invalid blob digest");
     }
 
-    const blobs = new Map();
-    for (const digest of digests) {
-      const bytes = await request(
+    const blobBytes = await mapWithConcurrency(digests, maxConcurrentTransfers, (digest) =>
+      request(
         `/internal/v1/snapshots/${snapshotRef}/blobs/${digest}`,
-        {
-          headers: scopeHeaders,
-          responseType: "bytes",
-          maxResponseBytes: MAX_BLOB_RESPONSE_BYTES,
-        },
-      );
-      blobs.set(`sha256:${digest}`, bytes);
-    }
-
+        { headers: scopeHeaders, responseType: "bytes", maxResponseBytes: MAX_BLOB_RESPONSE_BYTES },
+      ),
+    );
+    const blobs = new Map(digests.map((digest, index) => [`sha256:${digest}`, blobBytes[index]]));
     const manifestBytes = canonicalManifestBytes(manifest);
     const snapshotSha256 = manifest.snapshotId.slice("sha256:".length);
     const totalBytes = manifest.entries.reduce((sum, entry) => sum + entry.byteLength, 0);
@@ -187,10 +206,10 @@ export function createR2WorkspaceSnapshotStore({
         throw new Error("Snapshot store returned an invalid reservation");
       }
 
-      for (const digest of reservation.blobDigests) {
+      await mapWithConcurrency(reservation.blobDigests, maxConcurrentTransfers, async (digest) => {
         const bytes = snapshot.blobs.get(`sha256:${digest}`);
         if (!Buffer.isBuffer(bytes)) throw new Error("Snapshot blob disappeared before transfer");
-        await request(`/internal/v1/snapshots/${reservation.snapshotRef}/blobs/${digest}`, {
+        return request(`/internal/v1/snapshots/${reservation.snapshotRef}/blobs/${digest}`, {
           method: "PUT",
           headers: {
             "content-type": "application/octet-stream",
@@ -199,8 +218,7 @@ export function createR2WorkspaceSnapshotStore({
           },
           body: bytes,
         });
-      }
-
+      });
       const committed = await request(`/internal/v1/snapshots/${reservation.snapshotRef}/commit`, {
         method: "POST",
         headers: scopeHeadersFor(workId, attemptId),
