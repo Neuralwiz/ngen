@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { createExecutionGate } from "../kernel/gate.mjs";
 import { createBootstrapLoop } from "../kernel/loop.mjs";
-import { createXaiDecisionAdapter } from "../kernel/xai-decision-adapter.mjs";
+import { createXaiDecisionAdapter, XAI_DECISION_DEFAULT_MODEL } from "../kernel/xai-decision-adapter.mjs";
 import { createEventArtifactStore } from "../kernel/store.mjs";
 import { createCloudflareExecutionProvider } from "../cloudflare/execution-provider-client.mjs";
 import { createR2ArtifactStore } from "../cloudflare/r2-artifact-store-client.mjs";
@@ -302,7 +302,7 @@ export function createWorkRuntime({
         artifactStore: "r2-readback-verified",
         executionProvider: executionProvider.identity,
         verificationProvider: verificationProvider.identity,
-        model: model ?? "grok-4-1-fast-reasoning",
+        model: model ?? XAI_DECISION_DEFAULT_MODEL,
       };
     },
   });
