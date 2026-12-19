@@ -28,6 +28,8 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
 
   async function record(input) {
     assertRecord(input, "Observation");
+    const allowedKeys = new Set(["observationId", "kind", "source", "subject", "observedAt", "confidence", "trust", "payload"]);
+    if (Object.keys(input).some((key) => !allowedKeys.has(key))) throw new TypeError("Observation contains unsupported fields");
     const { observationId, kind, source, subject, confidence, trust = "observed", payload } = input;
     if (observationId !== undefined && (typeof observationId !== "string" || !ID.test(observationId))) throw new TypeError("Invalid observationId");
     if (!KINDS.has(kind)) throw new TypeError("Unsupported observation kind");
@@ -81,7 +83,8 @@ export function createWorldObserver({ workId, appendEvent, putArtifact, now = ()
             typeof p.observationId !== "string" || !ID.test(p.observationId) ||
             typeof p.subject !== "string" || !ID.test(p.subject) ||
             !KINDS.has(p.kind) || typeof p.source !== "string" || !ID.test(p.source) ||
-            !Number.isFinite(p.confidence) || !TRUST.has(p.trust) || !p.evidenceRef) {
+            !Number.isFinite(p.confidence) || !TRUST.has(p.trust) ||
+            p.evidenceRef?.algorithm !== "sha256" || !/^[a-f0-9]{64}$/.test(p.evidenceRef?.digest ?? "")) {
           throw new Error("Invalid world observation event in journal");
         }
         seen.add(p.evidenceDigest);
