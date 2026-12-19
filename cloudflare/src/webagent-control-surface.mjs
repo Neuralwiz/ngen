@@ -98,7 +98,8 @@ export const WEBAGENT_CONTROL_JS = \`
   async function refresh() {
     if (!workId || busy) return;
     busy=true;
-    try { const snap=await api(endpoint(''),{}); tasks=Array.isArray(snap.tasks)?snap.tasks:[];\n      if(!activeLease){for(const task of tasks){const saved=sessionStorage.getItem('ngen.operatorLease.'+task.taskId);if(saved){try{const lease=JSON.parse(saved);if(lease.expiresAt>Date.now()){activeLease=lease;$('handoff-active-title').textContent='You have taken over: '+task.title;$('handoff-active-copy').textContent='Your fenced lease is active. Submit a report to return the task to the runtime journal.';$('handoff-report').value='';active.hidden=false;}else sessionStorage.removeItem('ngen.operatorLease.'+task.taskId);}catch{sessionStorage.removeItem('ngen.operatorLease.'+task.taskId);}}}}\n      message(tasks.length+' delegated task(s) · '+(snap.agents?.length||0)+' registered agent(s)'); render(); }
+    try { const snap=await api(endpoint(''),{}); tasks=Array.isArray(snap.tasks)?snap.tasks:[];
+      if(!activeLease){for(const task of tasks){const saved=sessionStorage.getItem('ngen.operatorLease.'+task.taskId);if(saved){try{const lease=JSON.parse(saved);if(lease.expiresAt>Date.now()){activeLease=lease;$('handoff-active-title').textContent='You have taken over: '+task.title;$('handoff-active-copy').textContent='Your fenced lease is active. Submit a report to return the task to the runtime journal.';$('handoff-report').value='';active.hidden=false;}else sessionStorage.removeItem('ngen.operatorLease.'+task.taskId);}catch{sessionStorage.removeItem('ngen.operatorLease.'+task.taskId);}}}}\n      message(tasks.length+' delegated task(s) · '+(snap.agents?.length||0)+' registered agent(s)'); render(); }
     catch(e) { message('Task control unavailable: '+e.message,true); }
     finally { busy=false; }
   }
