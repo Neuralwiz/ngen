@@ -119,3 +119,38 @@ test("GitHub read gateway rejects redirects and oversized responses", async () =
   });
   assert.equal((await large.gateway.fetch(request("/repos/acme/demo/commits/main"))).status, 502);
 });
+
+
+test("GitHub read gateway refreshes an installation token before it expires", async () => {
+  const ctx = { props: {
+    owner: "acme", repo: "demo", workId: "work-refresh", bridgeToken: operatorToken,
+  } };
+  let clock = 1_800_000_000_000;
+  let issuedCount = 0;
+  const gateway = new GitHubReadGateway(ctx, vaultEnv, {
+    now: () => clock,
+    tokenBrokerFactory: () => ({
+      async getReadOnlyInstallationToken(input) {
+        issuedCount += 1;
+        return {
+          token: "short-lived-token-" + issuedCount,
+          expiresAt: new Date(clock + 60 * 60_000).toISOString(),
+          owner: input.owner,
+          repo: input.repo,
+          purpose: "read",
+          permissions: { contents: "read" },
+        };
+      },
+    }),
+  });
+
+  const first = await gateway.installationToken();
+  const cached = await gateway.installationToken();
+  assert.equal(issuedCount, 1);
+  assert.equal(cached.token, first.token);
+
+  clock += 60 * 60_000;
+  const refreshed = await gateway.installationToken();
+  assert.equal(issuedCount, 2);
+  assert.notEqual(refreshed.token, first.token);
+});
