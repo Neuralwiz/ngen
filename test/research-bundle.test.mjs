@@ -26,6 +26,7 @@ const base = () => ({
     title: "Official reference",
     domain: "docs.example.com",
     retrievedAt: "2026-12-19T00:00:01.000Z",
+    contentScope: "provider_excerpt",
     contentDigest: digest("retrieved source content"),
     excerpt: "The documented behavior is deterministic.",
   }],
