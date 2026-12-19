@@ -59,9 +59,11 @@ test("operator authentication compares the bearer token without exposing it",asy
 });
 
 test("status exposes configuration booleans, never secret material",async()=>{
-  const response=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{XAI_API_KEY:"secret",NGEN_OPERATOR_TOKEN:token});
+  const response=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{XAI_API_KEY:"xai-test-key-long-enough",NGEN_OPERATOR_TOKEN:token});
   const body=await response.json();
   assert.equal(body.xaiConfigured,true);
+  const shortKeyResponse=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{XAI_API_KEY:"secret",NGEN_OPERATOR_TOKEN:token});
+  assert.equal((await shortKeyResponse.json()).xaiConfigured,false);
   assert.equal(body.operatorConfigured,true);
   assert.equal(body.authenticated,false);
   assert.equal(body.runtime.workGatewayConfigured,false);
