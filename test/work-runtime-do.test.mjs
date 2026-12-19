@@ -85,7 +85,20 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
             const state = values.get("work-state");
             return Response.json(makeInspectionPayload(state));
           }
-          if (pathname === "/run") return new Response(JSON.stringify({ accepted: true }), { status: 202 });
+          if (pathname === "/execution/prepare") {
+            const payload = JSON.parse(init.body);
+            return Response.json({
+              workId, ready: true, executionEnabled: true,
+              networkAccess: false, credentialsAccess: false,
+              executionCommandIds: payload.executionCommandIds,
+              verificationCommandIds: payload.verificationCommandIds,
+              providerStatus: { execution: "isolated", verification: "separate" },
+            });
+          }
+          if (pathname === "/run") {
+            runtimeState = "RUNNING";
+            return new Response(JSON.stringify({ accepted: true }), { status: 202 });
+          }
           return Response.json({ error: "not_found" }, { status: 404 });
         },
       };
@@ -234,6 +247,7 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(h.startOptions.env.NGEN_WORK_MODE, "github-source");
   assert.equal(h.startOptions.env.NGEN_SOURCE_COMMIT_SHA, "a".repeat(40));
   assert.equal(h.startOptions.env.NGEN_SOURCE_EXPECTED_DIGEST, state.sourceProvenance.sourceDigest);
+  assert.equal(h.startOptions.env.NGEN_SOURCE_GOAL, "Inspect this repository and identify a reproducible defect.");
   assert.equal("NGEN_MODEL" in h.startOptions.env, false);
   assert.deepEqual(h.intercepts.map((item) => item.host), ["github.internal"]);
   assert.ok(h.exportProps.some((entry) => entry.name === "GitHubReadGateway"));
@@ -250,6 +264,42 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(evidencePayload.verification.status, "PASS");
   assert.equal(evidencePayload.report.schemaVersion, "ngen.github-source-inspection.v1");
   assert.equal(evidencePayload.reportDigest, statusPayload.source.inspection.reportDigest);
+
+  const executionPlan = await h.runtime.fetch(apiRequest("/prepare-execution", "POST", {
+    allowedPaths: ["src"],
+    readOnlyPaths: ["docs"],
+    observePaths: ["src/index.mjs", "docs/README.md"],
+    budget: { maxOperations: 8, maxDurationMs: 30000 },
+    executionCommandIds: ["ngen.github.node-tests"],
+    verificationCommandIds: ["ngen.github.node-tests"],
+  }));
+  assert.equal(executionPlan.status, 201);
+  const plan = await executionPlan.json();
+  assert.equal(plan.status, "AWAITING_EXECUTION_APPROVAL");
+  assert.equal(plan.approvalRequired, true);
+  assert.deepEqual(plan.scope.executionCommands, ["ngen.github.node-tests"]);
+  assert.deepEqual(plan.scope.verificationCommands, ["ngen.github.node-tests"]);
+  assert.equal(plan.scope.networkAccess, false);
+  assert.equal(plan.scope.credentialsAccess, false);
+  assert.equal(plan.scope.githubWrites, false);
+
+  const wrongExecutionApproval = await h.runtime.fetch(apiRequest("/approve-execution", "POST", {
+    workId, approvalId: plan.approvalId, specHash: "0".repeat(64),
+  }));
+  assert.equal(wrongExecutionApproval.status, 404);
+
+  const executionApproved = await h.runtime.fetch(apiRequest("/approve-execution", "POST", {
+    workId, approvalId: plan.approvalId, specHash: plan.specHash,
+  }));
+  assert.equal(executionApproved.status, 202);
+  await Promise.all(h.background);
+  assert.equal(h.values.get("work-state").status, "RUNNING");
+  assert.ok(h.proxiedPaths.includes("/execution/prepare"));
+  assert.ok(h.proxiedPaths.includes("/run"));
+  assert.deepEqual(h.intercepts.map((item) => item.host).sort(), [
+    "execution.internal", "github.internal", "journal.internal", "snapshot.internal",
+    "verification.internal", "xai.internal",
+  ]);
 });
 
 test("GitHub source preparation rejects branch movement and overlapping scopes", async () => {
