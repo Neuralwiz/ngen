@@ -123,7 +123,10 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
       const p = event.payload ?? {};
       if (event.type === "agent.registered") {
         assertId(p.agentId, "journal agentId");
-        if (!ROLES.has(p.role) || !Array.isArray(p.capabilities) || p.capabilities.some((x) => typeof x !== "string" || !ID.test(x))) {
+        if (!ROLES.has(p.role) || !Array.isArray(p.capabilities) || p.capabilities.length > 64 ||
+            p.capabilities.some((x) => typeof x !== "string" || !ID.test(x)) ||
+            typeof p.trustDomain !== "string" || !ID.test(p.trustDomain) ||
+            (!agents.has(p.agentId) && agents.size >= maxAgents)) {
           throw new Error("Invalid agent registration event in journal");
         }
         agents.set(p.agentId, Object.freeze({
@@ -132,6 +135,9 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
         }));
       } else if (event.type === "agent.task.created") {
         assertId(p.taskId, "journal taskId");
+        if (tasks.has(p.taskId) || tasks.size >= MAX_TASKS || typeof p.title !== "string" || !p.title.trim() || p.title.length > 500) {
+          throw new Error("Invalid or over-capacity task creation event in journal");
+        }
         assertArray(p.requiredCapabilities ?? [], "journal requiredCapabilities");
         assertArray(p.dependencies ?? [], "journal dependencies");
         assertArray(p.resourceKeys ?? [], "journal resourceKeys");
@@ -145,6 +151,7 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
         const task = tasks.get(p.taskId);
         if (!task || !agents.has(p.agentId) || typeof p.leaseId !== "string" ||
             !Number.isSafeInteger(p.fence) || !Number.isFinite(p.expiresAt)) throw new Error("Invalid task lease event in journal");
+        assertArray(p.resourceKeys ?? task.resourceKeys, "journal lease resourceKeys");
         task.state = "leased";
         task.lease = Object.freeze({
           leaseId: p.leaseId, agentId: p.agentId, fence: p.fence,
@@ -155,7 +162,10 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
         });
       } else if (event.type === "agent.task.settled") {
         const task = tasks.get(p.taskId);
-        if (!task || !new Set(["completed", "failed", "inconclusive"]).has(p.status)) {
+        if (!task || !new Set(["completed", "failed", "inconclusive"]).has(p.status) ||
+            typeof p.report !== "string" || p.report.length > 8_000 ||
+            !Array.isArray(p.artifactRefs ?? []) || (p.artifactRefs ?? []).length > 32 ||
+            (p.artifactRefs ?? []).some((ref) => ref?.algorithm !== "sha256" || !/^[a-f0-9]{64}$/.test(ref.digest ?? ""))) {
           throw new Error("Invalid task settlement event in journal");
         }
         task.state = p.status;
@@ -164,6 +174,7 @@ export function createAgentCollective({ workId, appendEvent, now = () => Date.no
         task.lease = null;
       } else if (event.type === "agent.message.sent") {
         assertId(p.messageId, "journal messageId");
+        if (messages.size >= MAX_MESSAGES && !messages.has(p.messageId)) throw new Error("Agent message journal exceeds capacity");
         messages.add(p.messageId);
       }
     }
