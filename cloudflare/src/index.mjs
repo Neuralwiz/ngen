@@ -1,9 +1,10 @@
 import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
 import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
 import { NgenWorkJournal } from "./work-journal-do.mjs";
+import { XaiGateway, JournalGateway, SnapshotGateway, ExecutionGateway, VerificationGateway } from "./internal-gateways.mjs";
 import { isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
 
-export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal };
+export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, XaiGateway, JournalGateway, SnapshotGateway, ExecutionGateway, VerificationGateway };
 
 const VERSION = "0.1.0-edge-bootstrap";
 
