@@ -66,7 +66,7 @@ export const WEBAGENT_CONTROL_JS = \`
   let workId = sessionStorage.getItem('ngen.activeWorkId') || '', tasks = [], activeLease = null, busy = false;
   const operatorId = sessionStorage.getItem('ngen.operatorAgentId') || ('operator-' + crypto.randomUUID());
   sessionStorage.setItem('ngen.operatorAgentId', operatorId);
-  const endpoint = (suffix) => '/api/work/' + encodeURIComponent(workId) + '/agents/' + suffix;
+  const endpoint = (suffix) => '/api/work/' + encodeURIComponent(workId) + '/agents' + (suffix ? '/' + suffix : '');
   function message(value, error) { summary.textContent = value; summary.style.color = error ? '#e2a39b' : ''; }
   async function api(url, options = {}) {
     const response = await window.fetch(url, { cache: 'no-store', credentials: 'same-origin', ...options,
@@ -98,7 +98,7 @@ export const WEBAGENT_CONTROL_JS = \`
   async function refresh() {
     if (!workId || busy) return;
     busy=true;
-    try { const snap=await api(endpoint(''),{}); tasks=Array.isArray(snap.tasks)?snap.tasks:[]; message(tasks.length+' delegated task(s) · '+(snap.agents?.length||0)+' registered agent(s)'); render(); }
+    try { const snap=await api(endpoint(''),{}); tasks=Array.isArray(snap.tasks)?snap.tasks:[];\n      if(!activeLease){for(const task of tasks){const saved=sessionStorage.getItem('ngen.operatorLease.'+task.taskId);if(saved){try{const lease=JSON.parse(saved);if(lease.expiresAt>Date.now()){activeLease=lease;$('handoff-active-title').textContent='You have taken over: '+task.title;$('handoff-active-copy').textContent='Your fenced lease is active. Submit a report to return the task to the runtime journal.';$('handoff-report').value='';active.hidden=false;}else sessionStorage.removeItem('ngen.operatorLease.'+task.taskId);}catch{sessionStorage.removeItem('ngen.operatorLease.'+task.taskId);}}}}\n      message(tasks.length+' delegated task(s) · '+(snap.agents?.length||0)+' registered agent(s)'); render(); }
     catch(e) { message('Task control unavailable: '+e.message,true); }
     finally { busy=false; }
   }
@@ -150,5 +150,5 @@ export const WEBAGENT_CONTROL_JS = \`
     return response;
   };
   if(workId) refresh();
-  window.setInterval(()=>{if(workId&&!document.hidden&&!activeLease)refresh();},8000);
+  window.setInterval(()=>{if(workId&&!document.hidden&&!activeLease)refresh();if(activeLease){const left=Math.max(0,activeLease.expiresAt-Date.now());$('handoff-lease-clock').textContent=left?'LEASE · '+Math.ceil(left/60000)+'m left':'LEASE EXPIRED';}},8000);
 })();\`;
