@@ -9,7 +9,7 @@ test("edge health endpoint reports online without enabling execution", async () 
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.ok, true);
-  assert.equal(body.service, "ngen-control-plane");
+  assert.equal(body.service, "ngen");
   assert.equal(body.version, "test-version-123");
   assert.equal(body.executionEnabled, false);
 });
@@ -21,6 +21,8 @@ test("status endpoint makes incomplete runtime planes explicit", async () => {
   assert.equal(body.planes.execution, "not-configured");
   assert.equal(body.planes.verification, "local-prototype");
   assert.equal(body.planes.journal, "not-configured");
+  assert.equal(body.planes.workKernel, "not-connected");
+  assert.equal(body.safety.remoteSandbox, "not-configured");
   assert.equal(body.safety.untrustedRepositoryExecution, "blocked");
 });
 
