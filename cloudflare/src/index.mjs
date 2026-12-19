@@ -1,6 +1,7 @@
 import { handleSnapshotStoreRequest, isAuthorizedSnapshotRequest } from "./snapshot-store.mjs";
 import { handleChatRequest } from "./chat-api.mjs";
 import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
+import { CHAT_POLISH_CSS } from "./chat-polish.mjs";
 import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-container-do.mjs";
 
 export { NgenExecutionContainer, NgenVerificationContainer };
@@ -59,7 +60,7 @@ export default {
     const chatResponse = await handleChatRequest(request, env);
     if (chatResponse) return chatResponse;
     if (request.method === "GET" && url.pathname === "/assets/app.css") {
-      return new Response(CHAT_CSS, { headers: { "content-type": "text/css; charset=utf-8", ...securityHeaders } });
+      return new Response(CHAT_CSS + CHAT_POLISH_CSS, { headers: { "content-type": "text/css; charset=utf-8", ...securityHeaders } });
     }
     if (request.method === "GET" && url.pathname === "/assets/app.js") {
       return new Response(CHAT_JS, { headers: { "content-type": "text/javascript; charset=utf-8", ...securityHeaders } });
