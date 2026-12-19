@@ -1,7 +1,7 @@
 import { canonicalJson, sha256 } from "./store.mjs";
 
 const ID = /^[a-zA-Z0-9._:-]{1,128}$/;
-const KINDS = new Set(["browser.dom", "browser.screenshot", "browser.network", "terminal.process", "filesystem.snapshot", "git.repository", "service.health", "user.intent"]);
+const KINDS = new Set(["browser.dom", "browser.screenshot", "browser.network", "terminal.process", "terminal.command", "filesystem.file", "filesystem.snapshot", "git.repository", "verification.result", "security.finding", "agent.activity", "service.health", "user.intent"]);
 const TRUST = new Set(["trusted", "observed", "untrusted"]);
 const MAX_EVIDENCE_BYTES = 256 * 1024;
 const MAX_OBSERVATIONS = 512;
