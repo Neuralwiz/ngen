@@ -213,6 +213,7 @@ export function createBootstrapLoop({
       ["adversarial.stop_enforced", "adversarial.resume_authorized"].includes(event.type) ? index : latest, -1);
     const probeEvents = events.map((event, index) => ({ event, index })).filter(({ event, index }) =>
       event.type === "red.probe_started" && index > lastControlIndex &&
+      index > events.indexOf(lockedEvents[0]) &&
       event.payload?.attemptId === receipt.attemptId &&
       event.payload?.redRunId === receipt.redRunId);
     if (probeEvents.length !== 1) {
