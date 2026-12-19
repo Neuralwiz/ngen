@@ -3,6 +3,7 @@ import { NgenExecutionContainer, NgenVerificationContainer } from "./execution-c
 import { NgenWorkJournal } from "./work-journal-do.mjs";
 import { NgenWorkRuntime } from "./work-runtime-do.mjs";
 import { handleChatRequest } from "./chat-api.mjs";
+import { isAuthorizedAccessRequest } from "./access-auth.mjs";
 import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 import { CHAT_POLISH_CSS } from "./chat-polish.mjs";
 import { isAuthorizedGatewayRequest, isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
@@ -48,12 +49,8 @@ function exactKeys(value, expected) {
 }
 
 async function authorizeOperator(request, env) {
-  if (typeof env.NGEN_OPERATOR_TOKEN !== "string" || env.NGEN_OPERATOR_TOKEN.length < 32) {
-    return json({ error: "operator_auth_not_configured" }, 503);
-  }
-  if (!await isAuthorizedGatewayRequest(request, env.NGEN_OPERATOR_TOKEN)) {
-    return json({ error: "unauthorized" }, 401);
-  }
+  if (!await isAuthorizedAccessRequest(request, env)) return json({ error: "access_session_required" }, 401);
+  if (typeof env.NGEN_OPERATOR_TOKEN !== "string" || env.NGEN_OPERATOR_TOKEN.length < 32) return json({ error: "internal_runtime_auth_not_configured" }, 503);
   return null;
 }
 
