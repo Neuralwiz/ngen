@@ -1,4 +1,3 @@
-import { DurableObject } from "cloudflare:workers";
 import {
   canonicalJson,
   createJournalEvent,
@@ -20,7 +19,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
 });
 const validWorkId = (value) => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 
-export class NgenWorkJournal extends DurableObject {
+export class NgenWorkJournal {
   constructor(ctx, env) {
     super(ctx, env);
     this.ctx.storage.sql.exec(`
