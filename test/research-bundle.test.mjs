@@ -34,6 +34,7 @@ const base = () => ({
     claimId: "claim-1",
     text: "The API supports deterministic execution.",
     status: "supported",
+    verificationStatus: "unverified",
     supportingSourceIds: ["source-docs"],
     contradictingSourceIds: [],
   }],
@@ -154,4 +155,10 @@ test("provider excerpt digest must match the exact retained excerpt bytes", () =
   const input = base();
   input.sources[0].contentDigest = digest("different content");
   assert.throws(() => createResearchBundle(input), /excerpt digest mismatch/i);
+});
+
+test("research provider cannot label its own claim as independently verified", () => {
+  const input = base();
+  input.claims[0].verificationStatus = "verified";
+  assert.throws(() => createResearchBundle(input), /separate adjudicator/i);
 });
