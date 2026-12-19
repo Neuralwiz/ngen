@@ -8,7 +8,7 @@ import { inspectGitHubWorkspace } from "../runtime/github-source-inspection.mjs"
 import { verifyGitHubSourceInspection } from "../cloudflare/src/github-source-inspection-verifier.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const gitBlobSha = (bytes) => createHash("sha1").update(Buffer.concat([Buffer.from(\`blob \${bytes.length}\0\`), bytes])).digest("hex");
+const gitBlobSha = (bytes) => createHash("sha1").update(Buffer.concat([Buffer.from("blob " + bytes.length + "\0"), bytes])).digest("hex");
 
 async function fixture(t, files = {
   "package.json": JSON.stringify({ name: "sample", version: "1.2.3", scripts: { test: "node --test", build: "node build.mjs" }, dependencies: { a: "1" } }),
