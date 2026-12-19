@@ -83,3 +83,14 @@ gain and test:
 No arbitrary external repository or live third-party target may be used until
 the isolation, authorization, cancellation, evidence and owner-approval gates
 have been independently accepted.
+
+
+## NGEN runtime integration
+
+The synthetic challenge is now the first fixed Work profile in the approval-gated Work Runtime. The operator prepares a Work, reviews its exact fixture/path/command/budget scope, and explicitly approves it before the Container starts.
+
+The Red probe is a fixed read-only command (`ngen.bola-readonly-probe`) that emits a bounded evidence record without printing the synthetic document body. The Blue verifier is the separate `ngen.verify-node-tests` provider command. The only writable path is `fixtures/security/bola-api/src`; the tests, probe and fixture description are observation-only.
+
+The baseline observation and the candidate verification are tied to different immutable snapshot receipts in the Event Journal/R2 evidence path. A model explanation or a successful command alone is not a PASS. PASS is derived only from the kernel's verified completion event after independent verification and target re-observation.
+
+See [Work Runtime Host](../WORK_RUNTIME_HOST.md) for the operator approval flow, budgets, credential boundaries and deployment prerequisites.
