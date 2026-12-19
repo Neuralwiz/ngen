@@ -162,6 +162,6 @@ test("GitHub execution requires a second, explicitly scoped approval before the 
   const approved = await worker.fetch(request(`/api/work/${workId}/approve-execution`, "POST", approvalBody), env);
   assert.equal(approved.status, 200);
   assert.equal(calls[3].path, "/approve-execution");
-  assert.deepEqual(calls[3].body, approvalBody);
+  assert.deepEqual(calls[3].body, { ...approvalBody, workId });
   assert.equal(calls[3].workId, workId);
 });
