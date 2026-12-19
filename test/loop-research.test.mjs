@@ -133,6 +133,15 @@ test("Research Mesh is authorized and consumed by the same Work loop and journal
     const lockedContract = contract();
     const research = await loop.research(work(), plan(), { contract: lockedContract });
     assert.equal(research.status, "COMPLETED");
+    const worldSnapshotDigest = digest("world-state-after-bootstrap");
+    await assert.rejects(() => loop.reality.recordSpatialObservation({
+      contract: lockedContract,
+      observation: {
+        sampleId: "spatial-before-acceptance", worldSnapshotDigest, frame: 1,
+        x: 1, y: 1, coordinateSystem: "world-xz-meters",
+        eventKind: "player_position", entityId: "player",
+      },
+    }), /Work-accepted/i);
     let received;
     const result = await loop.run(work(), async ({ stateSummary, recentEvidence }) => {
       received = { stateSummary, recentEvidence };
@@ -155,6 +164,33 @@ test("Research Mesh is authorized and consumed by the same Work loop and journal
     assert.equal(accepted.payload.researchBundleDigest, research.bundle.digest);
     assert.equal(accepted.payload.researchArtifact.digest, research.artifact.digest);
     assert.ok(events.some((event) => event.type === "work.transition" && event.payload.state === "RESEARCH"));
+
+    await loop.reality.recordSpatialObservation({
+      contract: lockedContract,
+      observation: {
+        sampleId: "spatial-after-acceptance", worldSnapshotDigest, frame: 10,
+        x: 1, y: 2, coordinateSystem: "world-xz-meters",
+        eventKind: "player_position", entityId: "player",
+      },
+    });
+    const spatial = await loop.reality.spatialHeatmap({
+      contract: lockedContract, worldSnapshotDigest,
+      bounds: { minX: 0, maxX: 4, minY: 0, maxY: 4 }, columns: 4, rows: 4,
+    });
+    assert.equal(spatial.map.sampleCount, 1);
+    assert.equal(spatial.map.cells[0].sourceRefs.length, 1);
+    await loop.reality.recordPerformanceSample({
+      contract: lockedContract,
+      sample: {
+        sampleId: "performance-after-acceptance", worldSnapshotDigest, frame: 10,
+        sceneId: "fixture-scene", subsystem: "physics", deviceProfile: "test-runner",
+        frameTimeMs: 16.7,
+      },
+    });
+    const performance = await loop.reality.performanceHeatmap({ contract: lockedContract, worldSnapshotDigest });
+    assert.equal(performance.map.cells[0].p95Ms, 16.7);
+    const mapEvents = await store.readEvents(work().id);
+    assert.equal(mapEvents.filter((event) => event.type === "reality_map.projected").length, 2);
   });
 });
 
