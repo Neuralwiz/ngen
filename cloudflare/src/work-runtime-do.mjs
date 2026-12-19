@@ -194,7 +194,7 @@ export class NgenWorkRuntime {
     if (!await isAuthorizedGatewayRequest(request, this.env.NGEN_OPERATOR_TOKEN)) {
       return json({ error: "unauthorized" }, 401);
     }
-    if (url.pathname !== "/prepare") {
+    if (url.pathname !== "/prepare" && url.pathname !== "/prepare-github") {
       const state = await this.ctx.storage.get("work-state");
       if (!state) return json({ error: "work_not_found" }, 404);
       if (request.headers.get("x-ngen-work-id") !== state.workId) return json({ error: "work_scope_mismatch" }, 403);
