@@ -1,22 +1,35 @@
-## Purpose
-What user outcome or invariant does this change improve?
+## Tracking
+- Primary issue: Closes #
+- Work branch created from latest `main`: yes / no
 
-## Design
-What changed, and why is this the smallest sound approach?
+## Outcome
+What user outcome or invariant does this independently reviewable slice deliver?
 
-## Verification
-- [ ] Unit/contract tests
-- [ ] Integration/failure tests (where relevant)
-- [ ] Evidence or screenshots/log references
-- [ ] Benchmark impact (where relevant)
+## Scope and design
+- Included:
+- Explicitly not included:
+- Existing owner/contracts reused:
+- Why this is the smallest sound change:
+
+## Acceptance criteria
+- [ ]
+- [ ]
+
+## Verification evidence
+- [ ] `npm run test:ci`
+- [ ] `npm run cloudflare:dry-run`
+- [ ] CI is green for this exact PR head SHA
+- Run URL / exact SHA:
 
 ## Safety and operations
-- [ ] Permissions and side effects reviewed
-- [ ] Secrets/data handling reviewed
-- [ ] Recovery and rollback considered
-- [ ] No legacy production resource changed
+- [ ] Permissions, side effects and approvals reviewed
+- [ ] Secrets and untrusted input boundaries reviewed
+- [ ] Failure, cancellation, retry and recovery paths considered
+- [ ] Rollback/removal path documented
+- [ ] No production resources changed by tests
 
-## Architecture
-- [ ] Existing responsibility/overlap checked
-- [ ] ADR/docs updated where needed
-- [ ] Build Constitution followed
+## Architecture and documentation
+- [ ] Existing Work / journal / Artifact Store / verifier reused
+- [ ] No parallel scheduler, journal or artifact system introduced
+- [ ] `PROJECT_STATUS.md` and tracking issue updated when appropriate
+- [ ] ADR/docs updated for material decisions
