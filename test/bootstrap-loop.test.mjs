@@ -1040,7 +1040,7 @@ test("canonical planner receives live World Observer evidence and Agent Collecti
     const browserObservation = stateSummary.worldContext.observations.find((item) => item.subject === "app-home");
     assert.ok(browserObservation);
     assert.equal(browserObservation.trust, "untrusted");
-    assert.ok(stateSummary.worldContext.observations.some((item) => item.kind === "filesystem.file"));
+    assert.ok(stateSummary.worldContext.observations.some((item) => item.kind === "filesystem.file" && item.trust === "untrusted"));
     assert.equal(stateSummary.agentContext.agents.length, 1);
     assert.equal(stateSummary.agentContext.tasks[0].taskId, "inspect-home");
     assert.equal(recentEvidence.length, 2);
@@ -1145,6 +1145,6 @@ test("filesystem reads and allowlisted terminal results become World Observation
   assert.equal(result.status, "WAITING_OWNER");
   const events = await env.store.readEvents("terminal-world-1");
   const observations = events.filter((event) => event.type === "world.observation.recorded").map((event) => event.payload);
-  assert.ok(observations.some((item) => item.kind === "filesystem.file"));
-  assert.ok(observations.some((item) => item.kind === "terminal.command"));
+  assert.ok(observations.some((item) => item.kind === "filesystem.file" && item.trust === "untrusted"));
+  assert.ok(observations.some((item) => item.kind === "terminal.command" && item.trust === "untrusted"));
 });
