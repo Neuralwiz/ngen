@@ -120,3 +120,17 @@ test("xAI adapter rejects duplicate source URLs in one provider result", async (
   const provider = createXaiResponsesResearchProvider({ apiKey: API_KEY, fetchImpl: mock.fetchImpl });
   await assert.rejects(() => provider.searchTask({ task, allowedDomains: [], signal: undefined }), /duplicate source URLs/i);
 });
+
+test("xAI adapter never treats an incomplete or failed response as completed research", async () => {
+  const mock = mockFetch();
+  const provider = createXaiResponsesResearchProvider({
+    apiKey: API_KEY,
+    fetchImpl: async (url, options) => {
+      const response = await mock.fetchImpl(url, options);
+      const body = await response.json();
+      body.status = "incomplete";
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+  await assert.rejects(() => provider.searchTask({ task, allowedDomains: [], signal: undefined }), /did not return a completed/i);
+});
