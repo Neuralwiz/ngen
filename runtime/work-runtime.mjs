@@ -291,7 +291,6 @@ export function createWorkRuntime({
   return Object.freeze({
     async run(input) {
       if (activeRun) throw new Error("work_runtime_already_active");
-      activeRun = true;
       const work = normalizeWorkInput(input, {
         workId,
         allowedPaths: normalizedAllowedPaths,
@@ -302,6 +301,7 @@ export function createWorkRuntime({
         limits: runtimeLimits,
         sourceProvenance,
       });
+      activeRun = true;
       const gate = await getGate();
       const deadlineAt = Date.now() + work.budget.maxDurationMs;
       const artifactStore = createArtifactStore({
