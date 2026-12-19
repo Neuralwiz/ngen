@@ -332,6 +332,12 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   assert.equal(runningStatus.eventCount, 3);
   assert.equal(runningStatus.lastEvent, "work.execution_provider_prepared");
   assert.equal(runningStatus.integrity.valid, true);
+  const duplicateApproval = await h.runtime.fetch(apiRequest("/approve-execution", "POST", {
+    workId, approvalId: plan.approvalId, specHash: plan.specHash,
+  }));
+  assert.equal(duplicateApproval.status, 202);
+  assert.equal((await duplicateApproval.json()).duplicate, true);
+  assert.equal(h.journalReceipts.length, 3);
 });
 
 test("GitHub source preparation rejects branch movement and overlapping scopes", async () => {
