@@ -85,7 +85,7 @@ test("agent collective rebuilds agents, tasks, leases and settlements from journ
   await first.sendMessage({ messageId: "handoff-1", from: "scout-1", to: "builder-1", taskId: "inspect", kind: "handoff", body: "The dashboard route renders a stale title." });
   const lease = await first.leaseTask({ taskId: "inspect", agentId: "scout-1" });
   const restored = createAgentCollective({ workId: "work-restore", appendEvent: j.appendEvent }).restore(j.events);
-  assert.equal(restored.snapshot().agents.length, 1);
+  assert.equal(restored.snapshot().agents.length, 2);
   assert.equal(restored.snapshot().tasks[0].state, "leased");
   assert.equal(restored.contextSnapshot().messages[0].trust, "untrusted-data");
   assert.match(restored.contextSnapshot().messages[0].bodyPreview, /stale title/);
