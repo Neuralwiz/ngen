@@ -112,6 +112,11 @@ test("Work preparation requires configured secrets and an immutable synthetic sc
   assert.equal(approval.status, "AWAITING_APPROVAL");
   assert.equal(approval.approvalRequired, true);
   assert.deepEqual(approval.scope.writablePaths, ["fixtures/security/bola-api/src"]);
+  assert.deepEqual(approval.scope.readOnlyPaths, [
+    "fixtures/security/bola-api/README.md",
+    "fixtures/security/bola-api/probe.mjs",
+    "test/security/bola-api.test.mjs",
+  ]);
   assert.deepEqual(approval.scope.executionCommands, ["ngen.bola-readonly-probe"]);
   assert.deepEqual(approval.scope.verificationCommands, ["ngen.verify-node-tests"]);
   assert.equal(approval.scope.internetAccess, false);
