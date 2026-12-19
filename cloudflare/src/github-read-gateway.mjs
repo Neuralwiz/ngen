@@ -96,7 +96,10 @@ export class GitHubReadGateway {
     if (!this.tokenPromise) {
       const { owner, repo } = this.props;
       if (!validIdentity(owner) || !validIdentity(repo)) throw new Error("github_work_repository_scope_invalid");
-      const connection = await readGitHubAppConnection(this.env);
+      let connection;
+      try { connection = await readGitHubAppConnection(this.env); } catch {
+        throw new Error("github_app_credentials_not_configured");
+      }
       if (!connection) throw new Error("github_app_credentials_not_configured");
       const broker = this.tokenBrokerFactory({
         appId: connection.appId,
