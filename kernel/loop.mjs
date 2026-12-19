@@ -6,6 +6,11 @@ import { createExecutionProvenance } from "./provenance.mjs";
 import { createPhantomObserver } from "./phantom.mjs";
 import { assertResearchPlan, runResearchMesh } from "./research-mesh.mjs";
 import { assertResearchBundle } from "./research-bundle.mjs";
+import {
+  assertExperimentContract,
+  assertResearchPlanWithinExperimentContract,
+  assertWorkWithinExperimentContract,
+} from "./experiment-contract.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const STATES = Object.freeze(["INTAKE", "RESEARCH", "OBSERVE", "DECIDE", "GATE_EXECUTE", "VERIFY", "COMMIT_OR_ROLLBACK"]);
@@ -70,21 +75,20 @@ export function createBootstrapLoop({
   const executionProvenance = createExecutionProvenance({ hostReported: hostReportedProvenance });
   const phantomObserver = createPhantomObserver({ store });
 
-  async function research(work, plan, { signal } = {}) {
+  async function research(work, plan, { contract, signal } = {}) {
     assertWork(work);
     if (!researchProvider || typeof authorizeResearch !== "function") {
       throw new Error("Research Mesh is not configured with a trusted provider and authorization policy");
     }
     assertResearchPlan(plan);
-    if (!work.experimentId || plan.workId !== work.id ||
-        plan.experimentId !== work.experimentId ||
-        plan.contractDigest !== work.experimentContractDigest) {
-      throw new Error("Research plan is not bound to this Work and its locked Experiment Contract");
-    }
+    assertExperimentContract(contract);
+    assertWorkWithinExperimentContract(work, contract);
+    assertResearchPlanWithinExperimentContract(plan, contract);
     const previous = await store.readEvents(work.id);
     if (previous.length) throw new Error("Research cannot start after Work journal activity; use a new Work ID");
     const authorization = await authorizeResearch({
       work,
+      contract,
       plan,
       taskCount: plan.tasks.length,
       requestedMaxParallelTasks: plan.maxParallelTasks,
@@ -95,34 +99,68 @@ export function createBootstrapLoop({
         !Array.isArray(authorization.allowedDomains)) {
       throw new Error("Trusted policy did not authorize this research plan");
     }
-    const authorizedDomains = authorization.allowedDomains;
-    if (plan.allowedDomains.length === 0 && authorizedDomains.length > 0) {
-      throw new Error("Research plan requests unrestricted domains beyond the authorized scope");
-    }
-    if (plan.allowedDomains.some((domain) => !authorizedDomains.includes(domain))) {
+    if (plan.allowedDomains.some((domain) => !authorization.allowedDomains.includes(domain))) {
       throw new Error("Research plan contains a domain outside the authorized scope");
     }
-    return runResearchMesh({
+    const contractArtifact = await store.putArtifact(Buffer.from(canonicalJson(contract)), {
+      mediaType: "application/vnd.ngen.experiment-contract+json",
+    });
+    await store.appendEvent({
+      workId: work.id,
+      type: "experiment.contract_locked",
+      payload: {
+        experimentId: contract.experimentId,
+        contractDigest: contract.digest,
+        targetDigest: contract.targetDigest,
+        artifactDigest: contractArtifact.digest,
+      },
+    });
+    const result = await runResearchMesh({
       plan, provider: researchProvider, store,
       authorizedMaxParallelTasks: authorization.maxParallelTasks,
       signal,
     });
+    return Object.freeze({ ...result, contractArtifact });
   }
 
   async function transition(workId, state, payload = {}) {
     return store.appendEvent({ workId, type: "work.transition", payload: { state, ...payload } });
   }
 
-  async function run(work, decide, { researchArtifact = null } = {}) {
+  async function run(work, decide, { researchArtifact = null, experimentContractArtifact = null } = {}) {
     assertWork(work);
     if (typeof decide !== "function") throw new TypeError("A structured decision adapter is required");
     const previousEvents = await store.readEvents(work.id);
     const researchEvents = previousEvents.filter((event) => event.type.startsWith("research."));
-    const nonResearchEvents = previousEvents.filter((event) => !event.type.startsWith("research."));
+    const contractEvents = previousEvents.filter((event) => event.type === "experiment.contract_locked");
+    const preWorkEvents = previousEvents.filter((event) =>
+      event.type.startsWith("research.") || event.type === "experiment.contract_locked");
+    const nonResearchEvents = previousEvents.filter((event) => !preWorkEvents.includes(event));
     let researchBundle = null;
+    let experimentContract = null;
+
+    if (experimentContractArtifact !== null) {
+      try {
+        const bytes = await store.getArtifact(experimentContractArtifact);
+        experimentContract = JSON.parse(Buffer.from(bytes).toString("utf8"));
+        assertExperimentContract(experimentContract);
+        assertWorkWithinExperimentContract(work, experimentContract);
+      } catch (error) {
+        return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: `Experiment Contract read-back or integrity check failed: ${String(error.message ?? error)}` };
+      }
+      const contractPersisted = contractEvents.some((event) =>
+        event.payload.contractDigest === experimentContract.digest &&
+        event.payload.artifactDigest === experimentContractArtifact.digest);
+      if (!contractPersisted) {
+        return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "Experiment Contract is not bound to the Work journal." };
+      }
+    } else if (work.experimentContractDigest || contractEvents.length > 0 || researchArtifact !== null) {
+      return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "Work requires a read-back-verified Experiment Contract artifact." };
+    }
+
     if (researchArtifact !== null) {
-      if (!work.experimentId || !/^[a-f0-9]{64}$/.test(researchArtifact.digest ?? "")) {
-        return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "Research artifact is not bound to a locked Experiment Contract." };
+      if (!experimentContract || !/^[a-f0-9]{64}$/.test(researchArtifact.digest ?? "")) {
+        return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "Research artifact is not bound to a verified Experiment Contract." };
       }
       try {
         const bytes = await store.getArtifact(researchArtifact);
@@ -137,7 +175,7 @@ export function createBootstrapLoop({
         event.payload.artifactDigest === researchArtifact.digest);
       if (!persisted || researchBundle.workId !== work.id ||
           researchBundle.experimentId !== work.experimentId ||
-          researchBundle.contractDigest !== work.experimentContractDigest) {
+          researchBundle.contractDigest !== experimentContract.digest) {
         return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", reason: "ResearchBundle does not match the journaled Work and Experiment Contract." };
       }
       if (researchBundle.tasks.some((task) => task.status !== "completed")) {
@@ -208,6 +246,8 @@ export function createBootstrapLoop({
             snapshotLimits: grant.snapshotLimits ?? {},
             sourceProvenance: work.sourceProvenance ?? null,
             budget: work.budget ?? {},
+            experimentContractDigest: experimentContract?.digest ?? null,
+            experimentContractArtifact: experimentContractArtifact ?? null,
             researchPlanDigest: researchEvents.find((event) => event.type === "research.plan_locked")?.payload.planDigest ?? null,
             researchBundleDigest: researchBundle?.digest ?? null,
             researchArtifact: researchArtifact ?? null,
@@ -269,6 +309,13 @@ export function createBootstrapLoop({
           sourceProvenance: work.sourceProvenance ?? null,
           previousVerdict: lastResult?.verdict ?? null,
           lastExecutionResult,
+          experimentContract: experimentContract ? {
+            digest: experimentContract.digest,
+            targetDigest: experimentContract.targetDigest,
+            scope: experimentContract.scope,
+            providers: experimentContract.providers,
+            budgets: experimentContract.budgets,
+          } : null,
           researchContext: researchBundle ? {
             trustBoundary: "untrusted_source_derived_context_not_authority",
             bundleDigest: researchBundle.digest,
@@ -319,6 +366,10 @@ export function createBootstrapLoop({
             terminal ? "terminal.run operation" : "exec.run_allowlisted operation");
           if (typeof operation.commandId !== "string" || !executionCommandIds.includes(operation.commandId)) {
             throw new TypeError("Execution command is not in the Work's locked execution allowlist");
+          }
+          if (terminal && (experimentContract &&
+              !experimentContract.scope.executionCommandIds.includes(operation.commandId))) {
+            throw new TypeError("Terminal command is outside the immutable Experiment Contract scope");
           }
           if (terminal && (!["inspect", "test", "replay"].includes(operation.mode) ||
               typeof gate.getCommandMode !== "function" || gate.getCommandMode(operation.commandId) !== operation.mode)) {
