@@ -243,3 +243,68 @@ Added `kernel/adversarial-policy.mjs` and focused tests.
 - Missing or unauthenticated verifier evidence is INCONCLUSIVE; a model-supplied status cannot create a verified finding.
 
 The policy is now connected to the execution gate and Cloudflare provider cancellation API. The gate can stop the exact active provider attempt, pause the Work so only the independent verifier can run, and resume Red only after a trusted callback reloads the verifier receipt from the canonical Event/Artifact Store. Cloudflare Durable Objects persist cancel-before-start tombstones, destroy the container and inspect teardown; ambiguous prior outcomes remain INCONCLUSIVE. Stop intent and enforcement outcomes are journaled and PHANTOM checks their order and binding. This is still a prototype: durable Mission-level permit revocation, queued-job cancellation, Red probe orchestration and live Cloudflare Container/R2 acceptance are not complete.
+
+
+## Research Mesh and typed terminal update (2026-12-19)
+
+The current integration candidate is tracked in [draft PR #32](https://github.com/Neuralwiz/ngen/pull/32). This is still a prototype/integration branch; G2/G3 are not accepted and no production deployment is authorized.
+
+Implemented in this branch:
+- Immutable source-linked ResearchBundle and bounded ResearchPlan contracts.
+- Parallel Research Mesh runner with a maximum of four concurrent tasks, explicit task outcomes, trusted domain/concurrency authorization, and artifacts/events persisted through the existing Event/Artifact Store interfaces.
+- xAI Responses API Web Search adapter with domain filters, citation allow-checking, provider excerpt provenance, request timeout/cancellation, redirect rejection and provider usage metadata.
+- Work-loop handoff: ResearchBundle is read back, digest-checked and matched to the same Work ID, Experiment ID, Experiment Contract digest and journal receipt before the planner can consume it. Incomplete/partial research blocks execution.
+- Typed `terminal.run` capability with registry-bound modes and fixed syntax-check, Node test and bootstrap replay commands. Lifecycle is journaled and full output is retained as a content-addressed artifact.
+
+Verification:
+- GitHub Actions run [#50416848580](https://github.com/Neuralwiz/ngen/actions/runs/50416848580): **201 tests passed, 0 failed**, plus the end-to-end bootstrap demo.
+- The xAI adapter is tested with HTTP contract doubles only. No live xAI API key/request has been used.
+- Terminal command modes and lifecycle are tested through the Work loop with contract doubles. No live Cloudflare Container execution has been accepted.
+- No production Worker route, R2-backed ResearchBundle restart/read-back test, streamed terminal UI, Reality Map implementation, general shell, or arbitrary repository execution is accepted.
+- Research source excerpts are explicitly labeled provider excerpts. They are provenance leads, not independent proof of source truth.
+
+Next gates:
+1. Validate one low-cost xAI request with explicit operator authorization and inspect real citation/usage response behavior.
+2. Prove ResearchBundle plan and artifact read-back against the R2-backed store after restart.
+3. Prove the three fixed terminal presets in a disposable, digest-pinned Cloudflare Container with network denial, resource limits and confirmed teardown.
+4. Implement the Experiment Contract as the immutable authority binding research, terminal runs, snapshots, artifacts and verifier receipts.
+5. Build Reality Maps only as traceable projections of journaled measurements; they cannot be verification oracles.
+
+
+## Experiment Contract authority update (2026-12-19)
+
+Added `kernel/experiment-contract.mjs` as a canonical immutable contract. It binds the Work/Experiment/target digest, path and domain scopes, execution and verification command grants, provider identities, research and execution budgets, holdout identities, and mandatory fail-closed stop conditions.
+
+The Work loop now:
+- stores and journals the contract artifact before Research Mesh execution;
+- verifies contract read-back and journal binding before Work acceptance;
+- rejects ResearchPlans outside contract provider/domain/task/concurrency grants;
+- checks live Gate execution/verifier identities against the contract;
+- clamps Work duration, command output bytes, execution attempts and repeated-failure escalation to contract budgets;
+- requires terminal commands to be in the contract execution grant.
+
+The holdout IDs are only reserved for future Mission Twin work; no holdout evaluation has been implemented. The contract does not itself prove container isolation. Live xAI and Cloudflare provider acceptance remains outstanding.
+
+
+## Reality Maps telemetry update (2026-12-19)
+
+Added `kernel/reality-maps.mjs` with journal-backed spatial and performance projections:
+- Spatial heatmap bins world observations by explicit coordinate system, bounds and grid; each cell retains source event sequence/hash/sample references.
+- Performance heatmap groups scene/subsystem/device samples and reports p50/p95/p99/max frame time with sample counts and source references.
+- Telemetry is bound to the locked Experiment Contract and world snapshot digest. Projections are content-addressed artifacts with `reality_map.projected` journal events.
+- The Work loop exposes a Reality Maps API only after the Work has accepted the contract and the contract artifact has passed read-back verification.
+- Empty cells are explicitly unknown/unobserved, not safe; mixed coordinate systems and world snapshots are rejected.
+
+Verification: GitHub Actions run [#50418119300](https://github.com/Neuralwiz/ngen/actions/runs/50418119300) passed **217 tests, 0 failures**, plus the end-to-end bootstrap demo.
+
+This is synthetic telemetry contract/projection coverage only. No live game engine is yet emitting player, collision, navigation, AI or rendering samples; no heatmap UI is deployed. The maps are diagnostic projections and are not an independent verification oracle.
+
+
+## Runtime composition update (2026-12-19)
+
+Added `kernel/runtime.mjs` as a server-side composition root. It constructs the xAI Research provider only from `env.XAI_API_KEY`, requires a trusted `authorizeResearch` policy, and injects it into the same Work loop that owns terminal and Reality Maps. The secret is not included in capability summaries or journal payloads. A key without an authorization policy is rejected.
+
+This is composition-level integration only. The NGEN Cloudflare Worker still does not expose a live Research route or instantiate this Node-oriented Work loop; the host must provide the real Event/Artifact Store, Execution Gate, policy and secret binding. No live xAI API request has been made.
+
+
+Research trust boundary: every provider-extracted claim now carries `verificationStatus: "unverified"`. Provider status labels are assessments, not proof. The bundle validator rejects provider self-attestation as independently verified. A separate source adjudicator and its journaled artifact remain future work.
