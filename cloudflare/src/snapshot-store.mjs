@@ -74,10 +74,10 @@ async function validateManifest(manifest) {
 export function snapshotCapabilityScope(request) {
   const url = new URL(request.url);
   if (url.pathname === "/internal/v1/snapshots" && request.method === "POST") return "snapshot:reserve";
-  if (/^\\/internal\\/v1\\/snapshots\\/ngen1_[a-f0-9]{32}\\/blobs\\/[a-f0-9]{64}$/.test(url.pathname) && request.method === "PUT") return "snapshot:blob:write";
-  if (/^\\/internal\\/v1\\/snapshots\\/ngen1_[a-f0-9]{32}\\/commit$/.test(url.pathname) && request.method === "POST") return "snapshot:commit";
-  if ((/^\\/internal\\/v1\\/snapshots\\/ngen1_[a-f0-9]{32}\\/manifest$/.test(url.pathname) ||
-       /^\\/internal\\/v1\\/snapshots\\/ngen1_[a-f0-9]{32}\\/blobs\\/[a-f0-9]{64}$/.test(url.pathname)) &&
+  if (/^\/internal\/v1\/snapshots\/ngen1_[a-f0-9]{32}\/blobs\/[a-f0-9]{64}$/.test(url.pathname) && request.method === "PUT") return "snapshot:blob:write";
+  if (/^\/internal\/v1\/snapshots\/ngen1_[a-f0-9]{32}\/commit$/.test(url.pathname) && request.method === "POST") return "snapshot:commit";
+  if ((/^\/internal\/v1\/snapshots\/ngen1_[a-f0-9]{32}\/manifest$/.test(url.pathname) ||
+       /^\/internal\/v1\/snapshots\/ngen1_[a-f0-9]{32}\/blobs\/[a-f0-9]{64}$/.test(url.pathname)) &&
       request.method === "GET") return "snapshot:read";
   return null;
 }
