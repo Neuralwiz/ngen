@@ -9,7 +9,7 @@ test("edge health endpoint reports online without enabling execution", async () 
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.ok, true);
-  assert.equal(body.service, "ngen-control-plane");
+  assert.equal(body.service, "ngen");
   assert.equal(body.version, "test-version-123");
   assert.equal(body.executionEnabled, false);
 });
@@ -20,6 +20,9 @@ test("status endpoint makes incomplete runtime planes explicit", async () => {
   assert.equal(body.planes.control, "edge-bootstrap-online");
   assert.equal(body.planes.execution, "not-configured");
   assert.equal(body.planes.verification, "local-prototype");
+  assert.equal(body.planes.journal, "not-configured");
+  assert.equal(body.planes.workKernel, "not-connected");
+  assert.equal(body.safety.remoteSandbox, "not-configured");
   assert.equal(body.safety.untrustedRepositoryExecution, "blocked");
 });
 
@@ -108,6 +111,51 @@ test("edge gateway rejects unauthenticated cancellation before looking up a Dura
     ...env,
     NGEN_SNAPSHOT_INGEST_TOKEN: "test-only-high-entropy-token-0123456789abcdef",
     NGEN_EXECUTION: { idFromName() { lookups += 1; }, get() { lookups += 1; } },
+  });
+  assert.equal(response.status, 401);
+  assert.equal(lookups, 0);
+});
+
+test("edge gateway scopes authenticated journal requests to one Work Durable Object", async () => {
+  const token = "test-only-work-journal-token-0123456789abcdef";
+  const forwarded = [];
+  const binding = {
+    idFromName(name) { return name; },
+    get(id) {
+      return {
+        async fetch(request) {
+          forwarded.push({ id, path: new URL(request.url).pathname, method: request.method, workId: request.headers.get("x-ngen-work-id"), body: request.method === "POST" ? await request.json() : null });
+          return Response.json({ workId: id, events: [], integrity: { valid: true, lastSequence: 0, lastHash: "GENESIS" } });
+        },
+      };
+    },
+  };
+  const routedEnv = { ...env, NGEN_WORK_JOURNAL_TOKEN: token, NGEN_WORK_JOURNAL: binding };
+  const path = "/internal/v1/work-journal/work-edge-1/events";
+  const response = await worker.fetch(new Request("https://ngen.cryptchat.chat" + path, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ workId: "work-edge-1", type: "work.accepted", payload: { goal: "test" } }),
+  }), routedEnv);
+  assert.equal(response.status, 200);
+  assert.equal(forwarded[0].id, "work-edge-1");
+  assert.equal(forwarded[0].path, "/events");
+  assert.equal(forwarded[0].workId, "work-edge-1");
+  assert.equal(forwarded[0].body.workId, "work-edge-1");
+
+  const status = await worker.fetch(new Request("https://ngen.cryptchat.chat/api/status"), routedEnv);
+  assert.equal((await status.json()).planes.journal, "durable-object-sqlite-configured");
+});
+
+test("edge gateway rejects unauthenticated journal access before Durable Object lookup", async () => {
+  let lookups = 0;
+  const response = await worker.fetch(new Request("https://ngen.cryptchat.chat/internal/v1/work-journal/work-edge-1/events"), {
+    ...env,
+    NGEN_WORK_JOURNAL_TOKEN: "test-only-work-journal-token-0123456789abcdef",
+    NGEN_WORK_JOURNAL: {
+      idFromName() { lookups += 1; return "id"; },
+      get() { lookups += 1; },
+    },
   });
   assert.equal(response.status, 401);
   assert.equal(lookups, 0);
