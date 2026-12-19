@@ -57,9 +57,8 @@ export function createNgenChatPayload(messages, model = DEFAULT_MODEL) {
 export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}) {
   const url = new URL(request.url);
   if (url.pathname === "/api/chat/status" && request.method === "GET") {
-    const supplied = request.headers.get("authorization");
-    const authorized = supplied ? await isAuthorizedOperatorRequest(request,env) : false;
-    if (supplied && !authorized) {
+    const authorized = await isAuthorizedOperatorRequest(request,env);
+    if (!authorized && request.headers.has("cf-access-jwt-assertion")) {
       const configured=typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32;
       return json({error:configured?"unauthorized":"operator_auth_not_configured"},configured?401:503);
     }
