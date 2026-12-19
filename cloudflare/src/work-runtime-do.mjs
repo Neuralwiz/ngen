@@ -159,7 +159,7 @@ export class NgenWorkRuntime {
         "fixtures/security/bola-api/probe.mjs",
         "test/security/bola-api.test.mjs",
       ],
-      budget: { maxOperations: 8, maxDurationMs: 120_000 },
+      budget: { maxOperations: 16, maxDurationMs: 120_000 },
     };
     const approvalSpec = {
       fixtureId: input.fixtureId,
@@ -171,7 +171,7 @@ export class NgenWorkRuntime {
         fixtureId: "bola-api",
         target: "in-memory-bola-api",
       },
-      limits: { maxOperations: 8, maxDurationMs: 120_000, maxAttempts: 3, maxDecisions: 6 },
+      limits: { maxOperations: 16, maxDurationMs: 120_000, maxAttempts: 3, maxDecisions: 6 },
     };
     const specHash = await sha256Hex(canonicalJson(approvalSpec));
     const state = await this.ctx.blockConcurrencyWhile(async () => {
