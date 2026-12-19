@@ -11,7 +11,7 @@ const gitBlobSha = (bytes) => createHash("sha1").update(Buffer.concat([Buffer.fr
 
 async function fixture(t, files = {
   "package.json": JSON.stringify({ name: "sample", version: "1.2.3", scripts: { test: "node --test", build: "node build.mjs" }, dependencies: { a: "1" } }),
-  "src/index.mjs": "export const answer = 42;\n",
+  "src/index.mjs": "import { helper } from \"./helper.mjs\";\\nexport const answer = helper();\\n",\n  "src/helper.mjs": "export const helper = () => 42;\\n",
   "test/index.test.mjs": "import test from 'node:test';\n",
   "README.md": "# Sample\n",
 }) {
@@ -48,12 +48,12 @@ test("read-only inspection inventories pinned files without executing repository
   assert.equal(result.report.workId, input.workId);
   assert.equal(result.report.policy.readOnly, true);
   assert.equal(result.report.policy.repositoryCodeExecuted, false);
-  assert.equal(result.report.summary.fileCount, 4);
+  assert.equal(result.report.summary.fileCount, 5);
   assert.equal(result.report.summary.totalBytes, input.workspace.files.reduce((sum, file) => sum + file.byteLength, 0));
   assert.deepEqual(result.report.summary.languageCounts, { javascript: 2, json: 1, markdown: 1 });
   assert.equal(result.report.summary.packageManifests[0].name, "sample");
   assert.deepEqual(result.report.summary.packageManifests[0].scriptNames, ["build", "test"]);
-  assert.equal(result.report.files.length, 4);
+  assert.equal(result.report.files.length, 5);\n  assert.equal(result.report.analysis.status, "HEURISTIC_NOT_EXECUTED");\n  assert.deepEqual(result.report.analysis.importEdges.filter((edge) => edge.from === "src/index.mjs").map((edge) => edge.resolvedPaths), [["src/helper.mjs"]]);\n  assert.ok(result.report.analysis.entrypointCandidates.some((candidate) => candidate.path === "src/index.mjs"));\n  assert.equal(Object.hasOwn(result.report, "generatedAt"), false);\n  const replay = await inspectGitHubWorkspace(input);\n  assert.equal(replay.reportDigest, result.reportDigest);
   assert.match(result.reportDigest, /^[a-f0-9]{64}$/);
 });
 
