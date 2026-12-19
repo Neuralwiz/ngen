@@ -60,9 +60,10 @@ function setup() {
   const env = { NGEN_SNAPSHOTS: bucket, NGEN_OPERATOR_TOKEN: TOKEN };
   const fetchImpl = async (input, init) => {
     const incoming = input instanceof Request ? input : new Request(input, init);
-    const body = incoming.method === "GET" ? undefined
-      : incoming.method === "PUT" ? new Uint8Array(await incoming.arrayBuffer())
-      : await incoming.json();
+    const pathname = new URL(incoming.url).pathname;
+    const body = incoming.method === "PUT" ? new Uint8Array(await incoming.arrayBuffer())
+      : incoming.method === "POST" && pathname === "/internal/v1/snapshots" ? await incoming.json()
+      : undefined;
     return call(env, incoming.method, new URL(incoming.url).pathname, {
       body,
       headers: Object.fromEntries(incoming.headers.entries()),
