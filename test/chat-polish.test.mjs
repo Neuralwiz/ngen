@@ -41,6 +41,8 @@ test("console exposes explicit synthetic and GitHub source approval paths", () =
   assert.match(CHAT_JS, /node --test/);
   assert.match(CHAT_JS, /Refresh Work status/);
   assert.match(CHAT_JS, /providersVerified/);
+  assert.match(CHAT_JS, /actualAllowed/);
+  assert.match(CHAT_JS, /actualReadOnly/);
   assert.match(CHAT_JS, /runtimeDigest/);
 });
 
