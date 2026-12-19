@@ -215,13 +215,23 @@ export function createBootstrapLoop({
       if (!gate.hasCommand(commandId)) throw new Error(`Verification command is not trusted: ${commandId}`);
     }
 
+    const attemptLimit = experimentContract
+      ? Math.min(maxAttempts, experimentContract.budgets.maxExecutionAttempts)
+      : maxAttempts;
+    const workBudget = {
+      ...(work.budget ?? {}),
+      ...(experimentContract ? {
+        maxDurationMs: experimentContract.budgets.maxDurationMs,
+        maxOutputBytes: experimentContract.budgets.maxOutputBytes,
+      } : {}),
+    };
     const grant = await gate.beginWork({
       workId: work.id,
       allowedPaths: work.allowedPaths,
       commandIds: [...new Set([...executionCommandIds, ...verificationCommandIds])],
       executionCommandIds,
       verificationCommandIds,
-      budget: work.budget ?? {},
+      budget: workBudget,
     });
     let attempts = 0;
     let decisions = 0;
@@ -266,7 +276,7 @@ export function createBootstrapLoop({
         });
       }
 
-      while (decisions < maxDecisions && attempts < maxAttempts) {
+      while (decisions < maxDecisions && attempts < attemptLimit) {
         await transition(work.id, "OBSERVE", { attempt: attempts + 1 });
         const observed = [];
         let observedBytes = 0;
@@ -662,14 +672,21 @@ export function createBootstrapLoop({
           return { status: "INCONCLUSIVE", verdict: "INCONCLUSIVE", evidenceRefs: lastResult.evidenceRefs, attempts };
         }
 
-        if (repeatedFailureCount >= 3) {
-          await store.appendEvent({ workId: work.id, type: "work.escalated", payload: { reason: "Three equivalent verification failures; strategy change or owner review required", failureSignature: signature } });
+        const repeatedFailureLimit = experimentContract?.stopConditions.maxRepeatedFailures ?? 3;
+        if (repeatedFailureCount >= repeatedFailureLimit) {
+          await store.appendEvent({ workId: work.id, type: "work.escalated", payload: {
+            reason: `${repeatedFailureLimit} equivalent verification failures; strategy change or owner review required`,
+            failureSignature: signature, repeatedFailureLimit,
+          } });
           return { status: "WAITING_OWNER", verdict: "FAIL", reason: "Repeated equivalent verification failure; owner review required", evidenceRefs: lastResult.evidenceRefs, attempts };
         }
       }
 
       const status = lastResult?.verdict === "FAIL" ? "FAILED" : "WAITING_OWNER";
-      await store.appendEvent({ workId: work.id, type: "work.stopped", payload: { status, reason: "Bounded decision or attempt budget exhausted" } });
+      await store.appendEvent({ workId: work.id, type: "work.stopped", payload: {
+        status, reason: "Bounded decision or attempt budget exhausted",
+        attempts, attemptLimit, maxDecisions,
+      } });
       return { status, verdict: lastResult?.verdict ?? "INCONCLUSIVE", evidenceRefs: lastResult?.evidenceRefs ?? [], attempts, decisions };
     } finally {
       gate.endWork();
