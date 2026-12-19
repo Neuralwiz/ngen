@@ -34,6 +34,7 @@ function mockGitHub(publicKey, { permissions = { contents: "write", pull_request
     const headers = new Headers(init.headers);
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ path: url.pathname, method, headers, body });
+    assert.equal(headers.get("x-github-api-version"), "2026-03-10");
     if (method === "GET" && url.pathname === "/repos/acme/demo") {
       const auth = headers.get("authorization");
       assert.match(auth, /^Bearer /);
