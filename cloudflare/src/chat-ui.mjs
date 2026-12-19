@@ -109,6 +109,8 @@ const $ = (id) => document.getElementById(id);
 const messages = [];
 let busy = false;
 let controller = null;
+let workBusy = false;
+let activeWorkId = null;
 let eventCount = 0;
 let authToken = sessionStorage.getItem('ngen.operator.token') || '';
 const safe = (value) => String(value ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
@@ -145,6 +147,7 @@ function addMessage(role, content='') {
 }
 function setBusy(value) {
   busy=value; $('send-button').textContent=value?'■':'↑'; $('send-button').setAttribute('aria-label',value?'Stop response':'Send message');
+  $('run-work-button').disabled=value || workBusy;
   $('composer').disabled=value; $('composer-status').textContent=value?'Streaming response…':'Ready when you are';
   $('streaming-indicator').hidden=!value; $('streaming-label').textContent=value?'Grok is streaming':'NGEN is responding';
 }
@@ -173,6 +176,305 @@ async function checkStatus() {
     $('runtime-label').textContent='Offline?';
   }
 }
+function appendApprovalLine(card, label, values) {
+  const row = document.createElement("p");
+  row.className = "scope-row";
+  row.textContent = label + ": " + (Array.isArray(values) ? values.join(", ") : String(values ?? "—"));
+  card.append(row);
+}
+function formatWorkEvent(event) {
+  const p = event.payload || {};
+  switch (event.type) {
+    case "work.accepted":
+      return {
+        title: "Work scope locked",
+        detail: "Writable: " + (p.allowedPaths || []).join(", ") + " · Read-only: " + (p.readOnlyPaths || []).join(", "),
+        message: "The Work has been accepted. Its writable and read-only scopes, command grants, budgets and provider identities are now recorded in the journal.",
+        state: "done",
+      };
+    case "observation.recorded":
+      return {
+        title: "Source observed",
+        detail: (p.observedFiles || []).length + " files read and hashed for this attempt.",
+        message: "NGEN inspected " + (p.observedFiles || []).length + " scoped files. Their hashes and artifact references were recorded before a decision.",
+        state: "done",
+      };
+    case "plan.updated":
+      return {
+        title: "NGEN explanation",
+        detail: p.summary || "Plan updated.",
+        message: "NGEN's current explanation: " + (p.summary || "The plan was updated."),
+        state: "active",
+      };
+    case "operation.started":
+      return {
+        title: "Allowlisted operation started",
+        detail: (p.capability || "operation") + " · " + (p.commandId || "no command ID"),
+        message: "The Gate is running the approved operation " + (p.commandId || "") + " through its isolated provider. This is an execution event, not yet a proof verdict.",
+        state: "active",
+      };
+    case "operation.settled":
+      return {
+        title: "Execution receipt",
+        detail: (p.commandId || p.capability || "operation") + " · " + (p.outcome || "unknown") + " · exit " + (p.exitCode ?? "unknown"),
+        message: "The execution provider returned outcome " + (p.outcome || "unknown") + " with exit code " + (p.exitCode ?? "unknown") + ". This receipt is journaled; independent verification is still separate.",
+        state: p.outcome === "completed" ? "done" : "active",
+      };
+    case "operation.evidence_stored":
+      return {
+        title: "Execution evidence stored",
+        detail: "Provider output was stored as an artifact reference.",
+        message: "The operation's output evidence was stored separately from the model's explanation.",
+        state: "done",
+      };
+    case "verification.completed":
+      $("proof-verifier").textContent = p.verdict || "INCONCLUSIVE";
+      return {
+        title: "Independent verifier",
+        detail: "Verdict: " + (p.verdict || "INCONCLUSIVE") + " · target " + String(p.targetDigest || "unknown").slice(0, 12),
+        message: "The separate verification provider returned " + (p.verdict || "INCONCLUSIVE") + ". The candidate is not considered complete until the kernel also re-observes the target.",
+        state: p.verdict === "PASS" ? "done" : "active",
+      };
+    case "target.observed":
+      return {
+        title: "Target re-observed",
+        detail: (p.path || "target") + " · SHA-256 " + String(p.sha256 || "").slice(0, 16),
+        message: "After verification, NGEN re-read the exact target and compared its digest with the verified candidate.",
+        state: "done",
+      };
+    case "work.completed":
+      $("proof-state").textContent = p.status === "verified" ? "PASS" : "COMPLETED";
+      $("proof-receipt").textContent = String(p.targetDigest || "Recorded").slice(0, 16);
+      $("proof-verifier").textContent = "PASS";
+      return {
+        title: "Verified Work completed",
+        detail: "Target digest " + String(p.targetDigest || "unknown").slice(0, 16) + " · " + ((p.evidenceRefs || []).length) + " evidence refs",
+        message: "The kernel recorded a verified completion after independent verification and a final target re-observation. This is the proof receipt; the model's text alone was not used as evidence.",
+        state: "done",
+      };
+    case "work.waiting_owner":
+      return {
+        title: "Waiting for operator",
+        detail: p.reason || "Owner input is required.",
+        message: "NGEN stopped before continuing and is waiting for an explicit operator decision: " + (p.reason || "Owner input required."),
+        state: "active",
+      };
+    case "work.stopped":
+      return {
+        title: "Work stopped",
+        detail: (p.status || "STOPPED") + " · " + (p.reason || "Bounded stop."),
+        message: "The Work stopped with status " + (p.status || "STOPPED") + ". No PASS is implied.",
+        state: "active",
+      };
+    case "work.inconclusive":
+      return {
+        title: "Outcome inconclusive",
+        detail: p.reason || "The proof requirements were not satisfied.",
+        message: "NGEN could not establish a complete proof. The result remains INCONCLUSIVE; it is not reported as success.",
+        state: "active",
+      };
+    case "work.escalated":
+      return {
+        title: "Strategy escalated",
+        detail: p.reason || "The current strategy needs review.",
+        message: "The system detected repeated equivalent failures and escalated instead of continuing blindly.",
+        state: "active",
+      };
+    case "operation.rolled_back":
+      return {
+        title: "Patch rolled back",
+        detail: p.reason || "The candidate was reverted after verification did not pass.",
+        message: "The candidate change was rolled back because verification did not establish PASS.",
+        state: "done",
+      };
+    default:
+      return {
+        title: event.type || "Work event",
+        detail: p.reason || p.summary || p.commandId || "A journaled Work event was recorded.",
+        message: "NGEN recorded " + (event.type || "a Work event") + ".",
+        state: "done",
+      };
+  }
+}
+function renderWorkEvent(event) {
+  const view = formatWorkEvent(event);
+  addEvent(view.title, view.detail, view.state);
+  addMessage("assistant", view.message);
+  if (event.type === "work.completed") {
+    $("work-state").textContent = "VERIFIED";
+    $("work-title").textContent = "Work completed with proof";
+    $("work-description").textContent = "Independent verification passed and the target digest was re-observed.";
+  }
+  scrollBottom();
+}
+function updateWorkStatus(status) {
+  const value = status.status || "UNKNOWN";
+  const verdict = status.verdict || "INCONCLUSIVE";
+  $("work-state").textContent = value.replaceAll("_", " ");
+  $("proof-state").textContent = verdict;
+  if (value === "COMPLETED" && verdict === "PASS") {
+    $("work-title").textContent = "Verified result";
+    $("work-description").textContent = "NGEN completed the synthetic BOLA Work with an independently verified PASS.";
+    $("proof-verifier").textContent = "PASS";
+    addEvent("Proof status: PASS", "The terminal status came from the Work Runtime after checking the hash-chained journal.", "done");
+  } else if (value === "WAITING_OWNER") {
+    $("work-title").textContent = "Waiting for your decision";
+    $("work-description").textContent = "NGEN paused safely. No successful completion is claimed.";
+    $("proof-state").textContent = "WAITING OWNER";
+    addEvent("Operator input required", "The Work stopped at an owner boundary.", "active");
+  } else if (value === "INCONCLUSIVE" || value === "OUTCOME_UNKNOWN" || value === "START_FAILED" || value === "FAILED") {
+    $("work-title").textContent = "No verified completion";
+    $("work-description").textContent = "Status: " + value + ". NGEN will not convert an unknown or failed outcome into PASS.";
+    $("proof-state").textContent = value;
+    addEvent("No PASS", "The Work ended without a verified completion receipt.", "active");
+  }
+}
+async function streamWork(workId) {
+  const response = await fetch("/api/work/" + encodeURIComponent(workId) + "/stream", {
+    headers: { authorization: "Bearer " + authToken },
+    cache: "no-store",
+  });
+  if (!response.ok || !response.body) {
+    const problem = await response.json().catch(() => ({}));
+    throw new Error(problem.error || "Work event stream unavailable (" + response.status + ").");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop() || "";
+    for (const block of blocks) {
+      let eventName = "message";
+      const data = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).trim());
+      }
+      if (!data.length) continue;
+      let payload;
+      try { payload = JSON.parse(data.join("\n")); } catch { continue; }
+      if (eventName === "work") renderWorkEvent(payload);
+      else if (eventName === "status") updateWorkStatus(payload);
+      else if (eventName === "error") {
+        addEvent("Journal stream error", payload.error || "The journal could not be read.", "active");
+        $("work-state").textContent = "STREAM ERROR";
+        $("work-description").textContent = payload.error || "Journal stream error.";
+      }
+    }
+  }
+}
+async function approveWork(approval, card, button) {
+  button.disabled = true;
+  button.textContent = "Starting…";
+  try {
+    const response = await fetch("/api/work/" + encodeURIComponent(approval.workId) + "/approve", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer " + authToken },
+      body: JSON.stringify({ approvalId: approval.approvalId, specHash: approval.specHash }),
+    });
+    if (response.status === 401) throw new Error("Operator token was rejected.");
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Approval failed (" + response.status + ").");
+    button.textContent = "Approved";
+    card.querySelector(".approval-status").textContent = "Approved. Starting isolated runtime…";
+    $("work-state").textContent = "APPROVED / STARTING";
+    $("work-title").textContent = "NGEN is starting the Work";
+    $("work-description").textContent = "The explicit approval is recorded. Waiting for the Container and live journal.";
+    $("proof-state").textContent = "IN PROGRESS";
+    addEvent("Operator approved Work", "Approval is bound to the displayed spec hash. Container startup is now requested.", "done");
+    await streamWork(approval.workId);
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = "Retry approval";
+    card.querySelector(".approval-status").textContent = error.message;
+    addEvent("Work approval or stream failed", error.message, "active");
+  } finally {
+    workBusy = false;
+    activeWorkId = null;
+    $("run-work-button").disabled = busy;
+  }
+}
+async function prepareWork(value) {
+  const goal = value.trim();
+  if (!goal || workBusy || busy) return;
+  if (!authToken) { showAuth(); return; }
+  workBusy = true;
+  $("run-work-button").disabled = true;
+  messages.push({ role: "user", content: goal });
+  addMessage("user", goal);
+  $("composer").value = "";
+  $("composer").style.height = "auto";
+  const responseNode = addMessage("assistant", "Preparing a bounded synthetic Work. Nothing has executed yet.");
+  $("work-state").textContent = "PREPARING";
+  $("work-title").textContent = "Synthetic BOLA / IDOR Work";
+  $("work-description").textContent = "Preparing the fixed fixture, read/write scope, command allowlists and budget.";
+  $("proof-state").textContent = "AWAITING APPROVAL";
+  $("proof-verifier").textContent = "Not started";
+  $("proof-receipt").textContent = "None";
+  const prepEvent = addEvent("Preparing Work", "Locking the synthetic target and exact permission scope. No execution yet.", "active");
+  try {
+    const response = await fetch("/api/work/prepare", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer " + authToken },
+      body: JSON.stringify({ goal, fixtureId: "bola-api" }),
+    });
+    if (response.status === 401) throw new Error("Operator token was rejected.");
+    const approval = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const missing = Array.isArray(approval.missing) ? " Missing: " + approval.missing.join(", ") + "." : "";
+      throw new Error((approval.error || "Unable to prepare Work (" + response.status + ").") + missing);
+    }
+    activeWorkId = approval.workId;
+    setActiveEvent(prepEvent, "done", "Exact Work scope locked. Waiting for your approval.");
+    responseNode.textContent = "Review the complete scope below. NGEN will not start until you approve it.";
+    const card = document.createElement("section");
+    card.className = "work-approval-card";
+    const heading = document.createElement("h3");
+    heading.textContent = approval.fixture?.label || "Synthetic security Work";
+    card.append(heading);
+    const status = document.createElement("p");
+    status.className = "approval-status";
+    status.textContent = "Awaiting your explicit approval. No Container has started.";
+    card.append(status);
+    const goalLine = document.createElement("p");
+    goalLine.textContent = "Goal: " + approval.goal;
+    card.append(goalLine);
+    appendApprovalLine(card, "Writable", approval.scope?.writablePaths || []);
+    appendApprovalLine(card, "Read-only", approval.scope?.readOnlyPaths || []);
+    appendApprovalLine(card, "Observed", approval.scope?.observedPaths || []);
+    appendApprovalLine(card, "Red probe", approval.scope?.executionCommands || []);
+    appendApprovalLine(card, "Independent verifier", approval.scope?.verificationCommands || []);
+    appendApprovalLine(card, "Budget", (approval.scope?.budget?.maxOperations || 0) + " operations · " + (approval.scope?.budget?.maxDurationMs || 0) + " ms");
+    appendApprovalLine(card, "Network", "Internet disabled · synthetic fixture only · no external targets");
+    const hash = document.createElement("p");
+    hash.innerHTML = "Approval spec: <code>" + safe(String(approval.specHash || "").slice(0, 24)) + "…</code>";
+    card.append(hash);
+    const button = document.createElement("button");
+    button.textContent = "Approve & Run";
+    button.addEventListener("click", () => approveWork(approval, card, button));
+    card.append(button);
+    responseNode.append(card);
+    $("work-state").textContent = "AWAITING APPROVAL";
+    $("work-title").textContent = "Review the Work scope";
+    $("work-description").textContent = "Nothing has executed. The next step requires your explicit approval.";
+    addEvent("Approval required", "Work " + approval.workId + " is waiting for an operator click.", "active");
+  } catch (error) {
+    responseNode.textContent = "Work was not started: " + error.message;
+    $("work-state").textContent = "NOT STARTED";
+    $("work-title").textContent = "Work preparation blocked";
+    $("work-description").textContent = error.message;
+    $("proof-state").textContent = "NOT STARTED";
+    addEvent("Work preparation blocked", error.message, "active");
+    workBusy = false;
+    activeWorkId = null;
+    $("run-work-button").disabled = busy;
+  }
+}
+
 async function sendMessage(value) {
   const content=value.trim(); if (!content || busy) return;
   messages.push({role:'user',content});
@@ -252,9 +554,10 @@ $('auth-form').addEventListener('submit',async event=>{
   } catch(error) { $('auth-error').textContent=error.message; authToken=''; sessionStorage.removeItem('ngen.operator.token'); }
 });
 $('send-button').addEventListener('click',()=>busy?controller?.abort():sendMessage($('composer').value));
+$('run-work-button').addEventListener('click',()=>prepareWork($('composer').value));
 $('composer').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage($('composer').value)}});
 $('composer').addEventListener('input',()=>{const el=$('composer');el.style.height='auto';el.style.height=Math.min(el.scrollHeight,160)+'px'});
-$('clear-button').addEventListener('click',()=>{if(busy)controller?.abort();messages.length=0;$('messages').replaceChildren();$('welcome').hidden=false;$('timeline').innerHTML='<div class="timeline-empty">Waiting for your first message.</div>';eventCount=0;$('event-total').textContent='0 events';$('activity-count').textContent='0';$('work-state').textContent='IDLE';$('work-title').textContent='No active work';$('work-description').textContent='Start a conversation to see the model and runtime activity here.';$('proof-state').textContent='NOT STARTED'});
+$('clear-button').addEventListener('click',()=>{if(busy)controller?.abort();messages.length=0;$('messages').replaceChildren();$('welcome').hidden=false;$('timeline').innerHTML='<div class="timeline-empty">Waiting for your first message.</div>';eventCount=0;$('event-total').textContent='0 events';$('activity-count').textContent='0';$('work-state').textContent='IDLE';$('work-title').textContent='No active work';$('work-description').textContent='Start a conversation to see the model and runtime activity here.';$('proof-state').textContent='NOT STARTED';$('proof-verifier').textContent='Not started';$('proof-receipt').textContent='None'});
 $('new-work').addEventListener('click',()=>$('clear-button').click());
 $('activity-toggle').addEventListener('click',()=>$('activity-panel').classList.toggle('open'));
 $('activity-nav').addEventListener('click',()=>$('activity-panel').classList.toggle('open'));
