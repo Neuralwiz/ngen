@@ -5,10 +5,12 @@ import { NgenWorkRuntime } from "./work-runtime-do.mjs";
 import { handleChatRequest } from "./chat-api.mjs";
 import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 import { isAuthorizedGatewayRequest, isAuthorizedJournalRequest } from "../work-journal-protocol.mjs";
+import { handleChatRequest } from "./chat-api.mjs";
+import { CHAT_HTML, CHAT_CSS, CHAT_JS } from "./chat-ui.mjs";
 
 export { NgenExecutionContainer, NgenVerificationContainer, NgenWorkJournal, NgenWorkRuntime };
 
-const VERSION = "0.3.0-approval-gated-work-runtime";
+const VERSION = "0.2.0-chat-console";
 
 const securityHeaders = Object.freeze({
   "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -356,6 +358,12 @@ export default {
         service: "NGEN",
         version,
         architecture: "verified-autonomous-execution",
+        model: {
+          provider: "xai",
+          configured: typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length > 0,
+          operatorAuthConfigured: typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32,
+          executionToolsConnected: false,
+        },
         planes: {
           control: "edge-bootstrap-online",
           execution: env.NGEN_EXECUTION ? "container-provider-configured" : "not-configured",

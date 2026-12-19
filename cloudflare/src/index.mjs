@@ -28,7 +28,6 @@ export {
   NgenExecutionContainer,
   NgenVerificationContainer,
   NgenWorkJournal,
-  NgenWorkRuntime,
 } from "./worker-core.mjs";
 
 export default worker;

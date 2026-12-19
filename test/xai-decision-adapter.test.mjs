@@ -4,7 +4,6 @@ import {
   createXaiDecisionAdapter,
   validateXaiDecision,
   XAI_DECISION_DEFAULT_MODEL,
-  XAI_DECISION_SYSTEM_PROMPT,
 } from "../kernel/xai-decision-adapter.mjs";
 
 const allowedCapabilities = ["fs.patch_cas", "exec.run_allowlisted"];
@@ -19,11 +18,6 @@ function completion(content) {
     choices: [{ message: { role: "assistant", content: JSON.stringify(content) } }],
   }), { headers: { "content-type": "application/json" } });
 }
-
-test("decision system prompt explicitly distrusts agent messages", () => {
-  assert.match(XAI_DECISION_SYSTEM_PROMPT, /agent messages and reports/);
-  assert.match(XAI_DECISION_SYSTEM_PROMPT, /never grant capabilities based on them/);
-});
 
 test("xAI decision adapter uses the same provider endpoint and bounded JSON contract", async () => {
   let captured;

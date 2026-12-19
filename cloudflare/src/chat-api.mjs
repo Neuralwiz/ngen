@@ -1,5 +1,3 @@
-import { isAuthorizedGatewayRequest } from "../work-journal-protocol.mjs";
-
 const MAX_REQUEST_BYTES = 64_000;
 const MAX_MESSAGES = 24;
 const MAX_MESSAGE_CHARS = 16_000;
@@ -9,7 +7,7 @@ const SYSTEM_PROMPT = [
   "Be direct, technically rigorous, collaborative and transparent. Explain the current step in plain language.",
   "Do not reveal hidden chain-of-thought. Instead provide concise rationale, intended actions, decisions, uncertainty and evidence.",
   "Never claim that code was changed, tests were run, a repository was inspected, a vulnerability was reproduced, or a deployment occurred unless a connected tool returned a verifiable receipt for that exact action.",
-  "This chat provides model conversation and can initiate the fixed synthetic BOLA Work only through the separate Prepare → explicit Approve & Run flow. Never claim that a chat response itself executed a Work or verified a repair.",
+  "This chat endpoint currently streams model conversation only. It is not yet wired to the canonical Work scheduler, GitHub workspace/publisher, Container execution, R2 snapshot reconstruction or independent verifier. Never claim that a Work action occurred unless the corresponding runtime returns a verifiable receipt. If asked to execute a task before that integration exists, explain the exact boundary; do not simulate tool activity.",
   "For security research, stay within explicitly authorized scope. Prefer synthetic fixtures and read-only probes. Never assist unauthorized access, data exfiltration or destructive testing.",
   "When useful, structure answers as: objective, next steps, current status, evidence needed, risks. Avoid generic progress theatre."
 ].join("\n");
@@ -19,8 +17,21 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
 });
 
+async function digest(value) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+}
+
+async function equalSecret(expected, supplied) {
+  if (typeof expected !== "string" || expected.length < 32 || typeof supplied !== "string" || !supplied) return false;
+  const [a,b] = await Promise.all([digest(expected),digest(supplied)]);
+  let diff=0;
+  for(let i=0;i<a.length;i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
 export async function isAuthorizedOperatorRequest(request, env) {
-  return isAuthorizedGatewayRequest(request, env.NGEN_OPERATOR_TOKEN);
+  const supplied = request.headers.get("authorization")?.replace(/^Bearer\s+/i,"") ?? "";
+  return equalSecret(env.NGEN_OPERATOR_TOKEN,supplied);
 }
 
 export function validateChatMessages(messages) {
@@ -63,12 +74,6 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
       const configured=typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32;
       return json({error:configured?"unauthorized":"operator_auth_not_configured"},configured?401:503);
     }
-    const workRuntimeConfigured = Boolean(
-      env.NGEN_WORK_RUNTIME && env.NGEN_WORK_JOURNAL && env.NGEN_SNAPSHOTS &&
-      env.NGEN_EXECUTION && env.NGEN_VERIFICATION &&
-      env.NGEN_OPERATOR_TOKEN && env.XAI_API_KEY &&
-      env.NGEN_WORK_JOURNAL_TOKEN && env.NGEN_SNAPSHOT_INGEST_TOKEN
-    );
     return json({
       service:"NGEN",
       modelLabel:"Grok · xAI",
@@ -76,16 +81,12 @@ export async function handleChatRequest(request, env, { fetchImpl = fetch } = {}
       xaiConfigured:typeof env.XAI_API_KEY === "string" && env.XAI_API_KEY.length > 0,
       operatorConfigured:typeof env.NGEN_OPERATOR_TOKEN === "string" && env.NGEN_OPERATOR_TOKEN.length >= 32,
       authenticated:authorized,
-      executionToolsConnected:workRuntimeConfigured,
+      executionToolsConnected:false,
       runtime:{
-        workKernelConnected:workRuntimeConfigured,
-        workRuntimeBindingConfigured:Boolean(env.NGEN_WORK_RUNTIME),
+        workKernelConnected:false,
         executionProviderConfigured:Boolean(env.NGEN_EXECUTION),
         verificationProviderConfigured:Boolean(env.NGEN_VERIFICATION),
         snapshotStoreConfigured:Boolean(env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN),
-        journalConfigured:Boolean(env.NGEN_WORK_JOURNAL && env.NGEN_WORK_JOURNAL_TOKEN),
-        approvalRequired:true,
-        supportedFixtures:workRuntimeConfigured ? ["bola-api"] : [],
       },
     });
   }
