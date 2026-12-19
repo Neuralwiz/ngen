@@ -74,6 +74,7 @@ const provider = {
       }],
       claims: [{
         claimId, text: "The API requires a stable identifier.", status: "supported",
+        verificationStatus: "unverified",
         supportingSourceIds: [sourceId], contradictingSourceIds: [],
       }],
       proposedExperiments: [{
