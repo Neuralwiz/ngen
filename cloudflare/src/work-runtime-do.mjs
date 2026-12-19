@@ -178,7 +178,7 @@ export class NgenWorkRuntime {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (!["/prepare", "/approve", "/status", "/events", "/stream", "/observe", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
+    if (!["/prepare", "/approve", "/status", "/events", "/stream", "/observe", "/world", "/agents", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname)) {
       return json({ error: "not_found" }, 404);
     }
     if (url.search) return json({ error: "unexpected_query" }, 400);
@@ -199,7 +199,7 @@ export class NgenWorkRuntime {
     if (url.pathname === "/status" && request.method === "GET") return this.status();
     if (url.pathname === "/events" && request.method === "GET") return this.events();
     if (url.pathname === "/stream" && request.method === "GET") return this.stream();
-    if (url.pathname === "/agents" && request.method === "GET") return this.proxyRuntime(request);
+    if ((url.pathname === "/agents" || url.pathname === "/world") && request.method === "GET") return this.proxyRuntime(request);
     if (["/observe", "/agents/register", "/agents/tasks", "/agents/lease", "/agents/settle", "/agents/message"].includes(url.pathname) && request.method === "POST") return this.proxyRuntime(request);
     return json({ error: "method_not_allowed" }, 405);
   }
