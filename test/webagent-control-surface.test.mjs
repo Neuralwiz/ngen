@@ -37,9 +37,9 @@ test("takeover surface is isolated and uses existing journaled agent APIs", () =
   assert.match(WEBAGENT_CONTROL_HTML, /Takeover &amp; handoff/);
   assert.match(WEBAGENT_CONTROL_HTML, /Submit as complete/);
   assert.match(WEBAGENT_CONTROL_CSS, /handoff-module/);
-  assert.match(WEBAGENT_CONTROL_JS, /\/agents\/register/);
-  assert.match(WEBAGENT_CONTROL_JS, /\/agents\/lease/);
-  assert.match(WEBAGENT_CONTROL_JS, /\/agents\/settle/);
+  assert.match(WEBAGENT_CONTROL_JS, /endpoint\\('register'\\)/);
+  assert.match(WEBAGENT_CONTROL_JS, /endpoint\\('lease'\\)/);
+  assert.match(WEBAGENT_CONTROL_JS, /endpoint\\('settle'\\)/);
   assert.match(WEBAGENT_CONTROL_JS, /operator-authored-unverified/);
   assert.match(WEBAGENT_CONTROL_JS, /sessionStorage/);
 });
@@ -61,6 +61,6 @@ test("activity projection keeps only known journal events and omits payloads", (
     { sequence: 1, type: "work.started" },
     { sequence: 3, type: "agent.task.leased" },
   ]);
-  assert.deepEqual(rows.map(row => row.label), ["Work started", "Task lease acquired"]);
+  assert.deepEqual(rows.map(row => row.label), ["Execution started", "Task lease acquired"]);
   assert.equal(JSON.stringify(rows).includes("never show"), false);
 });
