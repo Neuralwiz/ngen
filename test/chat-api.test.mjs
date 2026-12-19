@@ -21,6 +21,20 @@ test("chat payload rejects oversized and malformed conversations",()=>{
   assert.throws(()=>createNgenChatPayload(Array.from({length:25},()=>({role:"user",content:"x"}))),/invalid_messages/);
 });
 
+test("status distinguishes configured Work gateway bindings from execution-tool integration",async()=>{
+  const response=await handleChatRequest(new Request("https://ngen.test/api/chat/status"),{
+    XAI_API_KEY:"secret",
+    NGEN_OPERATOR_TOKEN:token,
+    NGEN_WORK_RUNTIME:{},
+    NGEN_WORK_JOURNAL:{},
+    NGEN_WORK_JOURNAL_TOKEN:"journal-token-that-is-long-enough-123456",
+  });
+  const body=await response.json();
+  assert.equal(body.runtime.workGatewayConfigured,true);
+  assert.equal(body.executionToolsConnected,false);
+  assert.equal(JSON.stringify(body).includes("secret"),false);
+});
+
 test("operator authentication compares the bearer token without exposing it",async()=>{
   const request=new Request("https://ngen.test/api/chat",{headers:{authorization:"Bearer "+token}});
   assert.equal(await isAuthorizedOperatorRequest(request,{NGEN_OPERATOR_TOKEN:token}),true);
