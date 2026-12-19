@@ -245,6 +245,42 @@ export default {
       return forwardWorkRuntime(stub, "/approve", "POST", workId, env.NGEN_OPERATOR_TOKEN, { ...input, workId });
     }
 
+    const prepareExecutionMatch = /^\/api\/work\/([^/]+)\/prepare-execution$/.exec(url.pathname);
+    if (prepareExecutionMatch && request.method === "POST") {
+      const authError = await authorizeOperator(request, env);
+      if (authError) return authError;
+      let workId;
+      try { workId = decodeURIComponent(prepareExecutionMatch[1]); }
+      catch { return json({ error: "invalid_work_id" }, 400); }
+      if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+      let body;
+      try { body = await readBoundedJson(request, 16 * 1024); }
+      catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+      if (!exactKeys(body, ["allowedPaths", "readOnlyPaths", "observePaths", "budget", "executionCommandIds", "verificationCommandIds"])) {
+        return json({ error: "invalid_github_execution_spec" }, 400);
+      }
+      const stub = workRuntimeStub(env, workId);
+      if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
+      return forwardWorkRuntime(stub, "/prepare-execution", "POST", workId, env.NGEN_OPERATOR_TOKEN, body);
+    }
+
+    const approveExecutionMatch = /^\/api\/work\/([^/]+)\/approve-execution$/.exec(url.pathname);
+    if (approveExecutionMatch && request.method === "POST") {
+      const authError = await authorizeOperator(request, env);
+      if (authError) return authError;
+      let workId;
+      try { workId = decodeURIComponent(approveExecutionMatch[1]); }
+      catch { return json({ error: "invalid_work_id" }, 400); }
+      if (!validWorkId(workId)) return json({ error: "invalid_work_id" }, 400);
+      let body;
+      try { body = await readBoundedJson(request); }
+      catch (error) { return json({ error: error instanceof RangeError ? "request_too_large" : "invalid_json" }, error instanceof RangeError ? 413 : 400); }
+      if (!exactKeys(body, ["approvalId", "specHash"])) return json({ error: "invalid_execution_approval_request" }, 400);
+      const stub = workRuntimeStub(env, workId);
+      if (!stub) return json({ error: "work_runtime_not_configured" }, 503);
+      return forwardWorkRuntime(stub, "/approve-execution", "POST", workId, env.NGEN_OPERATOR_TOKEN, body);
+    }
+
     const workReadMatch = /^\/api\/work\/([^/]+)\/(status|events|stream|evidence)$/.exec(url.pathname);
     if (workReadMatch && request.method === "GET") {
       const authError = await authorizeOperator(request, env);
