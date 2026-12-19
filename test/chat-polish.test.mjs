@@ -18,7 +18,7 @@ test("premium console layer includes keyboard focus and reduced-motion support",
 test("console labels request transport telemetry honestly", () => {
   assert.match(CHAT_HTML, /REQUEST TRACE/);
   assert.doesNotMatch(CHAT_HTML, /<i><\/i> LIVE/);
-  assert.match(CHAT_HTML, /evidence when connected/);
+  assert.match(CHAT_HTML, /Execution claims require runtime receipts and independent verification/);
 });
 
 test("console exposes explicit synthetic and GitHub source approval paths", () => {
