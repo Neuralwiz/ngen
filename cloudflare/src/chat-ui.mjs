@@ -20,7 +20,7 @@ export const CHAT_HTML = `<!doctype html>
     <div class="recent-empty" id="recent-empty">No Work created yet.</div>
     <div class="sidebar-bottom">
       <div class="runtime-pill"><span class="pulse" id="runtime-pulse"></span><span id="runtime-label">Checking runtime</span></div>
-      <button class="profile-button" id="settings-button"><span class="avatar">N</span><span><b>Operator</b><small>Local session</small></span><span class="more">···</span></button>
+      <button class="profile-button" id="settings-button"><span class="avatar">N</span><span><b>Operator</b><small>Cloudflare Access</small></span><span class="more">···</span></button>
     </div>
   </aside>
 
@@ -422,7 +422,7 @@ async function followGitHubInspection(workId, source) {
 }
 async function startGitHubInspection(event) {
   event?.preventDefault();
-  if(busy||!) { if(!) showAuth(); return; }
+  if(busy) return;
   const owner=$('repo-owner').value.trim(), repo=$('repo-name').value.trim(), branch=$('repo-branch').value.trim();
   const goal=$('repo-goal').value.trim(), allowed=parsePathList($('repo-write-paths').value), readOnly=parsePathList($('repo-read-paths').value);
   if(!/^[A-Za-z0-9_.-]{1,100}$/.test(owner)||!/^[A-Za-z0-9_.-]{1,100}$/.test(repo)||!branch||!goal||!allowed.length||!readOnly.length) {
