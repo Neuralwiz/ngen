@@ -20,7 +20,7 @@ The only enabled fixture is `bola-api`, an in-memory synthetic API with two acto
 - Blue regression: `ngen.verify-node-tests`, executed by the separate verification provider against the candidate snapshot.
 - Writable scope: `fixtures/security/bola-api/src` only.
 - Observation scope: the fixture README, API source, fixed probe and regression test.
-- Budget: 8 operations, 120 seconds, at most 3 attempts and 6 model decisions.
+- Budget: 16 operations, 120 seconds, at most 3 attempts and 6 model decisions.
 
 The regression suite intentionally fails on the vulnerable baseline. The model must remove the owner-check bypass, not merely change a default flag. The initial Red result is journaled against the initial snapshot; the independent verifier checks the candidate snapshot after the repair.
 
