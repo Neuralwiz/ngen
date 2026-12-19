@@ -8,6 +8,7 @@ export const INTERNAL_GATEWAY_HOSTS = Object.freeze({
   verification: "verification.internal",
   snapshot: "snapshot.internal",
   journal: "journal.internal",
+  github: "github.internal",
 });
 
 const JSON_HEADERS = {
