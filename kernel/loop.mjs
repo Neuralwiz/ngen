@@ -289,7 +289,7 @@ export function createBootstrapLoop({
           ],
           allowedCapabilities: [
             "fs.patch_cas",
-            ...(executionCommandIds.length > 0 ? ["exec.run_allowlisted"] : []),
+            ...(executionCommandIds.length > 0 ? ["exec.run_allowlisted", "terminal.run"] : []),
           ],
         });
         decisions += 1;
@@ -312,11 +312,17 @@ export function createBootstrapLoop({
 
         assertOnlyKeys(decision, ["type", "operation"], "PROPOSE_OP");
         const operation = decision.operation;
-        assertOnlyKeys(operation, ["capability", "path", "expectedSha256", "content", "commandId"], "PROPOSE_OP.operation");
-        if (operation?.capability === "exec.run_allowlisted") {
-          assertOnlyKeys(operation, ["capability", "commandId"], "exec.run_allowlisted operation");
+        assertOnlyKeys(operation, ["capability", "path", "expectedSha256", "content", "commandId", "mode"], "PROPOSE_OP.operation");
+        if (operation?.capability === "exec.run_allowlisted" || operation?.capability === "terminal.run") {
+          const terminal = operation.capability === "terminal.run";
+          assertOnlyKeys(operation, terminal ? ["capability", "commandId", "mode"] : ["capability", "commandId"],
+            terminal ? "terminal.run operation" : "exec.run_allowlisted operation");
           if (typeof operation.commandId !== "string" || !executionCommandIds.includes(operation.commandId)) {
             throw new TypeError("Execution command is not in the Work's locked execution allowlist");
+          }
+          if (terminal && (!["inspect", "test", "replay"].includes(operation.mode) ||
+              typeof gate.getCommandMode !== "function" || gate.getCommandMode(operation.commandId) !== operation.mode)) {
+            throw new TypeError("Terminal mode must match the trusted command registry definition");
           }
           try {
             gate.ensureCapacity(1);
@@ -330,8 +336,19 @@ export function createBootstrapLoop({
             attempt: attempts + 1,
             capability: operation.capability,
             commandId: operation.commandId,
+            ...(terminal ? { terminalMode: operation.mode } : {}),
           }));
-          await transition(work.id, "GATE_EXECUTE", { capability: operation.capability, commandId: operation.commandId });
+          await transition(work.id, "GATE_EXECUTE", {
+            capability: operation.capability, commandId: operation.commandId,
+            ...(terminal ? { terminalMode: operation.mode } : {}),
+          });
+          if (terminal) {
+            await store.appendEvent({
+              workId: work.id,
+              type: "terminal.command_started",
+              payload: { idempotencyKey, mode: operation.mode, commandId: operation.commandId },
+            });
+          }
           await store.appendEvent({
             workId: work.id,
             type: "operation.started",
@@ -347,7 +364,12 @@ export function createBootstrapLoop({
               type: "operation.settled",
               payload: { idempotencyKey, capability: operation.capability, commandId: operation.commandId, outcome: "inconclusive", error: reason },
             });
-            lastExecutionResult = { commandId: operation.commandId, outcome: "inconclusive", error: reason };
+            lastExecutionResult = { commandId: operation.commandId, outcome: "inconclusive", error: reason,
+              ...(terminal ? { terminalMode: operation.mode } : {}) };
+            if (terminal) await store.appendEvent({
+              workId: work.id, type: "terminal.command_failed",
+              payload: { idempotencyKey, mode: operation.mode, commandId: operation.commandId, outcome: "inconclusive" },
+            });
             attempts += 1;
             continue;
           }
@@ -405,8 +427,17 @@ export function createBootstrapLoop({
               payload: { idempotencyKey, commandId: operation.commandId, error: evidenceError },
             });
           }
+          if (terminal) await store.appendEvent({
+            workId: work.id,
+            type: "terminal.command_completed",
+            payload: {
+              idempotencyKey, mode: operation.mode, commandId: operation.commandId, outcome,
+              exitCode: result.exitCode, evidenceRef, evidenceError,
+            },
+          });
           lastExecutionResult = {
             commandId: operation.commandId, outcome, exitCode: result.exitCode,
+            ...(terminal ? { terminalMode: operation.mode } : {}),
             timedOut: result.timedOut, spawnError: result.spawnError,
             outputTruncated: result.outputTruncated,
             stdoutPreview: String(result.stdout ?? "").slice(0, 8_000),
