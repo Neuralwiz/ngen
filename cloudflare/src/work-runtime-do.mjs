@@ -48,6 +48,7 @@ function approvalView(state) {
     },
     scope: {
       writablePaths: state.workSpec.allowedPaths,
+      readOnlyPaths: state.workSpec.readOnlyPaths,
       observedPaths: state.workSpec.observePaths,
       executionCommands: state.approvalSpec.executionCommandIds,
       verificationCommands: state.approvalSpec.verificationCommandIds,
@@ -147,6 +148,11 @@ export class NgenWorkRuntime {
       workId: input.workId,
       goal: input.goal.trim(),
       allowedPaths: ["fixtures/security/bola-api/src"],
+      readOnlyPaths: [
+        "fixtures/security/bola-api/README.md",
+        "fixtures/security/bola-api/probe.mjs",
+        "test/security/bola-api.test.mjs",
+      ],
       observePaths: [
         "fixtures/security/bola-api/README.md",
         "fixtures/security/bola-api/src/api.mjs",
