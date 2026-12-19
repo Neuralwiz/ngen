@@ -267,6 +267,7 @@ export function createWorkRuntime({
         limits: runtimeLimits,
         sourceProvenance,
       });
+      const gate = await getGate();
       const deadlineAt = Date.now() + work.budget.maxDurationMs;
       const artifactStore = createArtifactStore({
         workspaceSnapshotStore,
@@ -277,7 +278,6 @@ export function createWorkRuntime({
         snapshotLimits: trustedSnapshotLimits,
       });
       const store = createCombinedStore({ eventStore, artifactStore });
-      const gate = await getGate();
       const loop = createLoop({ store, gate, maxAttempts, maxDecisions });
       const result = await loop.run(work, decide);
       const events = await store.readEvents(workId);
@@ -293,6 +293,7 @@ export function createWorkRuntime({
     },
     readEvents: () => eventStore.readEvents(workId),
     async status() {
+      await getGate();
       const [executionProvider, verificationProvider] = await providersPromise;
       return {
         workKernelConnected: true,
