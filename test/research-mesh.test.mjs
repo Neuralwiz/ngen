@@ -85,7 +85,7 @@ test("runs independent research tasks in parallel within the authorized concurre
       async searchTask({ task }) {
         active += 1;
         peak = Math.max(peak, active);
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await new Promise((resolve) => setTimeout(resolve, 40));
         active -= 1;
         return responseFor(task);
       },
