@@ -28,7 +28,6 @@ function makeInspectionPayload(state) {
   const report = {
     schemaVersion: "ngen.github-source-inspection.v1",
     workId,
-    generatedAt: "2026-12-19T00:00:00.000Z",
     source: {
       kind: "github", owner: state.sourceProvenance.owner, repo: state.sourceProvenance.repo,
       ref: state.sourceProvenance.ref, commitSha: state.sourceProvenance.commitSha,
