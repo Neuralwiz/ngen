@@ -177,3 +177,37 @@ test("Work runtime requires a fixed internal fetch implementation and an indepen
   assert.throws(() => createWorkRuntime({ ...base, fetchImpl: null }), /fetch implementation/);
   assert.throws(() => createWorkRuntime({ ...base, verificationCommandIds: [] }), /separate verification command allowlist/);
 });
+
+test("Work runtime keeps read-only observation grants separate from writable paths", async (t) => {
+  const workspaceRoot = await makeWorkspace();
+  t.after(() => rm(workspaceRoot, { recursive: true, force: true }));
+  await mkdir(path.join(workspaceRoot, "tests"), { recursive: true });
+  const capture = { events: [] };
+  const runtime = createWorkRuntime({
+    endpoint: "https://ngen.cryptchat.chat",
+    bridgeToken,
+    workId,
+    workspaceRoot,
+    allowedPaths: ["src"],
+    readOnlyPaths: ["tests"],
+    observePaths: ["src", "tests"],
+    commands: {
+      "fixture.verify": { executable: process.execPath, args: ["verify.mjs"], timeoutMs: 10_000, maxOutputBytes: 16_384 },
+    },
+    executionCommandIds: [],
+    verificationCommandIds: ["fixture.verify"],
+    limits: { maxOperations: 8, maxDurationMs: 30_000 },
+    factories: makeFactories(capture),
+  });
+  await runtime.run({
+    id: workId,
+    goal: "Inspect the source and read-only regression suite.",
+    allowedPaths: ["src"],
+    readOnlyPaths: ["tests"],
+    observePaths: ["src", "tests"],
+  });
+  assert.deepEqual(capture.work.allowedPaths, ["src"]);
+  assert.deepEqual(capture.work.readOnlyPaths, ["tests"]);
+  assert.deepEqual(capture.work.observePaths, ["src", "tests"]);
+  assert.deepEqual(capture.gateOptions.readOnlyPaths, ["tests"]);
+});
