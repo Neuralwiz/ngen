@@ -576,3 +576,26 @@ The chat surface streams the same lifecycle events and evidence references. It m
 - A map can reveal a candidate gap, but only a trusted test or verifier can adjudicate it.
 
 These capabilities are not accepted merely because the UI renders, an API returns text, or mocked tests pass. They require the same provider, provenance, isolation and replay standards as the rest of NGEN.
+
+
+## 21. Research Mesh implementation slice — current branch
+
+The first executable Research Mesh slice now exists in this branch:
+
+- `kernel/research-bundle.mjs`: strict, immutable, canonical ResearchBundle with Work/Experiment Contract binding, source URL validation, excerpt/full-document distinction, claim-to-source attribution, contradiction references and experiment-to-claim lineage.
+- `kernel/research-mesh.mjs`: immutable bounded ResearchPlan, maximum four concurrent tasks, authorization cap, task lifecycle events, plan/bundle content-addressed artifacts and explicit partial/failed outcomes.
+- `kernel/xai-responses-research-provider.mjs`: xAI Responses API adapter using native `web_search`, domain filters, cancellation, timeout, redirect rejection, no server-side response storage, citation allow-checking and provider usage metadata.
+- `kernel/loop.mjs`: optional Research Mesh entry point. Trusted `authorizeResearch` policy must authorize domains and concurrency. The resulting artifact is read back, digest-checked and journal-matched before the same Work loop may consume it. Incomplete research blocks execution.
+- Tests cover immutable bundle integrity, source and claim attribution, bounded parallelism, authorization, provider failures, citation binding, domain scope, Work-loop handoff and incomplete-research blocking.
+
+This is a provider adapter and local contract-test implementation, not a live xAI acceptance result. No API key has been provisioned or used by these tests. The adapter has not yet been exercised against a real xAI account, and the Research Mesh has not yet been connected to a deployed Worker route or a production R2-backed Event/Artifact Store. Those are separate acceptance gates.
+
+The xAI adapter deliberately stores only bounded provider excerpts, labeled `provider_excerpt`; it does not claim that a citation URL proves the entire page was archived. A citation is provenance for further checking, not independent verification. The local source excerpt and its digest are evidence records, not a proof of truth.
+
+### Next acceptance gates
+
+1. Run a low-cost, explicitly authorized live xAI request and verify the actual Responses API shape, citation metadata, cancellation, timeout and usage reporting.
+2. Connect the same Research Mesh to the production Event/Artifact Store adapter and prove plan/bundle read-back after restart.
+3. Add a source-adjudication stage that independently reopens primary sources and classifies stale, contradicted and unresolved claims.
+4. Implement the Experiment Contract as the single immutable authority binding research, terminal runs, artifacts and verifier receipts.
+5. Only then add terminal execution presets and Reality Map projections as consumers of the same journaled evidence.
