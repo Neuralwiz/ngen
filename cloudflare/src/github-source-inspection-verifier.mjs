@@ -10,6 +10,28 @@ const sensitivePath = (value) => value.toLowerCase().split("/").some((part) =>
 );
 const increment = (map, key) => { map[key] = (map[key] ?? 0) + 1; };
 const sorted = (value) => Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+const extensionOf = (filePath) => {
+  const name = filePath.split("/").at(-1);
+  const index = name.lastIndexOf(".");
+  return index > 0 ? name.slice(index).toLowerCase() : "[no-extension]";
+};
+const languageOf = (extension) => ({
+  ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript",
+  ".ts": "typescript", ".tsx": "typescript", ".py": "python", ".rs": "rust", ".go": "go",
+  ".java": "java", ".kt": "kotlin", ".swift": "swift", ".rb": "ruby", ".php": "php",
+  ".cs": "csharp", ".cpp": "cpp", ".cc": "cpp", ".c": "c", ".h": "c-header",
+  ".hpp": "cpp-header", ".html": "html", ".css": "css", ".scss": "scss", ".sql": "sql",
+  ".sh": "shell", ".json": "json", ".yml": "yaml", ".yaml": "yaml", ".toml": "toml",
+  ".md": "markdown", ".mdx": "markdown", ".xml": "xml",
+})[extension] ?? "other";
+const categoryOf = (filePath) => {
+  const lower = filePath.toLowerCase();
+  if (/(^|\/)(test|tests|spec|specs|__tests__)(\/|$)|\.(test|spec)\.[^.]+$/.test(lower)) return "test";
+  if (/(^|\/)(docs|documentation)(\/|$)|(^|\/)(readme|changelog|contributing)(\.|$)/.test(lower)) return "documentation";
+  if (/(^|\/)(\.github|\.devcontainer|config|configs)(\/|$)|\.(json|ya?ml|toml|ini)$/.test(lower)) return "configuration";
+  if (/\.(mjs|cjs|js|jsx|ts|tsx|py|rs|go|java|kt|swift|rb|php|cs|cpp|cc|c|h|hpp)$/.test(lower)) return "source";
+  return "other";
+};
 
 /**
  * Independent Worker-side consistency verifier. It does not trust the
