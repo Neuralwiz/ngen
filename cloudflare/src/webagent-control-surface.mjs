@@ -207,5 +207,5 @@ export const WEBAGENT_CONTROL_JS = \`
     return response;
   };
   if(workId) refresh();
-  window.setInterval(()=>{if(workId&&!document.hidden&&!activeLease)refresh();if(activeLease){const left=Math.max(0,activeLease.expiresAt-Date.now());$('handoff-lease-clock').textContent=left?'LEASE · '+Math.ceil(left/60000)+'m left':'LEASE EXPIRED';}},8000);
+  window.setInterval(()=>{if(workId&&!document.hidden)refresh();if(activeLease){const left=Math.max(0,activeLease.expiresAt-Date.now());$('handoff-lease-clock').textContent=left?'LEASE · '+Math.ceil(left/60000)+'m left':'LEASE EXPIRED';}},8000);
 })();\`;
