@@ -1,4 +1,4 @@
-import { isAuthorizedGatewayRequest } from "../work-journal-protocol.mjs";
+import { createInternalCapability, isAuthorizedGatewayRequest } from "../work-journal-protocol.mjs";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -88,15 +88,18 @@ export class NgenBrowserSession {
   }
 
   async appendJournal(workId, type, payload) {
-    if (!this.env.NGEN_WORK_JOURNAL || typeof this.env.NGEN_WORK_JOURNAL_TOKEN !== "string" ||
-        this.env.NGEN_WORK_JOURNAL_TOKEN.length < 32) {
+    if (!this.env.NGEN_WORK_JOURNAL || typeof this.env.NGEN_OPERATOR_TOKEN !== "string" ||
+        this.env.NGEN_OPERATOR_TOKEN.length < 32) {
       throw new Error("browser_journal_not_configured");
     }
+    const capability = await createInternalCapability(this.env.NGEN_OPERATOR_TOKEN, {
+      audience: "work-journal", workId, scope: "journal:append",
+    });
     const stub = this.env.NGEN_WORK_JOURNAL.get(this.env.NGEN_WORK_JOURNAL.idFromName(workId));
     const response = await stub.fetch(new Request("https://ngen.internal/events", {
       method: "POST",
       headers: {
-        authorization: "Bearer " + this.env.NGEN_WORK_JOURNAL_TOKEN,
+        authorization: "Bearer " + capability,
         "x-ngen-work-id": workId,
         "content-type": "application/json",
       },
