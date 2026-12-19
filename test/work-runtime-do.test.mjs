@@ -13,11 +13,18 @@ const image = `registry.example/ngen/work-runtime@sha256:${"a".repeat(64)}`;
 
 function makeInspectionPayload(state) {
   const files = state.sourceManifest.files.map((entry) => {
-    const extension = entry.path.endsWith(".mjs") ? ".mjs" : ".md";
-    const language = extension === ".mjs" ? "javascript" : "markdown";
-    const category = extension === ".mjs" ? "source" : "documentation";
+    const extension = entry.path.endsWith(".mjs") ? ".mjs" : entry.path.endsWith(".json") ? ".json" : ".md";
+    const language = extension === ".mjs" ? "javascript" : extension === ".json" ? "json" : "markdown";
+    const category = entry.path.startsWith("test/") ? "test" :
+      entry.path.startsWith("docs/") ? "documentation" :
+      entry.path === "package.json" ? "configuration" : "source";
     return { ...entry, sha256: "f".repeat(64), extension, language, category };
   });
+  const countBy = (field) => {
+    const counts = Object.create(null);
+    for (const file of files) counts[file[field]] = (counts[file[field]] ?? 0) + 1;
+    return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
+  };
   const report = {
     schemaVersion: "ngen.github-source-inspection.v1",
     workId,
@@ -35,10 +42,10 @@ function makeInspectionPayload(state) {
     summary: {
       fileCount: files.length,
       totalBytes: files.reduce((sum, file) => sum + file.byteLength, 0),
-      topLevelEntries: ["docs", "src"],
-      extensionCounts: { ".md": 1, ".mjs": 1 },
-      languageCounts: { javascript: 1, markdown: 1 },
-      categoryCounts: { documentation: 1, source: 1 },
+      topLevelEntries: [...new Set(files.map((file) => file.path.split("/")[0]))].sort(),
+      extensionCounts: countBy("extension"),
+      languageCounts: countBy("language"),
+      categoryCounts: countBy("category"),
       packageManifests: [],
     },
     files,
@@ -121,6 +128,8 @@ function makeHarness({ configured = true, journalEvents = [] } = {}) {
               tree: [
                 { type: "blob", path: "src/index.mjs", sha: "c".repeat(40), size: 12, mode: "100644" },
                 { type: "blob", path: "docs/README.md", sha: "d".repeat(40), size: 8, mode: "100644" },
+                { type: "blob", path: "test/index.test.mjs", sha: "f".repeat(40), size: 16, mode: "100644" },
+                { type: "blob", path: "package.json", sha: "1".repeat(40), size: 20, mode: "100644" },
                 { type: "blob", path: ".env", sha: "e".repeat(40), size: 3, mode: "100644" },
               ],
             });
@@ -212,18 +221,18 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
   const response = await h.runtime.fetch(apiRequest("/prepare-github", "POST", {
     workId, goal: "Inspect this repository and identify a reproducible defect.",
     owner: "acme", repo: "demo", branch: "main", commitSha: "a".repeat(40),
-    allowedPaths: ["src"], readOnlyPaths: ["docs"],
-    observePaths: ["src/index.mjs", "docs/README.md"],
+    allowedPaths: ["src"], readOnlyPaths: ["docs", "test", "package.json"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
     budget: { maxOperations: 8, maxDurationMs: 30000 },
   }));
   assert.equal(response.status, 201);
   const approval = await response.json();
   assert.equal(approval.status, "AWAITING_APPROVAL");
   assert.equal(approval.source.commitSha, "a".repeat(40));
-  assert.equal(approval.source.fileCount, 2);
+  assert.equal(approval.source.fileCount, 4);
   assert.equal(approval.scope.sourceProvenance.kind, "github");
   assert.deepEqual(approval.scope.writablePaths, ["src"]);
-  assert.deepEqual(approval.scope.readOnlyPaths, ["docs"]);
+  assert.deepEqual(approval.scope.readOnlyPaths, ["docs", "package.json", "test"]);
   assert.equal("bridgeToken" in approval, false);
   const state = h.values.get("work-state");
   assert.equal(state.sourceManifest.files.some((file) => file.path === ".env"), false);
@@ -267,8 +276,8 @@ test("GitHub source preparation pins the commit and persists a scoped manifest f
 
   const executionPlan = await h.runtime.fetch(apiRequest("/prepare-execution", "POST", {
     allowedPaths: ["src"],
-    readOnlyPaths: ["docs"],
-    observePaths: ["src/index.mjs", "docs/README.md"],
+    readOnlyPaths: ["docs", "package.json", "test"],
+    observePaths: ["src/index.mjs", "docs/README.md", "test/index.test.mjs", "package.json"],
     budget: { maxOperations: 8, maxDurationMs: 30000 },
     executionCommandIds: ["ngen.github.node-tests"],
     verificationCommandIds: ["ngen.github.node-tests"],
