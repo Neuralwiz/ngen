@@ -213,7 +213,7 @@ export default {
     if (url.pathname === "/health") {
       return json({
         ok: true,
-        service: "ngen-control-plane",
+        service: "ngen",
         version,
         state: "edge-online",
         executionEnabled: false,
@@ -227,14 +227,15 @@ export default {
         architecture: "verified-autonomous-execution",
         planes: {
           control: "edge-bootstrap-online",
-          execution: "not-configured",
-          verification: "local-prototype",
+          execution: env.NGEN_EXECUTION ? "container-provider-configured" : "not-configured",
+          verification: env.NGEN_VERIFICATION ? "container-provider-configured" : "local-prototype",
+          workKernel: "not-connected",
           journal: env.NGEN_WORK_JOURNAL && env.NGEN_WORK_JOURNAL_TOKEN ? "durable-object-sqlite-configured" : "not-configured",
           evidence: env.NGEN_SNAPSHOTS && env.NGEN_SNAPSHOT_INGEST_TOKEN ? "r2-snapshot-staging-configured" : "remote-store-not-configured",
         },
         safety: {
           untrustedRepositoryExecution: "blocked",
-          remoteSandbox: "not-configured",
+          remoteSandbox: env.NGEN_EXECUTION ? "container-provider-configured-work-runtime-not-connected" : "not-configured",
           productionMutations: "not-enabled",
         },
       });
