@@ -103,6 +103,7 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
   for (const [commandId, definition] of Object.entries(commands)) {
     if (!definition || typeof definition.executable !== "string" || !Array.isArray(definition.args) ||
         !definition.args.every((argument) => typeof argument === "string") ||
+        (definition.terminalMode !== undefined && !["inspect", "test", "replay"].includes(definition.terminalMode)) ||
         (definition.env && Object.values(definition.env).some((value) => typeof value !== "string")) ||
         (definition.timeoutMs !== undefined && (!Number.isSafeInteger(definition.timeoutMs) || definition.timeoutMs <= 0)) ||
         (definition.maxOutputBytes !== undefined && (!Number.isSafeInteger(definition.maxOutputBytes) || definition.maxOutputBytes <= 0))) {
@@ -630,5 +631,9 @@ export function createExecutionGate({ workspaceRoot, allowedPaths, protectedPath
     return commandRegistry.has(commandId);
   }
 
-  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, resumeAfterAdversarialAdjudication, endWork, hasCommand });
+  function getCommandMode(commandId) {
+    return commandRegistry.get(commandId)?.terminalMode ?? null;
+  }
+
+  return Object.freeze({ beginWork, read, patchCas, runAllowlisted, runVerificationAllowlisted, ensureCapacity, cancelActiveAttempt, resumeAfterAdversarialAdjudication, endWork, hasCommand, getCommandMode });
 }
