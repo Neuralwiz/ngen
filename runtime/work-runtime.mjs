@@ -347,6 +347,7 @@ export function createWorkRuntime({
     async settleAgentTask(input) { requireActiveRun(); return agentCollective.settleTask(input); },
     async sendAgentMessage(input) { requireActiveRun(); return agentCollective.sendMessage(input); },
     getAgentSnapshot() { requireActiveRun(); return agentCollective.snapshot(); },
+    getWorldSnapshot() { requireActiveRun(); return worldObserver.contextSnapshot(); },
     getObservedSubject(subject) { requireActiveRun(); return worldObserver.getSubject(subject); },
     readEvents: () => eventStore.readEvents(workId),
     async status() {
