@@ -18,6 +18,7 @@ const SOURCE_REPO = process.env.NGEN_SOURCE_REPO;
 const SOURCE_BRANCH = process.env.NGEN_SOURCE_BRANCH;
 const SOURCE_COMMIT_SHA = process.env.NGEN_SOURCE_COMMIT_SHA;
 const SOURCE_EXPECTED_DIGEST = process.env.NGEN_SOURCE_EXPECTED_DIGEST;
+const SOURCE_GOAL = process.env.NGEN_SOURCE_GOAL;
 const SOURCE_ALLOWED_PATHS = JSON.parse(process.env.NGEN_SOURCE_ALLOWED_PATHS || "[]");
 const SOURCE_READ_ONLY_PATHS = JSON.parse(process.env.NGEN_SOURCE_READ_ONLY_PATHS || "[]");
 let githubWorkspace = null;
@@ -243,7 +244,7 @@ const server = createServer(async (request, response) => {
       try { payload = JSON.parse(body.toString("utf8")); }
       catch { return sendJson(response, 400, { error: "invalid_json" }); }
       if (!exactKeys(payload, ["workId", "goal", "allowedPaths", "readOnlyPaths", "observePaths", "budget", "executionCommandIds", "verificationCommandIds"]) ||
-          payload.workId !== WORK_ID || payload.goal !== githubWorkspace.workspace.goal && typeof payload.goal !== "string" ||
+          payload.workId !== WORK_ID || payload.goal !== SOURCE_GOAL ||
           typeof payload.goal !== "string" || !payload.goal.trim() || payload.goal.length > 2000 ||
           !Array.isArray(payload.allowedPaths) || payload.allowedPaths.length < 1 || payload.allowedPaths.length > 64 ||
           !Array.isArray(payload.readOnlyPaths) || payload.readOnlyPaths.length > 64 ||
